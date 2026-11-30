@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\LeaveCalendar;
 use App\Models\LeaveConfig;
 use App\Models\LeaveRequest;
 use App\Models\User;

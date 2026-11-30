@@ -209,13 +209,14 @@
                     </div>
                 </div>
             </div>
-        @elseif ($tab === 'pending')
+        @elseif (in_array($tab, ['pending', 'requests'], true))
+            @php $rows = $tab === 'pending' ? $this->pendingRequests : $myRequests; @endphp
             <div class="panel">
-                <h2>Pending Leave Requests</h2>
-                @if (count($this->pendingRequests) === 0)
+                <h2>{{ $tab === 'pending' ? 'Pending Leave Requests' : 'My Leave Requests' }}</h2>
+                @if (count($rows) === 0)
                     <div class="nks-card-empty">
                         <i class="fa-solid fa-inbox"></i>
-                        <p>You have no pending leave requests.</p>
+                        <p>{{ $tab === 'pending' ? 'You have no pending leave requests.' : 'You have not submitted any leave requests.' }}</p>
                     </div>
                 @else
                     <div class="nks-table-wrapper">
@@ -226,68 +227,62 @@
                                     <th>Dates</th>
                                     <th>Days</th>
                                     <th>Status</th>
+                                    <th>Decision</th>
                                     <th>Submitted</th>
+                                    <th></th>
                                 </tr>
                             </thead>
                             <tbody>
-                                @foreach ($this->pendingRequests as $request)
-                                    <tr>
+                                @foreach ($rows as $request)
+                                    <tr wire:key="lv-{{ $tab }}-{{ $request['id'] }}">
                                         <td>{{ ucfirst($request['leave_type']) }}</td>
                                         <td>
                                             {{ \Carbon\Carbon::parse($request['start_date'])->format('d M Y') }}
                                             to
                                             {{ \Carbon\Carbon::parse($request['end_date'])->format('d M Y') }}
                                         </td>
-                                        <td>{{ $request['days_taken'] }}</td>
                                         <td>
-                                            <x-nks.badge tone="gold">
+                                            {{ $request['days_taken'] }}
+                                            @if (! empty($request['partial_approved_days']))
+                                                <small>({{ (float) $request['partial_approved_days'] }} approved)</small>
+                                            @endif
+                                        </td>
+                                        <td>
+                                            <x-nks.badge tone="{{ \App\Livewire\Employee\Leave::statusTone($request['status']) }}">
                                                 {{ ucfirst(str_replace('_', ' ', $request['status'])) }}
                                             </x-nks.badge>
                                         </td>
-                                        <td>{{ isset($request['created_at']) ? \Carbon\Carbon::parse($request['created_at'])->format('d M Y') : '-' }}</td>
-                                    </tr>
-                                @endforeach
-                            </tbody>
-                        </table>
-                    </div>
-                @endif
-            </div>
-        @elseif ($tab === 'requests')
-            <div class="panel">
-                <h2>My Leave Requests</h2>
-                @if (count($myRequests) === 0)
-                    <div class="nks-card-empty">
-                        <i class="fa-solid fa-inbox"></i>
-                        <p>You have not submitted any leave requests.</p>
-                    </div>
-                @else
-                    <div class="nks-table-wrapper">
-                        <table class="nks-table">
-                            <thead>
-                                <tr>
-                                    <th>Type</th>
-                                    <th>Dates</th>
-                                    <th>Days</th>
-                                    <th>Status</th>
-                                    <th>Submitted</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                @foreach ($myRequests as $request)
-                                    <tr>
-                                        <td>{{ ucfirst($request['leave_type']) }}</td>
                                         <td>
-                                            {{ \Carbon\Carbon::parse($request['start_date'])->format('d M Y') }}
-                                            to
-                                            {{ \Carbon\Carbon::parse($request['end_date'])->format('d M Y') }}
-                                        </td>
-                                        <td>{{ $request['days_taken'] }}</td>
-                                        <td>
-                                            <x-nks.badge tone="{{ in_array($request['status'], ['approved', 'auto_approved'], true) ? 'success' : (in_array($request['status'], ['rejected', 'cancelled'], true) ? 'danger' : 'gold') }}">
-                                                {{ ucfirst(str_replace('_', ' ', $request['status'])) }}
-                                            </x-nks.badge>
+                                            @if (! empty($request['approver']) && ! in_array($request['status'], ['pending', 'cancelled'], true))
+                                                <div>{{ $request['approver']['first_name'] }} {{ $request['approver']['last_name'] }}</div>
+                                            @endif
+                                            @if (! empty($request['rejection_reason']))
+                                                <small>{{ $request['rejection_reason'] }}</small>
+                                            @endif
+                                            @if ($request['status'] === 'approved_pending_proof' && ! empty($request['proof_upload_deadline']))
+                                                <small>Proof due {{ \Carbon\Carbon::parse($request['proof_upload_deadline'])->format('d M Y H:i') }}</small>
+                                            @endif
                                         </td>
                                         <td>{{ isset($request['created_at']) ? \Carbon\Carbon::parse($request['created_at'])->format('d M Y') : '-' }}</td>
+                                        <td>
+                                            @if ($request['status'] === 'approved_pending_proof')
+                                                <button type="button" wire:click="openProof({{ $request['id'] }})"
+                                                        class="nks-btn nks-btn--primary nks-btn--sm">
+                                                    <i class="fa-solid fa-paperclip"></i>
+                                                    Upload proof
+                                                </button>
+                                            @endif
+                                            @if ($this->canCancelRow($request))
+                                                <button type="button"
+                                                        wire:click="cancelRequest({{ $request['id'] }})"
+                                                        wire:confirm="Cancel this leave request?"
+                                                        wire:loading.attr="disabled" wire:target="cancelRequest"
+                                                        class="nks-btn nks-btn--outline nks-btn--sm">
+                                                    <i class="fa-solid fa-ban"></i>
+                                                    Cancel
+                                                </button>
+                                            @endif
+                                        </td>
                                     </tr>
                                 @endforeach
                             </tbody>
@@ -377,6 +372,34 @@
                         <i class="fa-solid fa-paper-plane" wire:loading.remove wire:target="submitHalfDay"></i>
                         <span class="nks-btn-spinner" wire:loading wire:target="submitHalfDay"></span>
                         Send to manager
+                    </button>
+                </footer>
+            </div>
+        </div>
+    @endif
+    @if ($proofForId)
+        <div class="nks-modal-backdrop" wire:click.self="closeProof">
+            <div class="nks-modal nks-modal--md">
+                <header class="nks-modal-head">
+                    <h3>Upload proof</h3>
+                    <button type="button" wire:click="closeProof" class="nks-modal-close">
+                        <i class="fa-solid fa-xmark"></i>
+                    </button>
+                </header>
+                <div class="nks-modal-body">
+                    <div class="nks-field">
+                        <label class="nks-label">Supporting document</label>
+                        <input type="file" wire:model="proofFile" accept=".pdf,.jpg,.jpeg,.png,.zip" class="nks-input">
+                        <span class="nks-help">PDF, JPG, PNG or ZIP up to 10MB.</span>
+                    </div>
+                </div>
+                <footer class="nks-modal-foot">
+                    <button type="button" wire:click="closeProof" class="nks-btn nks-btn--outline">Cancel</button>
+                    <button type="button" wire:click="uploadProof" class="nks-btn nks-btn--primary"
+                            wire:loading.attr="disabled" wire:target="uploadProof,proofFile">
+                        <i class="fa-solid fa-cloud-arrow-up" wire:loading.remove wire:target="uploadProof"></i>
+                        <span class="nks-btn-spinner" wire:loading wire:target="uploadProof"></span>
+                        Upload
                     </button>
                 </footer>
             </div>

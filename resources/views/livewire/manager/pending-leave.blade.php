@@ -79,7 +79,10 @@
                                     </td>
                                     <td>
                                         <span class="pl-reason">{{ \Illuminate\Support\Str::limit($row['reason'] ?? '—', 60) }}</span>
-                                    </td>$type = $row['leave_type'] ?? null;
+                                        @if (($row['status'] ?? '') === 'hold' && ! empty($row['rejection_reason']))
+                                            <small>On hold: {{ $row['rejection_reason'] }}</small>
+                                        @endif
+                                    </td>
                                     <td>
                                         <div class="pl-actions">
                                             <button type="button"
@@ -94,6 +97,14 @@
                                                 <i class="fa-solid fa-check"></i>
                                                 Approve
                                             </button>
+                                            @if (($row['status'] ?? '') === 'pending')
+                                                <button type="button"
+                                                        wire:click="openHold({{ $row['id'] }})"
+                                                        class="nks-btn nks-btn--outline nks-btn--sm">
+                                                    <i class="fa-solid fa-pause"></i>
+                                                    Hold
+                                                </button>
+                                            @endif
                                             @if ($this->canPartial($row))
                                                 <button type="button"
                                                         wire:click="openPartial({{ $row['id'] }})"
@@ -312,6 +323,35 @@
                     <button type="button" wire:click="submitPartial" class="nks-btn nks-btn--primary">
                         <i class="fa-solid fa-scissors"></i>
                         Confirm Partial
+                    </button>
+                </footer>
+            </div>
+        </div>
+    @endif
+    @if ($holdId)
+        <div class="pl-modal-backdrop" wire:click.self="closeHold">
+            <div class="pl-modal">
+                <header class="pl-modal-head">
+                    <h3>Place Request On Hold</h3>
+                    <button type="button" wire:click="closeHold" class="pl-modal-close">
+                        <i class="fa-solid fa-xmark"></i>
+                    </button>
+                </header>
+                <div class="pl-modal-body">
+                    <div class="nks-field">
+                        <label class="nks-label">Reason <span class="nks-required">*</span></label>
+                        <textarea wire:model="holdReason" class="nks-textarea"
+                                  placeholder="What do you need from the employee before deciding?"></textarea>
+                    </div>
+                </div>
+                <footer class="pl-modal-foot">
+                    <button type="button" wire:click="closeHold" class="nks-btn nks-btn--outline">Cancel</button>
+                    <button type="button" wire:click="hold({{ $holdId }})"
+                            wire:loading.attr="disabled" wire:target="hold"
+                            class="nks-btn nks-btn--primary">
+                        <i class="fa-solid fa-pause" wire:loading.remove wire:target="hold"></i>
+                        <span class="nks-btn-spinner" wire:loading wire:target="hold"></span>
+                        Place on hold
                     </button>
                 </footer>
             </div>

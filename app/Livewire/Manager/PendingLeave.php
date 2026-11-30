@@ -32,6 +32,9 @@ class PendingLeave extends Component
     public string $partialDays = '';
     public string $partialComment = '';
 
+    public ?int $holdId = null;
+    public string $holdReason = '';
+
     public bool $showApprove = false;
     public ?int $approveId = null;
     public string $approveComment = '';
@@ -158,21 +161,56 @@ class PendingLeave extends Component
 
     public function approve(int $id): void
     {
+        $this->openApprove($id);
+    }
+
+    public function hold(int $id): void
+    {
         $this->error = null;
         $this->flash = null;
 
-        $response = Api::post('/leave/approve', [
-            'leave_request_id' => $id,
-        ]);
+        $row = collect($this->requests)->firstWhere('id', $id);
+        $reason = trim($this->holdReason);
 
-        if (!$response['ok']) {
-            $this->error = $response['message'] ?? 'Failed to approve leave request.';
+        if ($reason === '') {
+            $this->error = 'Add a reason so the employee knows what is needed.';
             return;
         }
 
-        $this->flash = 'Leave request approved.';
+        $response = Api::post('/leave/hold', ['leave_request_id' => $id, 'reason' => $reason]);
+
+        if (! $response['ok']) {
+            $this->failWith($response, 'Failed to place the request on hold.');
+            return;
+        }
+
+        $this->closeHold();
         $this->closeView();
         $this->load();
+        $this->flash = 'Leave request placed on hold. The employee has been notified.';
+    }
+
+    public function openHold(int $id): void
+    {
+        $this->holdId = $id;
+        $this->holdReason = '';
+        $this->error = null;
+    }
+
+    public function closeHold(): void
+    {
+        $this->holdId = null;
+        $this->holdReason = '';
+    }
+
+    protected function failWith(array $response, string $fallback): void
+    {
+        $message = $response['message'] ?? null;
+        $first = collect($response['errors'] ?? [])->flatten()->first();
+
+        $this->error = ($message && $message !== 'Validation failed')
+            ? $message
+            : (is_string($first) && $first !== '' ? $first : ($message ?: $fallback));
     }
 
     public function openReject(int $id): void
@@ -204,14 +242,14 @@ class PendingLeave extends Component
         ]);
 
         if (!$response['ok']) {
-            $this->error = $response['message'] ?? 'Failed to reject leave request.';
+            $this->failWith($response, 'Failed to reject leave request.');
             return;
         }
 
-        $this->flash = 'Leave request rejected.';
         $this->closeReject();
         $this->closeView();
         $this->load();
+        $this->flash = 'Leave request rejected. The employee has been notified.';
     }
 
     public function openPartial(int $id): void
@@ -266,14 +304,14 @@ class PendingLeave extends Component
         ]);
 
         if (!$response['ok']) {
-            $this->error = $response['message'] ?? 'Failed to partially approve leave request.';
+            $this->failWith($response, 'Failed to partially approve leave request.');
             return;
         }
 
-        $this->flash = 'Leave request partially approved.';
         $this->closePartial();
         $this->closeView();
         $this->load();
+        $this->flash = 'Leave request partially approved. The employee has been notified.';
     }
 
     public static function leaveIcon(string $type): string
@@ -325,12 +363,12 @@ class PendingLeave extends Component
         ]);
 
         if (! $response['ok']) {
-            $this->error = $response['message'] ?? 'Failed to approve leave request.';
+            $this->failWith($response, 'Failed to approve leave request.');
             return;
         }
 
-        $this->flash = 'Leave request approved.';
         $this->closeApprove();
+        $this->flash = 'Leave request approved. The employee has been notified and the days now show on their timesheet.';
         $this->closeView();
         $this->load();
     }
