@@ -122,6 +122,74 @@ class PRTimesheetController extends Controller
     }
 
     /**
+     * Bring the leave rows up to date and refuse approval when hours sit on a leave day.
+     * Returns an error response, or null when the timesheet is consistent.
+     */
+    private function leaveGuard(PRTimesheet $timesheet)
+    {
+        $employee = $timesheet->user;
+
+        $stored = $timesheet->details()->where('entry_type', 'work')->get()
+            ->map(fn ($d) => ['work_date' => $d->work_date->format('Y-m-d'), 'hours_worked' => (float) $d->hours_worked])
+            ->all();
+
+        $conflicts = $this->leaveService()->conflicts($employee, $stored);
+
+        if ($conflicts) {
+            return $this->fail(
+                $this->leaveService()->conflictMessage($conflicts) . ' Reject the timesheet so the employee can correct it.',
+                422,
+                ['conflicts' => $conflicts]
+            );
+        }
+
+        $this->leaveService()->syncLeaveRows($timesheet, $employee);
+
+        return null;
+    }
+
+    /** Render and store the approved PDF; totals are recomputed so the PDF, payroll and screens agree. */
+    private function storeApprovedPdf(PRTimesheet $timesheet): array
+    {
+        $this->refreshTotals($timesheet);
+
+        $details = $timesheet->details()->with('project')->orderBy('work_date')->get();
+
+        $pdf = Pdf::loadView('pdf.pr-timesheet', [
+            'timesheet' => $timesheet->fresh(),
+            'user' => $timesheet->user,
+            'details' => $details,
+            'generated_at' => now()->format('d M Y H:i'),
+        ]);
+
+        $output = $pdf->output();
+        $path = 'pr-timesheets/pr-timesheet-' . $timesheet->user_id . '-' . $timesheet->month_year->format('Y-m') . '.pdf';
+        Storage::disk('public')->put($path, $output);
+
+        return [$path, hash('sha256', $output)];
+    }
+
+    /** Everyone who can run the payroll export page. */
+    private function notifyPayrollTeam(PRTimesheet $timesheet): void
+    {
+        $recipients = User::whereIn('role', ['director', 'operational_manager', 'admin', 'super_admin'])
+            ->where('is_active', true)
+            ->where('id', '!=', $timesheet->user_id)
+            ->get();
+
+        foreach ($recipients as $recipient) {
+            Notification::create([
+                'user_id' => $recipient->id,
+                'type' => 'PAYROLL_READY',
+                'title' => 'Timesheet Ready for Payroll',
+                'message' => "Timesheet for {$timesheet->user->full_name} ({$timesheet->month_year->format('F Y')}) is approved and ready for payroll export.",
+                'reference_id' => $timesheet->id,
+                'reference_type' => PRTimesheet::class,
+            ]);
+        }
+    }
+
+    /**
      * POST /api/v1/timesheet/pr/create
      */
     public function create(Request $request)
@@ -439,6 +507,10 @@ class PRTimesheetController extends Controller
             ], 422);
         }
 
+        if ($error = $this->leaveGuard($timesheet)) {
+            return $error;
+        }
+
         $l2Approver = User::where('role', 'operational_manager')
                 ->where('is_active', true)
                 ->where('id', '!=', $timesheet->user_id)
@@ -482,7 +554,7 @@ class PRTimesheetController extends Controller
             'user_id' => $timesheet->user_id,
             'type' => 'TIMESHEET_L1_APPROVED',
             'title' => 'Timesheet Approved by L1',
-            'message' => "Your timesheet for {$timesheet->month_year->format('F Y')} has been approved by L1 and is now awaiting L2 approval.",
+            'message' => "Your timesheet for {$timesheet->month_year->format('F Y')} has been approved by L1 and is now awaiting L2 approval." . ($request->comment ? " Note: {$request->comment}" : ''),
             'reference_id' => $timesheet->id,
             'reference_type' => PRTimesheet::class,
         ]);
@@ -633,18 +705,11 @@ class PRTimesheetController extends Controller
             ], 422);
         }
 
-        // Generate PDF
-        $pdf = Pdf::loadView('pdf.pr-timesheet', [
-            'timesheet' => $timesheet,
-            'user' => $timesheet->user,
-            'details' => $timesheet->details,
-            'generated_at' => now()->format('d M Y H:i'),
-        ]);
+        if ($error = $this->leaveGuard($timesheet)) {
+            return $error;
+        }
 
-        $filename = 'pr-timesheet-' . $timesheet->user_id . '-' . $timesheet->month_year->format('Y-m') . '.pdf';
-        $path = 'pr-timesheets/' . $filename;
-        Storage::disk('public')->put($path, $pdf->output());
-        $pdfHash = hash('sha256', $pdf->output());
+        [$path, $pdfHash] = $this->storeApprovedPdf($timesheet);
 
         $timesheet->status = 'approved';
         $timesheet->level2_approved_at = now();
@@ -657,22 +722,12 @@ class PRTimesheetController extends Controller
             'user_id' => $timesheet->user_id,
             'type' => 'TIMESHEET_APPROVED',
             'title' => 'Timesheet Fully Approved',
-            'message' => "Your timesheet for {$timesheet->month_year->format('F Y')} has been fully approved and is ready for payroll processing.",
+            'message' => "Your timesheet for {$timesheet->month_year->format('F Y')} has been fully approved and is ready for payroll processing." . ($request->comment ? " Note: {$request->comment}" : ''),
             'reference_id' => $timesheet->id,
             'reference_type' => PRTimesheet::class,
         ]);
 
-        $financeUsers = User::where('role', 'finance')->orWhere('role', 'admin')->get();
-        foreach ($financeUsers as $finance) {
-            Notification::create([
-                'user_id' => $finance->id,
-                'type' => 'PAYROLL_READY',
-                'title' => 'Timesheet Ready for Payroll',
-                'message' => "Timesheet for {$timesheet->user->full_name} ({$timesheet->month_year->format('F Y')}) is approved and ready for payroll export.",
-                'reference_id' => $timesheet->id,
-                'reference_type' => PRTimesheet::class,
-            ]);
-        }
+        $this->notifyPayrollTeam($timesheet);
 
         AuditService::log(
             action: 'PR_L2_APPROVED',
@@ -1081,21 +1136,14 @@ class PRTimesheetController extends Controller
             ?? $timesheet->level1_rejection_reason
             ?? null;
 
-        $pdf = Pdf::loadView('pdf.pr-timesheet', [
-            'timesheet' => $timesheet,
-            'user' => $timesheet->user,
-            'details' => $timesheet->details,
-            'generated_at' => now()->format('d M Y H:i'),
-        ]);
-        $filename = 'pr-timesheet-' . $timesheet->user_id . '-' . $timesheet->month_year->format('Y-m') . '.pdf';
-        $path = 'pr-timesheets/' . $filename;
-        Storage::disk('public')->put($path, $pdf->output());
-        $pdfHash = hash('sha256', $pdf->output());
+        $this->leaveService()->syncLeaveRows($timesheet, $timesheet->user);
+        [$path, $pdfHash] = $this->storeApprovedPdf($timesheet);
 
         $timesheet->status = 'approved';
         $timesheet->level2_approver_id = $user->id;
         $timesheet->level2_approved_at = now();
         $timesheet->level2_rejection_reason = null;
+        $timesheet->level2_approval_comment = $request->comment;
         $timesheet->pdf_path = $path;
         $timesheet->pdf_hash = $pdfHash;
         $timesheet->save();
@@ -1127,17 +1175,7 @@ class PRTimesheetController extends Controller
             'reference_type' => PRTimesheet::class,
         ]);
 
-        $financeUsers = User::where('role', 'finance')->orWhere('role', 'admin')->get();
-        foreach ($financeUsers as $finance) {
-            Notification::create([
-                'user_id' => $finance->id,
-                'type' => 'PAYROLL_READY',
-                'title' => 'Timesheet Ready for Payroll (Override)',
-                'message' => "Timesheet for {$timesheet->user->full_name} ({$timesheet->month_year->format('F Y')}) was approved via Director override.",
-                'reference_id' => $timesheet->id,
-                'reference_type' => PRTimesheet::class,
-            ]);
-        }
+        $this->notifyPayrollTeam($timesheet);
 
         return response()->json([
             'status' => 'success',

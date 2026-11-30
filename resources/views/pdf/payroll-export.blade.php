@@ -49,6 +49,8 @@
                 <th>Month</th>
                 <th style="text-align: right;">Reg Hrs</th>
                 <th style="text-align: right;">OT Hrs</th>
+                <th style="text-align: right;">Leave</th>
+                <th style="text-align: right;">Unpaid</th>
                 <th style="text-align: right;">Rate</th>
                 <th style="text-align: right;">Reg Amt</th>
                 <th style="text-align: right;">OT Amt</th>
@@ -65,6 +67,8 @@
                     <td>{{ $ts['month'] }}</td>
                     <td style="text-align: right;">{{ number_format($ts['regular_hours'], 2) }}</td>
                     <td style="text-align: right;">{{ number_format($ts['overtime_hours'], 2) }}</td>
+                    <td style="text-align: right;">{{ $ts['leave_days'] ?? 0 }}</td>
+                    <td style="text-align: right;">{{ $ts['unpaid_leave_days'] ?? 0 }}</td>
                     <td style="text-align: right;">{{ number_format($ts['hourly_rate'], 2) }}</td>
                     <td style="text-align: right;">{{ number_format($ts['regular_amount'], 2) }}</td>
                     <td style="text-align: right;">{{ number_format($ts['overtime_amount'], 2) }}</td>
@@ -75,6 +79,8 @@
                 <td colspan="5">TOTAL</td>
                 <td style="text-align: right;">{{ number_format($payroll['summary']['total_regular_hours'], 2) }}</td>
                 <td style="text-align: right;">{{ number_format($payroll['summary']['total_overtime_hours'], 2) }}</td>
+                <td style="text-align: right;">{{ $payroll['summary']['total_leave_days'] ?? 0 }}</td>
+                <td style="text-align: right;">{{ $payroll['summary']['total_unpaid_leave_days'] ?? 0 }}</td>
                 <td></td>
                 <td></td>
                 <td></td>
