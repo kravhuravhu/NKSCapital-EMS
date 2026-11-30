@@ -18,9 +18,108 @@ use Carbon\Carbon;
 use App\Models\LeaveCalendar;
 use App\Models\SystemConfig;
 use App\Support\RoleCheck;
+use App\Services\TimesheetLeaveService;
+use Illuminate\Support\Facades\DB;
 
 class PRTimesheetController extends Controller
 {
+    private function leaveService(): TimesheetLeaveService
+    {
+        return app(TimesheetLeaveService::class);
+    }
+
+    private function fail(string $message, int $status = 422, array $extra = [])
+    {
+        return response()->json(array_merge(['status' => 'error', 'message' => $message], $extra), $status);
+    }
+
+    /**
+     * Turn UI rows into storable rows. Blank rows are dropped and a row that
+     * carries overtime_hours is split into a regular row plus an overtime row.
+     */
+    private function normalizeEntries(array $entries): array
+    {
+        $out = [];
+
+        foreach ($entries as $e) {
+            $regular = (float) ($e['hours_worked'] ?? 0);
+            $overtime = (float) ($e['overtime_hours'] ?? 0);
+            $legacyOvertime = filter_var($e['is_overtime'] ?? false, FILTER_VALIDATE_BOOLEAN);
+
+            if ($regular <= 0 && $overtime <= 0) {
+                continue;
+            }
+
+            $base = [
+                'work_date' => $e['work_date'] ?? null,
+                'project_id' => ($e['project_id'] ?? '') === '' ? null : ($e['project_id'] ?? null),
+                'task_description' => $e['task_description'] ?? null,
+            ];
+
+            if ($legacyOvertime) {
+                $out[] = $base + ['hours_worked' => $regular, 'is_overtime' => true];
+                continue;
+            }
+
+            if ($regular > 0) {
+                $out[] = $base + ['hours_worked' => $regular, 'is_overtime' => false];
+            }
+
+            if ($overtime > 0) {
+                $out[] = $base + ['hours_worked' => $overtime, 'is_overtime' => true];
+            }
+        }
+
+        return $out;
+    }
+
+    /** Returns an error response, or null when the entries are acceptable. */
+    private function checkEntries(User $user, array $entries, Carbon $month)
+    {
+        $validator = Validator::make(['entries' => $entries], [
+            'entries' => 'present|array',
+            'entries.*.work_date' => 'required|date',
+            'entries.*.project_id' => 'required|exists:projects,id',
+            'entries.*.hours_worked' => 'required|numeric|min:0.5|max:24',
+            'entries.*.task_description' => 'nullable|string|max:500',
+            'entries.*.is_overtime' => 'nullable|boolean',
+        ], [
+            'entries.*.work_date.required' => 'Every entry needs a date.',
+            'entries.*.project_id.required' => 'Select a project for every row that has hours.',
+            'entries.*.project_id.exists' => 'One of the selected projects is not valid.',
+            'entries.*.hours_worked.min' => 'Each entry needs at least 0.5 hours.',
+            'entries.*.hours_worked.max' => 'An entry cannot exceed 24 hours.',
+            'entries.*.task_description.max' => 'Task descriptions are limited to 500 characters.',
+        ]);
+
+        if ($validator->fails()) {
+            return $this->fail('Validation failed', 422, ['errors' => $validator->errors()]);
+        }
+
+        foreach ($entries as $entry) {
+            if (! Carbon::parse($entry['work_date'])->isSameMonth($month)) {
+                return $this->fail('Entry dates must fall within ' . $month->format('F Y') . '.');
+            }
+        }
+
+        $conflicts = $this->leaveService()->conflicts($user, $entries);
+
+        if ($conflicts) {
+            return $this->fail($this->leaveService()->conflictMessage($conflicts), 422, ['conflicts' => $conflicts]);
+        }
+
+        return null;
+    }
+
+    private function refreshTotals(PRTimesheet $timesheet): void
+    {
+        $timesheet->total_regular_hours = (float) $timesheet->details()
+            ->where('entry_type', 'work')->where('is_overtime', false)->sum('hours_worked');
+        $timesheet->total_overtime_hours = (float) $timesheet->details()
+            ->where('entry_type', 'work')->where('is_overtime', true)->sum('hours_worked');
+        $timesheet->save();
+    }
+
     /**
      * POST /api/v1/timesheet/pr/create
      */
@@ -29,70 +128,58 @@ class PRTimesheetController extends Controller
         $user = Auth::user();
 
         if ($user->employee_type !== 'pr') {
-            return response()->json([
-                'status' => 'error',
-                'message' => 'Only Projects employees can create PR timesheets'
-            ], 403);
+            return $this->fail('Only Projects employees can create PR timesheets', 403);
         }
 
         $validator = Validator::make($request->all(), [
-            'month_year' => 'required|date_format:Y-m-d',
-            'entries' => 'nullable|array',
-            'entries.*.work_date' => 'required_with:entries|date',
-            'entries.*.project_id' => 'required_with:entries|exists:projects,id',
-            'entries.*.hours_worked' => 'required_with:entries|numeric|min:0.5|max:24',
-            'entries.*.task_description' => 'nullable|string|max:500',
-            'entries.*.is_overtime' => 'nullable|boolean',
+            'month_year' => 'required|date',
+            'notes' => 'nullable|string|max:2000',
         ]);
 
-        if ($request->has('entries') && !empty($request->entries)) {
-            $leaveConflicts = $this->validateAgainstLeave($user, $request->entries);
-            if ($leaveConflicts) {
-                return response()->json([
-                    'status' => 'error',
-                    'message' => 'Cannot add work hours on approved leave days',
-                    'conflicts' => $leaveConflicts,
-                ], 422);
-            }
-        }
-
         if ($validator->fails()) {
-            return response()->json([
-                'status' => 'error',
-                'message' => 'Validation failed',
-                'errors' => $validator->errors()
-            ], 422);
+            return $this->fail('Validation failed', 422, ['errors' => $validator->errors()]);
         }
 
-        $monthYear = Carbon::parse($request->month_year)->startOfMonth();
+        $month = Carbon::parse($request->month_year)->startOfMonth();
 
         $existing = PRTimesheet::where('user_id', $user->id)
-            ->where('month_year', $monthYear->format('Y-m-d'))
+            ->where('month_year', $month->format('Y-m-d'))
             ->first();
 
         if ($existing) {
-            return response()->json([
-                'status' => 'error',
-                'message' => 'Timesheet already exists for this month',
-                'data' => ['timesheet_id' => $existing->id]
-            ], 409);
+            return $this->fail('Timesheet already exists for this month', 409, [
+                'data' => ['timesheet_id' => $existing->id],
+            ]);
         }
 
-        $timesheet = PRTimesheet::create([
-            'user_id' => $user->id,
-            'month_year' => $monthYear->format('Y-m-d'),
-            'status' => 'draft',
-        ]);
+        $entries = $this->normalizeEntries((array) $request->input('entries', []));
 
-        if ($request->has('entries')) {
-            $this->saveEntries($timesheet, $request->entries);
+        if ($error = $this->checkEntries($user, $entries, $month)) {
+            return $error;
         }
+
+        $leaveDays = 0;
+
+        $timesheet = DB::transaction(function () use ($user, $month, $request, $entries, &$leaveDays) {
+            $timesheet = PRTimesheet::create([
+                'user_id' => $user->id,
+                'month_year' => $month->format('Y-m-d'),
+                'status' => 'draft',
+                'notes' => $request->notes,
+            ]);
+
+            $this->saveEntries($timesheet, $entries);
+            $leaveDays = $this->leaveService()->syncLeaveRows($timesheet, $user);
+            $this->refreshTotals($timesheet);
+
+            return $timesheet;
+        });
 
         AuditService::log(
             action: 'PR_TIMESHEET_CREATED',
             tableName: 'pr_timesheets',
             recordId: $timesheet->id,
-            newValues: ['month_year' => $monthYear->format('Y-m-d')]
+            newValues: ['month_year' => $month->format('Y-m-d'), 'leave_days' => $leaveDays]
         );
 
         return response()->json([
@@ -101,7 +188,8 @@ class PRTimesheetController extends Controller
             'data' => [
                 'timesheet' => $timesheet->load('details.project'),
                 'total_hours' => $timesheet->total_hours,
-            ]
+                'leave_days' => $leaveDays,
+            ],
         ], 201);
     }
 
@@ -112,61 +200,50 @@ class PRTimesheetController extends Controller
     {
         $validator = Validator::make($request->all(), [
             'timesheet_id' => 'required|exists:pr_timesheets,id',
-            'entries' => 'required|array',
-            'entries.*.work_date' => 'required|date',
-            'entries.*.project_id' => 'required|exists:projects,id',
-            'entries.*.hours_worked' => 'required|numeric|min:0.5|max:24',
-            'entries.*.task_description' => 'nullable|string|max:500',
-            'entries.*.is_overtime' => 'nullable|boolean',
+            'entries' => 'nullable|array',
+            'notes' => 'nullable|string|max:2000',
         ]);
 
         if ($validator->fails()) {
-            return response()->json([
-                'status' => 'error',
-                'message' => 'Validation failed',
-                'errors' => $validator->errors(),
-            ], 422);
+            return $this->fail('Validation failed', 422, ['errors' => $validator->errors()]);
         }
 
         $user = Auth::user();
 
-        if (!empty($request->entries)) {
-            $leaveConflicts = $this->validateAgainstLeave($user, $request->entries);
-            if ($leaveConflicts) {
-                return response()->json([
-                    'status' => 'error',
-                    'message' => 'Cannot add work hours on approved leave days',
-                    'conflicts' => $leaveConflicts,
-                ], 422);
-            }
-        }
+        $timesheet = PRTimesheet::where('user_id', $user->id)->findOrFail($request->timesheet_id);
 
-        $timesheet = PRTimesheet::where('user_id', $user->id)
-            ->findOrFail($request->timesheet_id);
-
-        if (!in_array($timesheet->status, ['draft', 'rejected'], true)) {
-            return response()->json([
-                'status' => 'error',
-                'message' => 'Only draft or rejected timesheets can be edited',
+        if (! in_array($timesheet->status, ['draft', 'rejected'], true)) {
+            return $this->fail('Only draft or rejected timesheets can be edited', 422, [
                 'current_status' => $timesheet->status,
-            ], 422);
+            ]);
         }
 
-        $timesheet->details()->delete();
-        $this->saveEntries($timesheet, $request->entries);
+        $month = Carbon::parse($timesheet->month_year)->startOfMonth();
+        $entries = $this->normalizeEntries((array) $request->input('entries', []));
 
-        $totalRegular = (float) $timesheet->details()->where('is_overtime', false)->sum('hours_worked');
-        $totalOvertime = (float) $timesheet->details()->where('is_overtime', true)->sum('hours_worked');
+        if ($error = $this->checkEntries($user, $entries, $month)) {
+            return $error;
+        }
 
-        $timesheet->total_regular_hours = $totalRegular;
-        $timesheet->total_overtime_hours = $totalOvertime;
-        $timesheet->save();
+        $leaveDays = 0;
+
+        DB::transaction(function () use ($timesheet, $user, $request, $entries, &$leaveDays) {
+            $timesheet->details()->where('entry_type', 'work')->delete();
+            $this->saveEntries($timesheet, $entries);
+
+            if ($request->has('notes')) {
+                $timesheet->notes = $request->notes;
+            }
+
+            $leaveDays = $this->leaveService()->syncLeaveRows($timesheet, $user);
+            $this->refreshTotals($timesheet);
+        });
 
         AuditService::log(
             action: 'PR_DRAFT_SAVED',
             tableName: 'pr_timesheets',
             recordId: $timesheet->id,
-            newValues: ['entries_count' => count($request->entries), 'was_rejected' => $timesheet->wasChanged('status')],
+            newValues: ['entries_count' => count($entries), 'leave_days' => $leaveDays],
             logType: 'success'
         );
 
@@ -176,38 +253,25 @@ class PRTimesheetController extends Controller
             'data' => [
                 'timesheet_id' => $timesheet->id,
                 'total_hours' => $timesheet->total_hours,
-                'entries_count' => count($request->entries),
+                'entries_count' => count($entries),
+                'leave_days' => $leaveDays,
             ],
         ], 200);
     }
 
     /**
-     * check timesheet entries against leave days
+     * Monthly caps. A configured value wins; otherwise the regular cap is the
+     * month's working days (weekdays minus leave) at 8 hours each.
      */
-    private function validateAgainstLeave(User $user, array $entries): ?array
+    private function hourLimits(Carbon $month, int $leaveDays): array
     {
-        $conflicts = [];
-        foreach ($entries as $entry) {
-            $workDate = $entry['work_date'];
-            $leaveEntry = LeaveCalendar::where('user_id', $user->id)
-                ->where('leave_date', $workDate)
-                ->where(function ($q) {
-                    $q->where('is_approved', true)
-                      ->orWhere('is_pending_proof', true)
-                      ->orWhere('is_unpaid_conversion', true);
-                })
-                ->first();
+        $configured = SystemConfig::get('timesheet.max_regular_hours');
+        $workingDays = max(0, $this->leaveService()->weekdaysInMonth($month) - $leaveDays);
 
-            if ($leaveEntry) {
-                $conflicts[] = [
-                    'date' => $workDate,
-                    'leave_type' => $leaveEntry->leave_type,
-                    'is_pending_proof' => (bool) $leaveEntry->is_pending_proof,
-                    'is_unpaid_conversion' => (bool) $leaveEntry->is_unpaid_conversion,
-                ];
-            }
-        }
-        return empty($conflicts) ? null : $conflicts;
+        return [
+            'regular' => $configured !== null ? (float) $configured : (float) ($workingDays * 8),
+            'overtime' => (float) SystemConfig::get('timesheet.max_overtime_hours', 15),
+        ];
     }
 
     /**
@@ -220,66 +284,68 @@ class PRTimesheetController extends Controller
         ]);
 
         if ($validator->fails()) {
-            return response()->json([
-                'status' => 'error',
-                'message' => 'Validation failed',
-                'errors' => $validator->errors(),
-            ], 422);
+            return $this->fail('Validation failed', 422, ['errors' => $validator->errors()]);
         }
 
         $user = Auth::user();
-        $timesheet = PRTimesheet::with('details')
-            ->where('user_id', $user->id)
-            ->findOrFail($request->timesheet_id);
+        $timesheet = PRTimesheet::where('user_id', $user->id)->findOrFail($request->timesheet_id);
 
-        if (!$timesheet->canSubmit()) {
-            return response()->json([
-                'status' => 'error',
-                'message' => 'Timesheet cannot be submitted in current status',
+        if (! $timesheet->canSubmit()) {
+            return $this->fail('Timesheet cannot be submitted in current status', 422, [
                 'current_status' => $timesheet->status,
-            ], 422);
+            ]);
         }
 
-        $maxRegular = (float) SystemConfig::get('timesheet.max_regular_hours', 45);
-        $maxOvertime = (float) SystemConfig::get('timesheet.max_overtime_hours', 15);
-        $maxTotal = $maxRegular + $maxOvertime;
+        $month = Carbon::parse($timesheet->month_year)->startOfMonth();
 
-        $totalRegular = (float) $timesheet->details()->where('is_overtime', false)->sum('hours_worked');
-        $totalOvertime = (float) $timesheet->details()->where('is_overtime', true)->sum('hours_worked');
+        // Leave approved since the last save must not sit under logged hours.
+        $stored = $timesheet->details()->where('entry_type', 'work')->get()
+            ->map(fn ($d) => ['work_date' => $d->work_date->format('Y-m-d'), 'hours_worked' => (float) $d->hours_worked])
+            ->all();
 
-        if ($totalRegular > $maxRegular) {
-            return response()->json([
-                'status' => 'error',
-                'message' => "Regular hours cannot exceed {$maxRegular} hours",
+        $conflicts = $this->leaveService()->conflicts($user, $stored);
+
+        if ($conflicts) {
+            return $this->fail($this->leaveService()->conflictMessage($conflicts), 422, ['conflicts' => $conflicts]);
+        }
+
+        // Snapshot leave onto the timesheet so the approved record shows it.
+        $leaveDays = $this->leaveService()->syncLeaveRows($timesheet, $user);
+        $workRows = $timesheet->details()->where('entry_type', 'work')->count();
+
+        if ($workRows === 0 && $leaveDays === 0) {
+            return $this->fail('Cannot submit an empty timesheet');
+        }
+
+        $totalRegular = (float) $timesheet->details()->where('entry_type', 'work')->where('is_overtime', false)->sum('hours_worked');
+        $totalOvertime = (float) $timesheet->details()->where('entry_type', 'work')->where('is_overtime', true)->sum('hours_worked');
+        $limits = $this->hourLimits($month, $leaveDays);
+
+        if ($totalRegular > $limits['regular']) {
+            return $this->fail("Regular hours ({$totalRegular}) exceed the {$limits['regular']} hours allowed for this month.", 422, [
                 'regular_hours' => $totalRegular,
-            ], 422);
+            ]);
         }
 
-        if ($totalRegular + $totalOvertime > $maxTotal) {
-            return response()->json([
-                'status' => 'error',
-                'message' => "Total hours cannot exceed {$maxTotal} hours",
-                'total_hours' => $totalRegular + $totalOvertime,
-            ], 422);
-        }
-
-        if ($timesheet->details()->count() === 0) {
-            return response()->json([
-                'status' => 'error',
-                'message' => 'Cannot submit empty timesheet',
-            ], 422);
+        if ($totalOvertime > $limits['overtime']) {
+            return $this->fail("Overtime hours ({$totalOvertime}) exceed the {$limits['overtime']} hours allowed for this month.", 422, [
+                'overtime_hours' => $totalOvertime,
+            ]);
         }
 
         $project = $user->project;
-        $l1ApproverId = $project ? $project->project_manager_id : null;
+        $l1ApproverId = $project?->project_manager_id ?: $user->manager_id;
+
+        if (! $l1ApproverId) {
+            return $this->fail('No approver is assigned to you (project manager or line manager). Ask an administrator to assign one, then submit again.');
+        }
 
         $timesheet->status = 'pending_l1';
         $timesheet->level1_approver_id = $l1ApproverId;
         $timesheet->level2_approver_id = null;
         $timesheet->total_regular_hours = $totalRegular;
         $timesheet->total_overtime_hours = $totalOvertime;
-        // Clear stale rejection and approval timestamps so a resubmitted
-        // rejected timesheet does not carry its prior rejection reason.
+        // Clear stale rejection and approval data so a resubmitted timesheet starts clean.
         $timesheet->level1_rejection_reason = null;
         $timesheet->level2_rejection_reason = null;
         $timesheet->level1_approved_at = null;
@@ -288,16 +354,26 @@ class PRTimesheetController extends Controller
         $timesheet->level2_approval_comment = null;
         $timesheet->save();
 
-        if ($l1ApproverId) {
-            Notification::create([
-                'user_id' => $l1ApproverId,
-                'type' => 'TIMESHEET_PENDING_L1',
-                'title' => 'Timesheet Pending L1 Approval',
-                'message' => "{$user->full_name} submitted a timesheet for {$timesheet->month_year->format('F Y')} awaiting your approval.",
-                'reference_id' => $timesheet->id,
-                'reference_type' => PRTimesheet::class,
-            ]);
-        }
+        $period = $timesheet->month_year->format('F Y');
+        $leaveNote = $leaveDays > 0 ? " It records {$leaveDays} leave " . ($leaveDays === 1 ? 'day' : 'days') . '.' : '';
+
+        Notification::create([
+            'user_id' => $l1ApproverId,
+            'type' => 'TIMESHEET_PENDING_L1',
+            'title' => 'Timesheet Pending L1 Approval',
+            'message' => "{$user->full_name} submitted a timesheet for {$period} awaiting your approval.{$leaveNote}",
+            'reference_id' => $timesheet->id,
+            'reference_type' => PRTimesheet::class,
+        ]);
+
+        Notification::create([
+            'user_id' => $user->id,
+            'type' => 'TIMESHEET_SUBMITTED',
+            'title' => 'Timesheet Submitted',
+            'message' => "Your timesheet for {$period} was submitted for L1 approval.{$leaveNote}",
+            'reference_id' => $timesheet->id,
+            'reference_type' => PRTimesheet::class,
+        ]);
 
         AuditService::log(
             action: 'PR_TIMESHEET_SUBMITTED',
@@ -306,6 +382,7 @@ class PRTimesheetController extends Controller
             newValues: [
                 'total_regular_hours' => $totalRegular,
                 'total_overtime_hours' => $totalOvertime,
+                'leave_days' => $leaveDays,
                 'l1_approver_id' => $l1ApproverId,
             ]
         );
@@ -318,6 +395,7 @@ class PRTimesheetController extends Controller
                 'status' => $timesheet->status,
                 'total_regular_hours' => $totalRegular,
                 'total_overtime_hours' => $totalOvertime,
+                'leave_days' => $leaveDays,
                 'l1_approver_id' => $l1ApproverId,
             ],
         ], 200);

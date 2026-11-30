@@ -19,6 +19,7 @@ use Barryvdh\DomPDF\Facade\Pdf;
 use Carbon\Carbon;
 use App\Models\LeaveCalendar;
 use App\Support\RoleCheck;
+use App\Services\TimesheetLeaveService;
 
 class PSTimesheetController extends Controller
 {
@@ -78,14 +79,6 @@ class PSTimesheetController extends Controller
             ], 409);
         }
 
-        // Create timesheet
-        $timesheet = PSTimesheet::create([
-            'user_id' => $user->id,
-            'month_year' => $monthYear->format('Y-m-d'),
-            'status' => 'draft',
-            'notes' => $request->notes,
-        ]);
-        
         // Check for leave day conflicts
         $leaveConflicts = [];
         foreach ($request->entries as $entry) {
@@ -117,6 +110,14 @@ class PSTimesheetController extends Controller
             ], 422);
         }
 
+        // Create timesheet
+        $timesheet = PSTimesheet::create([
+            'user_id' => $user->id,
+            'month_year' => $monthYear->format('Y-m-d'),
+            'status' => 'draft',
+            'notes' => $request->notes,
+        ]);
+
         // Create details
         $totalHours = 0;
         foreach ($request->entries as $entry) {
@@ -135,6 +136,9 @@ class PSTimesheetController extends Controller
 
         $timesheet->total_hours = $totalHours;
         $timesheet->save();
+
+        // Record approved leave days on the timesheet so the client copy shows them
+        app(TimesheetLeaveService::class)->syncLeaveRows($timesheet, $user);
 
         // Audit log
         AuditService::log(

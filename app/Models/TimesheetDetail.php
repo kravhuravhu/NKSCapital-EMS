@@ -17,14 +17,27 @@ class TimesheetDetail extends Model
         'is_overtime',
         'task_description',
         'is_billable',
+        'entry_type',
+        'leave_type',
+        'leave_request_id',
     ];
 
     protected $casts = [
-        'work_date' => 'date',
+        'work_date' => 'date:Y-m-d',
         'hours_worked' => 'decimal:2',
         'is_overtime' => 'boolean',
         'is_billable' => 'boolean',
     ];
+
+    public function scopeWork($query)
+    {
+        return $query->where('entry_type', 'work');
+    }
+
+    public function scopeLeave($query)
+    {
+        return $query->where('entry_type', 'leave');
+    }
 
     public function timesheetParent(): MorphTo
     {

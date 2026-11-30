@@ -2,6 +2,7 @@
 
 namespace App\Livewire\Employee;
 
+use App\Services\TimesheetLeaveService;
 use App\Support\Api;
 use Carbon\Carbon;
 use Livewire\Component;
@@ -26,6 +27,7 @@ class Timesheet extends Component
     public array $projects = [];
     public array $leaveBalances = [];
     public array $leaveDays = [];
+    public array $leaveSnapshot = [];
 
     public array $historyItems = [];
     public bool $showHistory = false;
@@ -41,7 +43,8 @@ class Timesheet extends Component
 
     public function mount(): void
     {
-        $this->monthYear = $this->monthYear ?: now()->format('Y-m-d');
+        // monthYear is always 'Y-m' so it binds to <input type="month">
+        $this->monthYear = $this->monthYear ?: now()->format('Y-m');
         // load() fires from wire:init so the overlay can render during
         // the initial API round-trip. mount() only seeds defaults.
     }
@@ -80,12 +83,17 @@ class Timesheet extends Component
         }
     }
 
+    protected function monthStart(): Carbon
+    {
+        return Carbon::parse(substr($this->monthYear, 0, 7) . '-01')->startOfDay();
+    }
+
     protected function loadLeaveDays(): void
     {
-        $start = Carbon::parse($this->monthYear)->startOfMonth()->format('Y-m-d');
-        $end = Carbon::parse($this->monthYear)->endOfMonth()->format('Y-m-d');
-
-        $response = Api::get('/leave/my-days', ['from' => $start, 'to' => $end]);
+        $response = Api::get('/leave/my-days', [
+            'from' => $this->monthStart()->format('Y-m-d'),
+            'to' => $this->monthStart()->endOfMonth()->format('Y-m-d'),
+        ]);
 
         if (! $response['ok']) {
             $this->leaveDays = [];
@@ -94,9 +102,15 @@ class Timesheet extends Component
 
         $map = [];
         foreach ($response['data']['days'] ?? [] as $day) {
+            $type = $day['leave_type'] ?? 'leave';
+            $pending = (bool) ($day['is_pending_proof'] ?? false);
+            $unpaid = (bool) ($day['is_unpaid_conversion'] ?? false);
+
             $map[$day['date']] = [
-                'leave_type' => $day['leave_type'] ?? 'leave',
-                'is_pending_proof' => (bool) ($day['is_pending_proof'] ?? false),
+                'leave_type' => $type,
+                'is_pending_proof' => $pending,
+                'is_unpaid_conversion' => $unpaid,
+                'label' => TimesheetLeaveService::label($type, $pending, $unpaid),
             ];
         }
 
@@ -105,54 +119,62 @@ class Timesheet extends Component
 
     protected function loadTimesheet(): void
     {
-        $month = Carbon::parse($this->monthYear)->startOfMonth()->format('Y-m-d');
+        $month = $this->monthStart()->format('Y-m');
 
-        $path = $this->workflow === 'ps'
-            ? '/timesheet/ps/history'
-            : '/timesheet/pr/history';
-
+        $path = $this->workflow === 'ps' ? '/timesheet/ps/history' : '/timesheet/pr/history';
         $response = Api::get($path);
 
         $loaded = [];
         $this->timesheet = null;
+        $this->leaveSnapshot = [];
 
         if ($response['ok']) {
             $items = $response['data']['data'] ?? $response['data'] ?? [];
 
             $current = collect($items)->first(function ($row) use ($month) {
-                $rowMonth = isset($row['month_year'])
-                    ? Carbon::parse($row['month_year'])->startOfMonth()->format('Y-m-d')
-                    : null;
-
-                return $rowMonth === $month;
+                return isset($row['month_year'])
+                    && Carbon::parse($row['month_year'])->format('Y-m') === $month;
             });
 
             if ($current) {
                 $this->timesheet = $current;
                 $this->notes = $current['notes'] ?? '';
 
-                $detailPath = $this->workflow === 'ps'
-                    ? '/timesheet/ps/' . $current['id']
-                    : '/timesheet/pr/' . $current['id'];
-
+                $detailPath = ($this->workflow === 'ps' ? '/timesheet/ps/' : '/timesheet/pr/') . $current['id'];
                 $details = Api::get($detailPath);
 
                 if ($details['ok']) {
-                    $loaded = collect($details['data']['timesheet']['details'] ?? [])
-                        // Drop any stale entry that sits on a leave day, from before this fix
-                        ->reject(fn ($d) => isset($this->leaveDays[$d['work_date']]))
-                        ->map(fn ($d) => [
-                            'id' => $d['id'] ?? null,
-                            'work_date' => $d['work_date'],
-                            'project_id' => $d['project_id'],
-                            'project_name' => $d['project']['name'] ?? ($d['project']['project_code'] ?? ''),
-                            'task_description' => $d['task_description'] ?? '',
-                            'hours_worked' => number_format((float) $d['hours_worked'], 2, '.', ''),
-                            'overtime_hours' => number_format((float) ($d['is_overtime'] ? $d['hours_worked'] : 0), 2, '.', ''),
-                            'is_overtime' => (bool) ($d['is_overtime'] ?? false),
-                        ])
+                    $rows = collect($details['data']['timesheet']['details'] ?? []);
+
+                    $this->notes = $details['data']['timesheet']['notes'] ?? $this->notes;
+
+                    $this->leaveSnapshot = $rows
+                        ->filter(fn ($d) => ($d['entry_type'] ?? 'work') === 'leave')
+                        ->mapWithKeys(fn ($d) => [substr($d['work_date'], 0, 10) => [
+                            'leave_type' => $d['leave_type'] ?? 'leave',
+                            'label' => $d['task_description'] ?: 'On leave',
+                        ]])
+                        ->all();
+
+                    // Regular and overtime rows of the same day/project/task become one UI row
+                    $loaded = $rows
+                        ->filter(fn ($d) => ($d['entry_type'] ?? 'work') !== 'leave')
+                        ->groupBy(fn ($d) => substr($d['work_date'], 0, 10) . '|' . ($d['project_id'] ?? '') . '|' . ($d['task_description'] ?? ''))
+                        ->map(function ($group) {
+                            $first = $group->first();
+                            $regular = $group->filter(fn ($d) => ! (bool) ($d['is_overtime'] ?? false))->sum(fn ($d) => (float) $d['hours_worked']);
+                            $overtime = $group->filter(fn ($d) => (bool) ($d['is_overtime'] ?? false))->sum(fn ($d) => (float) $d['hours_worked']);
+
+                            return [
+                                'work_date' => substr($first['work_date'], 0, 10),
+                                'project_id' => $first['project_id'],
+                                'task_description' => $first['task_description'] ?? '',
+                                'hours_worked' => number_format($regular, 2, '.', ''),
+                                'overtime_hours' => number_format($overtime, 2, '.', ''),
+                            ];
+                        })
                         ->values()
-                        ->toArray();
+                        ->all();
                 }
             }
         }
@@ -164,8 +186,36 @@ class Timesheet extends Component
 
     public function updatedMonthYear(): void
     {
+        $this->monthYear = substr($this->monthYear, 0, 7);
+        $this->error = null;
         $this->loadLeaveDays();
         $this->loadTimesheet();
+    }
+
+    public function updatedEntries($value, $key): void
+    {
+        if (! str_ends_with((string) $key, 'work_date')) {
+            return;
+        }
+
+        $index = (int) explode('.', (string) $key)[0];
+        $date = (string) $value;
+
+        $valid = $date !== '' && Carbon::parse($date)->isSameMonth($this->monthStart());
+
+        if (! $valid) {
+            $this->error = 'Dates must stay inside ' . $this->monthStart()->format('F Y') . '.';
+        } elseif (Carbon::parse($date)->isWeekend()) {
+            $this->error = 'Weekends are not working days.';
+            $valid = false;
+        } elseif ($this->isLeaveDay($date)) {
+            $this->error = Carbon::parse($date)->format('d M Y') . ' is a leave day and is recorded automatically.';
+            $valid = false;
+        }
+
+        if (! $valid) {
+            $this->entries[$index]['work_date'] = $this->nextWorkingDate($index) ?? '';
+        }
     }
 
     public function isLeaveDay(string $date): bool
@@ -173,61 +223,82 @@ class Timesheet extends Component
         return isset($this->leaveDays[$date]);
     }
 
-    public function leaveInfoFor(string $date): ?array
+    public function getIsEditableProperty(): bool
     {
-        return $this->leaveDays[$date] ?? null;
-    }
-
-    public function getLeaveDaysInMonthProperty(): array
-    {
-        $monthStart = Carbon::parse($this->monthYear)->startOfMonth();
-        $monthEnd = Carbon::parse($this->monthYear)->endOfMonth();
-
-        $filtered = [];
-        foreach ($this->leaveDays as $date => $info) {
-            $dateObj = Carbon::parse($date);
-            if ($dateObj->lt($monthStart) || $dateObj->gt($monthEnd)) continue;
-            if ($dateObj->isWeekend()) continue;
-            $filtered[$date] = $info;
+        if (! $this->timesheet) {
+            return true;
         }
 
-        ksort($filtered);
+        // PS timesheets have no draft-update endpoint; they are locked once created
+        if ($this->workflow === 'ps') {
+            return false;
+        }
 
-        return $filtered;
+        return in_array($this->timesheet['status'] ?? 'draft', ['draft', 'rejected'], true);
     }
 
     /**
-     * Returns the leave day groups as formatted ranges for the banner.
+     * Leave shown on the sheet. Editable sheets use the live leave calendar;
+     * submitted sheets show the snapshot stored on the timesheet itself.
      */
+    public function getLeaveDaysInMonthProperty(): array
+    {
+        if ($this->timesheet && ! $this->isEditable && $this->leaveSnapshot) {
+            $days = $this->leaveSnapshot;
+        } else {
+            $start = $this->monthStart();
+            $end = $this->monthStart()->endOfMonth();
+            $days = [];
+
+            foreach ($this->leaveDays as $date => $info) {
+                $d = Carbon::parse($date);
+                if ($d->lt($start) || $d->gt($end) || $d->isWeekend()) continue;
+                $days[$date] = $info;
+            }
+        }
+
+        ksort($days);
+
+        return $days;
+    }
+
+    /** Work rows and leave rows interleaved by date for the table. */
+    public function getDisplayRowsProperty(): array
+    {
+        $rows = [];
+
+        foreach ($this->entries as $index => $entry) {
+            $rows[] = ['kind' => 'work', 'date' => $entry['work_date'], 'index' => $index];
+        }
+
+        foreach ($this->leaveDaysInMonth as $date => $info) {
+            $rows[] = ['kind' => 'leave', 'date' => $date, 'info' => $info];
+        }
+
+        usort($rows, fn ($a, $b) => strcmp($a['date'], $b['date']) ?: strcmp($a['kind'], $b['kind']) * -1);
+
+        return $rows;
+    }
+
     public function getLeaveDayGroupsProperty(): array
     {
-        $days = array_keys($this->getLeaveDaysInMonthProperty());
-
-        if (count($days) === 0) return [];
-
         $groups = [];
         $current = null;
 
-        foreach ($days as $date) {
-            $info = $this->leaveDays[$date];
+        foreach ($this->leaveDaysInMonth as $date => $info) {
             $type = $info['leave_type'];
-            $dateObj = Carbon::parse($date);
+            $day = Carbon::parse($date);
 
-            if ($current === null) {
-                $current = ['type' => $type, 'start' => $dateObj, 'end' => $dateObj];
+            if ($current && $current['type'] === $type && $this->nextWeekday($current['end'])->equalTo($day)) {
+                $current['end'] = $day;
                 continue;
             }
 
-            if ($current['type'] === $type && $current['end']->copy()->addDay()->format('Y-m-d') === $date) {
-                $current['end'] = $dateObj;
-                continue;
-            }
-
-            $groups[] = $current;
-            $current = ['type' => $type, 'start' => $dateObj, 'end' => $dateObj];
+            if ($current) $groups[] = $current;
+            $current = ['type' => $type, 'start' => $day, 'end' => $day];
         }
 
-        if ($current !== null) $groups[] = $current;
+        if ($current) $groups[] = $current;
 
         return array_map(fn ($g) => [
             'type' => $g['type'],
@@ -237,145 +308,163 @@ class Timesheet extends Component
         ], $groups);
     }
 
+    protected function nextWeekday(Carbon $date): Carbon
+    {
+        $next = $date->copy()->addDay();
+        while ($next->isWeekend()) $next->addDay();
+
+        return $next;
+    }
+
+    public function projectLabel($projectId): string
+    {
+        foreach ($this->projects as $row) {
+            if ((string) ($row['project']['id'] ?? '') === (string) $projectId) {
+                return $row['project']['name'] ?? ($row['project']['project_code'] ?? '');
+            }
+        }
+
+        return '';
+    }
+
+    protected function isWorkable(Carbon $date): bool
+    {
+        return ! $date->isWeekend() && ! $this->isLeaveDay($date->format('Y-m-d'));
+    }
+
+    protected function guardEditable(): bool
+    {
+        if ($this->isEditable) {
+            return true;
+        }
+
+        $this->error = 'This timesheet is locked. Recall it first if you need to change it.';
+
+        return false;
+    }
+
     public function addRow(): void
     {
+        if (! $this->guardEditable()) return;
+
         $next = $this->nextWorkingDate();
 
         if ($next === null) {
-            $this->error = 'No available working days left in this month (weekends and leave days are excluded).';
+            $this->error = 'No free working days left in this month (weekends and leave days are excluded).';
             return;
         }
 
-        $this->entries[] = [
-            'id' => null,
-            'work_date' => $next,
+        $this->entries[] = $this->blankEntry($next);
+    }
+
+    protected function blankEntry(string $date, array $overrides = []): array
+    {
+        return array_merge([
+            'work_date' => $date,
             'project_id' => $this->projects[0]['project']['id'] ?? '',
-            'project_name' => '',
             'task_description' => '',
             'hours_worked' => '8.00',
             'overtime_hours' => '0.00',
-            'is_overtime' => false,
-        ];
+        ], $overrides);
+    }
 
-        $this->resequenceDates();
+    /** One 8h row for every working day up to today that has no row yet. */
+    public function fillWorkingDays(): void
+    {
+        if (! $this->guardEditable()) return;
+
+        $used = collect($this->entries)->pluck('work_date')->all();
+        $cursor = $this->monthStart();
+        $end = $this->monthStart()->endOfMonth()->min(now()->endOfDay());
+        $added = 0;
+
+        while ($cursor->lte($end)) {
+            $date = $cursor->format('Y-m-d');
+
+            if ($this->isWorkable($cursor) && ! in_array($date, $used, true)) {
+                $this->entries[] = $this->blankEntry($date);
+                $added++;
+            }
+
+            $cursor->addDay();
+        }
+
+        usort($this->entries, fn ($a, $b) => strcmp($a['work_date'], $b['work_date']));
+        $this->entries = array_values($this->entries);
+
+        if ($added === 0) {
+            $this->error = 'Every working day up to today already has a row.';
+            return;
+        }
+
+        $this->flash = "{$added} working " . ($added === 1 ? 'day' : 'days') . ' added. Leave days are listed automatically. Review the project and hours, then save.';
     }
 
     public function duplicateRow(int $index): void
     {
-        if (! isset($this->entries[$index])) return;
+        if (! $this->guardEditable() || ! isset($this->entries[$index])) return;
 
         $copy = $this->entries[$index];
-        $copy['id'] = null;
+        $copy['work_date'] = $this->nextWorkingDate() ?? $copy['work_date'];
         $this->entries[] = $copy;
-
-        $this->resequenceDates();
     }
 
     public function deleteRow(int $index): void
     {
-        if (! isset($this->entries[$index])) return;
-
-        $row = $this->entries[$index];
-
-        $hasContent = ! empty($row['project_name'])
-            || ! empty($row['task_description'])
-            || ((float) $row['hours_worked'] > 0)
-            || ((float) $row['overtime_hours'] > 0);
-
-        if ($hasContent) {
-            $this->entries[$index]['project_name'] = '';
-            $this->entries[$index]['task_description'] = '';
-            $this->entries[$index]['hours_worked'] = '0.00';
-            $this->entries[$index]['overtime_hours'] = '0.00';
-            return;
-        }
+        if (! $this->guardEditable() || ! isset($this->entries[$index])) return;
 
         unset($this->entries[$index]);
         $this->entries = array_values($this->entries);
-        $this->resequenceDates();
     }
 
     /**
-     * Renumber every entry's work_date from the first valid working day,
-     * skipping weekends and any day the employee is on leave.
+     * Next date that is a working day (not a weekend, not leave). Prefers dates
+     * after the latest row, then falls back to any unused working day.
      */
-    protected function resequenceDates(): void
+    protected function nextWorkingDate(?int $exclude = null): ?string
     {
-        $monthStart = Carbon::parse($this->monthYear)->startOfMonth();
-        $monthEnd = Carbon::parse($this->monthYear)->endOfMonth();
-        $cursor = $monthStart->copy();
+        $start = $this->monthStart();
+        $end = $this->monthStart()->endOfMonth();
 
-        $this->advancePastBlockedDays($cursor, $monthEnd);
-
-        foreach ($this->entries as $i => $entry) {
-            $this->advancePastBlockedDays($cursor, $monthEnd);
-
-            if ($cursor->gt($monthEnd)) {
-                $this->entries[$i]['work_date'] = $monthEnd->copy()->format('Y-m-d');
-                continue;
-            }
-
-            $this->entries[$i]['work_date'] = $cursor->format('Y-m-d');
-            $cursor->addDay();
-        }
-    }
-
-    protected function advancePastBlockedDays(Carbon $cursor, Carbon $monthEnd): void
-    {
-        while (! $cursor->gt($monthEnd)
-            && ($cursor->isWeekend() || $this->isLeaveDay($cursor->format('Y-m-d')))) {
-            $cursor->addDay();
-        }
-    }
-
-    /**
-     * Next available working date that is not a weekend and not a leave day.
-     * Returns null when the month is exhausted.
-     */
-    protected function nextWorkingDate(): ?string
-    {
-        $monthStart = Carbon::parse($this->monthYear)->startOfMonth();
-        $monthEnd = Carbon::parse($this->monthYear)->endOfMonth();
-
-        $latest = collect($this->entries)
+        $used = collect($this->entries)
+            ->reject(fn ($e, $i) => $i === $exclude)
             ->pluck('work_date')
             ->filter()
-            ->map(fn ($d) => Carbon::parse($d))
-            ->sortDesc()
-            ->first();
+            ->all();
 
-        $cursor = ($latest ?? $monthStart->copy()->subDay())->copy()->addDay();
+        $latest = $used ? max($used) : null;
+        $cursor = $latest ? Carbon::parse($latest)->addDay() : $start->copy();
 
-        $this->advancePastBlockedDays($cursor, $monthEnd);
-
-        if ($cursor->gt($monthEnd)) {
-            // Wrap to the beginning and look for the first available day
-            $cursor = $monthStart->copy();
-            $this->advancePastBlockedDays($cursor, $monthEnd);
-
-            if ($cursor->gt($monthEnd)) return null;
-
-            $used = collect($this->entries)->pluck('work_date')->all();
-
-            while (in_array($cursor->format('Y-m-d'), $used, true)) {
-                $cursor->addDay();
-                $this->advancePastBlockedDays($cursor, $monthEnd);
-
-                if ($cursor->gt($monthEnd)) return null;
-            }
+        while ($cursor->lte($end)) {
+            if ($this->isWorkable($cursor)) return $cursor->format('Y-m-d');
+            $cursor->addDay();
         }
 
-        return $cursor->format('Y-m-d');
+        $cursor = $start->copy();
+
+        while ($cursor->lte($end)) {
+            if ($this->isWorkable($cursor) && ! in_array($cursor->format('Y-m-d'), $used, true)) {
+                return $cursor->format('Y-m-d');
+            }
+            $cursor->addDay();
+        }
+
+        return null;
+    }
+
+    protected function hours($value): float
+    {
+        return (float) str_replace(',', '.', (string) $value);
     }
 
     public function getRegularHoursProperty(): float
     {
-        return collect($this->entries)->sum(fn ($e) => (float) $e['hours_worked']);
+        return collect($this->entries)->sum(fn ($e) => $this->hours($e['hours_worked']));
     }
 
     public function getOvertimeHoursProperty(): float
     {
-        return collect($this->entries)->sum(fn ($e) => (float) $e['overtime_hours']);
+        return collect($this->entries)->sum(fn ($e) => $this->hours($e['overtime_hours']));
     }
 
     public function getTotalHoursProperty(): float
@@ -385,7 +474,7 @@ class Timesheet extends Component
 
     public function getLeaveTakenProperty(): float
     {
-        return count($this->getLeaveDaysInMonthProperty());
+        return count($this->leaveDaysInMonth);
     }
 
     public function getProgressPercentProperty(): int
@@ -399,146 +488,205 @@ class Timesheet extends Component
     public function getWorkingDaysCompletedProperty(): int
     {
         return collect($this->entries)
-            ->filter(fn ($e) => (float) $e['hours_worked'] > 0)
+            ->filter(fn ($e) => $this->hours($e['hours_worked']) > 0)
             ->unique('work_date')
             ->count();
     }
 
     public function getWorkingDaysTargetProperty(): int
     {
-        $start = Carbon::parse($this->monthYear)->startOfMonth();
-        $end = Carbon::parse($this->monthYear)->endOfMonth();
+        $start = $this->monthStart();
+        $end = $this->monthStart()->endOfMonth();
+        $leave = $this->leaveDaysInMonth;
         $count = 0;
-        $current = $start->copy();
 
-        while ($current->lte($end)) {
-            if (! $current->isWeekend() && ! $this->isLeaveDay($current->format('Y-m-d'))) {
-                $count++;
-            }
-            $current->addDay();
+        for ($d = $start->copy(); $d->lte($end); $d->addDay()) {
+            if (! $d->isWeekend() && ! isset($leave[$d->format('Y-m-d')])) $count++;
         }
 
         return $count;
     }
 
-    /**
-     * Client-side guard so we never send a payload the backend will reject.
-     */
-    protected function findLeaveConflicts(): array
+    /** Rows the API receives. Blank rows are dropped server-side too. */
+    protected function payloadEntries(): array
     {
-        $conflicts = [];
+        return collect($this->entries)->map(fn ($e) => [
+            'work_date' => $e['work_date'],
+            'project_id' => $e['project_id'] ?? null,
+            'task_description' => $e['task_description'] ?? '',
+            'hours_worked' => $this->hours($e['hours_worked']),
+            'overtime_hours' => $this->hours($e['overtime_hours']),
+        ])->values()->all();
+    }
 
+    /** Catch what the backend would reject, with messages that name the row. */
+    protected function validateLocally(): bool
+    {
         foreach ($this->entries as $entry) {
-            $date = $entry['work_date'];
-            $hasHours = (float) $entry['hours_worked'] > 0 || (float) $entry['overtime_hours'] > 0;
+            $total = $this->hours($entry['hours_worked']) + $this->hours($entry['overtime_hours']);
+            if ($total <= 0) continue;
 
-            if ($hasHours && $this->isLeaveDay($date)) {
-                $conflicts[] = Carbon::parse($date)->format('d M Y');
+            $label = Carbon::parse($entry['work_date'])->format('d M Y');
+
+            if ($this->isLeaveDay($entry['work_date'])) {
+                $this->error = "{$label} is a leave day. Clear the hours on that row.";
+                return false;
+            }
+
+            if (empty($entry['project_id'])) {
+                $this->error = "Select a project for {$label}.";
+                return false;
+            }
+
+            if ($this->hours($entry['hours_worked']) > 0 && $this->hours($entry['hours_worked']) < 0.5) {
+                $this->error = "Hours on {$label} must be at least 0.5.";
+                return false;
             }
         }
 
-        return $conflicts;
+        return true;
     }
 
-    public function createTimesheet(): void
+    protected function hasAnythingToSave(): bool
+    {
+        return collect($this->entries)->contains(fn ($e) => $this->hours($e['hours_worked']) + $this->hours($e['overtime_hours']) > 0)
+            || count($this->leaveDaysInMonth) > 0;
+    }
+
+    protected function failWith(array $response, string $fallback): void
+    {
+        $this->error = collect($response['errors'] ?? [])->flatten()->first()
+            ?: ($response['message'] ?: $fallback);
+    }
+
+    protected function leaveSuffix(?int $days): string
+    {
+        $days = (int) $days;
+
+        return $days > 0 ? " {$days} leave " . ($days === 1 ? 'day is' : 'days are') . ' recorded on it.' : '';
+    }
+
+    public function createTimesheet(bool $quiet = false): bool
     {
         $this->error = null;
 
-        $conflicts = $this->findLeaveConflicts();
-        if (! empty($conflicts)) {
-            $this->error = 'These rows fall on leave days: ' . implode(', ', $conflicts) . '. Remove their hours first.';
-            return;
+        if (! $this->guardEditable() || ! $this->validateLocally()) return false;
+
+        if (! $this->hasAnythingToSave() && $this->workflow === 'ps') {
+            $this->error = 'Add at least one entry before creating the timesheet.';
+            return false;
         }
 
         $response = Api::post(
             $this->workflow === 'ps' ? '/timesheet/ps/create' : '/timesheet/pr/create',
             [
-                'month_year' => $this->monthYear,
-                'entries' => $this->entries,
+                'month_year' => $this->monthStart()->format('Y-m-d'),
+                'entries' => $this->payloadEntries(),
                 'notes' => $this->notes,
             ]
         );
 
-        if (! $response['ok']) {
-            $errs = $response['errors'] ?? [];
-            $this->error = collect($errs)->flatten()->first()
-                ?: ($response['message'] ?? 'Failed to create timesheet.');
-            return;
+        if (($response['status'] ?? 0) === 409) {
+            // Already exists (for example created in another tab): load it and continue
+            $this->loadTimesheet();
+            return $this->timesheet && $this->workflow === 'pr' ? $this->persistDraft($quiet) : false;
         }
 
-        $this->flash = 'Timesheet created.';
+        if (! $response['ok']) {
+            $this->failWith($response, 'Failed to create the timesheet.');
+            return false;
+        }
+
+        if (! $quiet) {
+            $this->flash = 'Timesheet created.' . $this->leaveSuffix($response['data']['leave_days'] ?? 0);
+        }
+
         $this->loadTimesheet();
+
+        return true;
+    }
+
+    protected function persistDraft(bool $quiet = false): bool
+    {
+        $response = Api::put('/timesheet/pr/save-draft', [
+            'timesheet_id' => $this->timesheet['id'],
+            'entries' => $this->payloadEntries(),
+            'notes' => $this->notes,
+        ]);
+
+        if (! $response['ok']) {
+            $this->failWith($response, 'Failed to save the draft.');
+            return false;
+        }
+
+        if (! $quiet) {
+            $this->flash = 'Draft saved.' . $this->leaveSuffix($response['data']['leave_days'] ?? 0);
+        }
+
+        return true;
     }
 
     public function saveDraft(): void
     {
+        $this->error = null;
+
+        if ($this->workflow !== 'pr') return;
+        if (! $this->guardEditable() || ! $this->validateLocally()) return;
+
         if (! $this->timesheet) {
             $this->createTimesheet();
             return;
         }
 
-        $this->error = null;
-
-        $conflicts = $this->findLeaveConflicts();
-        if (! empty($conflicts)) {
-            $this->error = 'These rows fall on leave days: ' . implode(', ', $conflicts) . '. Remove their hours first.';
-            return;
+        if ($this->persistDraft()) {
+            $this->loadTimesheet();
         }
-
-        $response = Api::put('/timesheet/pr/save-draft', [
-            'timesheet_id' => $this->timesheet['id'],
-            'entries' => $this->entries,
-        ]);
-
-        if (! $response['ok']) {
-            $errs = $response['errors'] ?? [];
-            $this->error = collect($errs)->flatten()->first()
-                ?: ($response['message'] ?? 'Failed to save draft.');
-            return;
-        }
-
-        $this->flash = 'Draft saved.';
     }
 
     public function submitForApproval(): void
     {
-        if (! $this->timesheet) {
-            $this->createTimesheet();
-            return;
-        }
-
         $this->error = null;
 
-        $conflicts = $this->findLeaveConflicts();
-        if (! empty($conflicts)) {
-            $this->error = 'These rows fall on leave days: ' . implode(', ', $conflicts) . '. Remove their hours first.';
+        if ($this->workflow !== 'pr') return;
+        if (! $this->guardEditable() || ! $this->validateLocally()) return;
+
+        if (! $this->hasAnythingToSave()) {
+            $this->error = 'Add at least one entry before submitting.';
             return;
         }
 
-        $saveResponse = Api::put('/timesheet/pr/save-draft', [
-            'timesheet_id' => $this->timesheet['id'],
-            'entries' => $this->entries,
-        ]);
-
-        if (! $saveResponse['ok']) {
-            $errs = $saveResponse['errors'] ?? [];
-            $this->error = collect($errs)->flatten()->first()
-                ?: ($saveResponse['message'] ?? 'Unable to sync draft before submitting.');
+        if (! $this->timesheet) {
+            if (! $this->createTimesheet(true)) return;
+        } elseif (! $this->persistDraft(true)) {
             return;
         }
 
-        $response = Api::post('/timesheet/pr/submit', [
-            'timesheet_id' => $this->timesheet['id'],
-        ]);
+        $response = Api::post('/timesheet/pr/submit', ['timesheet_id' => $this->timesheet['id']]);
 
         if (! $response['ok']) {
-            $errs = $response['errors'] ?? [];
-            $this->error = collect($errs)->flatten()->first()
-                ?: ($response['message'] ?? 'Failed to submit.');
+            $this->failWith($response, 'Failed to submit the timesheet.');
+            $this->loadTimesheet();
             return;
         }
 
-        $this->flash = 'Submitted for approval.';
+        $this->flash = 'Timesheet submitted for approval.' . $this->leaveSuffix($response['data']['leave_days'] ?? 0);
+        $this->loadTimesheet();
+    }
+
+    public function recallTimesheet(): void
+    {
+        $this->error = null;
+
+        if ($this->workflow !== 'pr' || ! $this->timesheet) return;
+
+        $response = Api::post('/timesheet/pr/recall', ['timesheet_id' => $this->timesheet['id']]);
+
+        if (! $response['ok']) {
+            $this->failWith($response, 'Unable to recall the timesheet.');
+            return;
+        }
+
+        $this->flash = 'Timesheet recalled. It is a draft again and you can edit it.';
         $this->loadTimesheet();
     }
 
@@ -624,14 +772,14 @@ class Timesheet extends Component
 
     public function loadHistoryMonth(string $monthYear): void
     {
-        $this->monthYear = $monthYear;
+        $this->monthYear = substr($monthYear, 0, 7);
         $this->closeHistory();
         $this->updatedMonthYear();
     }
 
     public function openPreview(): void
     {
-        if (count($this->entries) === 0) {
+        if (count($this->entries) === 0 && count($this->leaveDaysInMonth) === 0) {
             $this->error = 'Add at least one entry before previewing.';
             return;
         }
@@ -671,8 +819,8 @@ class Timesheet extends Component
         $this->aiPreview = [];
 
         // Work days: weekdays minus leave days, so the AI never produces leave-day entries
-        $monthStart = Carbon::parse($this->monthYear)->startOfMonth();
-        $monthEnd = Carbon::parse($this->monthYear)->endOfMonth();
+        $monthStart = $this->monthStart();
+        $monthEnd = $this->monthStart()->endOfMonth();
 
         $workDays = [];
         $cursor = $monthStart->copy();
@@ -699,7 +847,7 @@ class Timesheet extends Component
         ])->filter(fn ($p) => $p['id'] !== null)->values()->toArray();
 
         $response = Api::post('/ai/autofill-timesheet', [
-            'month' => $this->monthYear,
+            'month' => $this->monthStart()->format('Y-m-d'),
             'work_days' => $workDays,
             'projects' => $projectList,
             'description' => $this->aiPrompt,
@@ -734,7 +882,6 @@ class Timesheet extends Component
             ->map(fn ($e) => [
                 'work_date' => $e['work_date'],
                 'project_id' => $e['project_id'],
-                'project_name' => '',
                 'task_description' => mb_substr((string) ($e['task_description'] ?? ''), 0, 200),
                 'hours_worked' => number_format((float) ($e['hours'] ?? 8), 2, '.', ''),
                 'overtime_hours' => '0.00',
@@ -758,8 +905,11 @@ class Timesheet extends Component
             return;
         }
 
-        $this->entries = $this->aiPreview;
-        $this->resequenceDates();
+        if (! $this->guardEditable()) return;
+
+        $entries = $this->aiPreview;
+        usort($entries, fn ($a, $b) => strcmp($a['work_date'], $b['work_date']));
+        $this->entries = array_values($entries);
 
         $this->flash = 'Timesheet filled with AI suggestions. Review before saving.';
         $this->closeAiFill();
