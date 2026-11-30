@@ -59,13 +59,23 @@
         </thead>
         <tbody>
             @foreach($details->sortBy('work_date') as $detail)
-                <tr>
-                    <td>{{ $detail->work_date->format('d M Y') }}</td>
-                    <td>{{ $detail->work_date->format('D') }}</td>
-                    <td>{{ $detail->project->project_code ?? 'N/A' }}</td>
-                    <td>{{ $detail->task_description ?? '-' }}</td>
-                    <td style="text-align: right;">{{ number_format($detail->hours_worked, 2) }}</td>
-                </tr>
+                @if(($detail->entry_type ?? 'work') === 'leave')
+                    <tr style="background: #fef3c7;">
+                        <td>{{ $detail->work_date->format('d M Y') }}</td>
+                        <td>{{ $detail->work_date->format('D') }}</td>
+                        <td><strong>LEAVE</strong></td>
+                        <td>{{ $detail->task_description ?? 'On leave' }}</td>
+                        <td style="text-align: right;">-</td>
+                    </tr>
+                @else
+                    <tr>
+                        <td>{{ $detail->work_date->format('d M Y') }}</td>
+                        <td>{{ $detail->work_date->format('D') }}</td>
+                        <td>{{ $detail->project->project_code ?? 'N/A' }}</td>
+                        <td>{{ $detail->task_description ?? '-' }}</td>
+                        <td style="text-align: right;">{{ number_format($detail->hours_worked, 2) }}</td>
+                    </tr>
+                @endif
             @endforeach
         </tbody>
     </table>
@@ -78,7 +88,11 @@
             </tr>
             <tr>
                 <td><strong>Total Days:</strong></td>
-                <td style="text-align: right;">{{ $details->unique('work_date')->count() }}</td>
+                <td style="text-align: right;">{{ $details->where('entry_type', '!=', 'leave')->unique('work_date')->count() }}</td>
+            </tr>
+            <tr>
+                <td><strong>Leave Days:</strong></td>
+                <td style="text-align: right;">{{ $details->where('entry_type', 'leave')->count() }}</td>
             </tr>
         </table>
     </div>

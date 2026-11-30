@@ -30,13 +30,27 @@
                 <input type="month" wire:model.live="monthYear" class="ts-header-month">
             </div>
 
+            @if ($timesheet && ($timesheet['status'] ?? '') === 'rejected')
+                <x-nks.notice tone="danger" icon="fa-solid fa-circle-exclamation" title="This timesheet was rejected">
+                    {{ $timesheet['rejection_reason'] ?? 'No reason was given.' }}
+                    Update the rows and submit again.
+                </x-nks.notice>
+            @elseif ($timesheet && $workflow === 'pr' && ! $this->isEditable)
+                <x-nks.notice icon="fa-solid fa-lock" title="Timesheet locked">
+                    This timesheet is {{ str_replace('_', ' ', $timesheet['status']) }} and cannot be edited.
+                    @if (in_array($timesheet['status'], ['pending_l1', 'pending_l2'], true))
+                        Recall it if you need to make changes.
+                    @endif
+                </x-nks.notice>
+            @endif
+
             @if (count($this->leaveDayGroups) > 0)
                 <div class="ts-leave-banner">
                     <div class="ts-leave-banner-icon">
                         <i class="fa-solid fa-umbrella-beach" aria-hidden="true"></i>
                     </div>
                     <div class="ts-leave-banner-body">
-                        <strong>You are on leave this month</strong>
+                        <strong>Leave recorded this month</strong>
                         <div class="ts-leave-banner-chips">
                             @foreach ($this->leaveDayGroups as $group)
                                 <span class="ts-leave-chip">
@@ -48,7 +62,7 @@
                                 </span>
                             @endforeach
                         </div>
-                        <p>These days are excluded from timesheet rows and from the working-days target.</p>
+                        <p>These days appear on the timesheet as leave rows, are submitted with it, and are excluded from the working-days target.</p>
                     </div>
                 </div>
             @endif
@@ -111,63 +125,98 @@
                         </tr>
                     </thead>
                     <tbody>
-                        @forelse ($entries as $index => $entry)
-                            <tr wire:key="entry-{{ $index }}-{{ $entry['work_date'] }}">
-                                <td class="ts-td-date">
-                                    {{ \Carbon\Carbon::parse($entry['work_date'])->format('d M Y') }}
-                                </td>
-                                <td class="ts-td-day">
-                                    {{ \Carbon\Carbon::parse($entry['work_date'])->format('D') }}
-                                </td>
-                                <td>
-                                    <input type="text"
-                                           wire:model="entries.{{ $index }}.project_name"
-                                           class="ts-cell-input"
-                                           placeholder="Project">
-                                </td>
-                                <td>
-                                    <input type="text"
-                                           wire:model="entries.{{ $index }}.task_description"
-                                           class="ts-cell-input"
-                                           placeholder="What did you work on?">
-                                </td>
-                                <td>
-                                    <input type="text"
-                                           wire:model.live.debounce.400ms="entries.{{ $index }}.hours_worked"
-                                           class="ts-cell-input ts-cell-input--hours"
-                                           placeholder="0.00">
-                                </td>
-                                <td>
-                                    <input type="text"
-                                           wire:model.live.debounce.400ms="entries.{{ $index }}.overtime_hours"
-                                           class="ts-cell-input ts-cell-input--hours"
-                                           placeholder="0.00">
-                                </td>
-                                <td class="ts-td-total">
-                                    {{ self::formatHours((float) $entry['hours_worked'] + (float) $entry['overtime_hours']) }}
-                                </td>
-                                <td>
-                                    <div class="ts-row-actions">
-                                        <button type="button"
-                                                wire:click="duplicateRow({{ $index }})"
-                                                class="ts-row-btn"
-                                                title="Duplicate row">
-                                            <i class="fa-regular fa-copy"></i>
-                                        </button>
-                                        <button type="button"
-                                                wire:click="deleteRow({{ $index }})"
-                                                class="ts-row-btn ts-row-btn--danger"
-                                                title="Clear or delete">
-                                            <i class="fa-regular fa-trash-can"></i>
-                                        </button>
-                                    </div>
-                                </td>
-                            </tr>
+                        @forelse ($this->displayRows as $row)
+                            @if ($row['kind'] === 'leave')
+                                <tr class="is-leave-row" wire:key="leave-{{ $row['date'] }}">
+                                    <td class="ts-td-date">{{ \Carbon\Carbon::parse($row['date'])->format('d M Y') }}</td>
+                                    <td class="ts-td-day">{{ \Carbon\Carbon::parse($row['date'])->format('D') }}</td>
+                                    <td colspan="4">
+                                        <span class="ts-leave-badge">
+                                            <i class="fa-solid fa-umbrella-beach" aria-hidden="true"></i>
+                                            {{ $row['info']['label'] ?? 'On leave' }}
+                                        </span>
+                                    </td>
+                                    <td class="ts-td-total">&mdash;</td>
+                                    <td></td>
+                                </tr>
+                            @else
+                                @php $index = $row['index']; $entry = $entries[$index]; @endphp
+                                <tr wire:key="entry-{{ $index }}">
+                                    <td class="ts-td-date">
+                                        @if ($this->isEditable)
+                                            <input type="date"
+                                                   wire:model.blur="entries.{{ $index }}.work_date"
+                                                   min="{{ \Carbon\Carbon::parse($monthYear . '-01')->format('Y-m-d') }}"
+                                                   max="{{ \Carbon\Carbon::parse($monthYear . '-01')->endOfMonth()->format('Y-m-d') }}"
+                                                   class="ts-cell-input">
+                                        @else
+                                            {{ \Carbon\Carbon::parse($entry['work_date'])->format('d M Y') }}
+                                        @endif
+                                    </td>
+                                    <td class="ts-td-day">
+                                        {{ \Carbon\Carbon::parse($entry['work_date'])->format('D') }}
+                                    </td>
+                                    <td>
+                                        <select wire:model="entries.{{ $index }}.project_id"
+                                                class="ts-cell-input"
+                                                @disabled(! $this->isEditable)>
+                                            <option value="">Select project</option>
+                                            @foreach ($projects as $assigned)
+                                                <option value="{{ $assigned['project']['id'] }}">
+                                                    {{ $assigned['project']['name'] ?? $assigned['project']['project_code'] }}
+                                                </option>
+                                            @endforeach
+                                        </select>
+                                    </td>
+                                    <td>
+                                        <input type="text"
+                                               wire:model="entries.{{ $index }}.task_description"
+                                               class="ts-cell-input"
+                                               placeholder="What did you work on?"
+                                               @disabled(! $this->isEditable)>
+                                    </td>
+                                    <td>
+                                        <input type="text"
+                                               wire:model.live.debounce.400ms="entries.{{ $index }}.hours_worked"
+                                               class="ts-cell-input ts-cell-input--hours"
+                                               placeholder="0.00"
+                                               @disabled(! $this->isEditable)>
+                                    </td>
+                                    <td>
+                                        <input type="text"
+                                               wire:model.live.debounce.400ms="entries.{{ $index }}.overtime_hours"
+                                               class="ts-cell-input ts-cell-input--hours"
+                                               placeholder="0.00"
+                                               @disabled(! $this->isEditable)>
+                                    </td>
+                                    <td class="ts-td-total">
+                                        {{ self::formatHours((float) str_replace(',', '.', $entry['hours_worked']) + (float) str_replace(',', '.', $entry['overtime_hours'])) }}
+                                    </td>
+                                    <td>
+                                        @if ($this->isEditable)
+                                            <div class="ts-row-actions">
+                                                <button type="button"
+                                                        wire:click="duplicateRow({{ $index }})"
+                                                        class="ts-row-btn"
+                                                        title="Duplicate row">
+                                                    <i class="fa-regular fa-copy"></i>
+                                                </button>
+                                                <button type="button"
+                                                        wire:click="deleteRow({{ $index }})"
+                                                        class="ts-row-btn ts-row-btn--danger"
+                                                        title="Delete row">
+                                                    <i class="fa-regular fa-trash-can"></i>
+                                                </button>
+                                            </div>
+                                        @endif
+                                    </td>
+                                </tr>
+                            @endif
                         @empty
                             <tr>
                                 <td colspan="8" class="ts-empty">
                                     <i class="fa-solid fa-circle-info"></i>
-                                    No entries yet. Click <strong>Add Row</strong> or try <strong>Fill with AI</strong>.
+                                    No entries yet. Click <strong>Add Row</strong>, <strong>Fill working days</strong> or try <strong>Fill with AI</strong>.
                                 </td>
                             </tr>
                         @endforelse
@@ -176,15 +225,22 @@
             </div>
 
             <div class="ts-footer">
-                <button type="button" wire:click="addRow" class="nks-btn nks-btn--outline nks-btn--sm">
-                    <i class="fa-solid fa-plus"></i>
-                    Add Row
-                </button>
+                @if ($this->isEditable)
+                    <button type="button" wire:click="addRow" class="nks-btn nks-btn--outline nks-btn--sm">
+                        <i class="fa-solid fa-plus"></i>
+                        Add Row
+                    </button>
 
-                <button type="button" wire:click="openAiFill" class="nks-btn nks-btn--outline nks-btn--sm">
-                    <i class="fa-solid fa-wand-magic-sparkles"></i>
-                    Fill with AI
-                </button>
+                    <button type="button" wire:click="fillWorkingDays" class="nks-btn nks-btn--outline nks-btn--sm">
+                        <i class="fa-solid fa-calendar-check"></i>
+                        Fill working days
+                    </button>
+
+                    <button type="button" wire:click="openAiFill" class="nks-btn nks-btn--outline nks-btn--sm">
+                        <i class="fa-solid fa-wand-magic-sparkles"></i>
+                        Fill with AI
+                    </button>
+                @endif
 
                 <span class="ts-footer-spacer"></span>
 
@@ -199,6 +255,7 @@
                     <h3 class="ts-bottom-title">Additional Notes <span>(Optional)</span></h3>
                     <textarea wire:model="notes"
                               class="ts-bottom-textarea"
+                              @disabled(! $this->isEditable)
                               placeholder="Anything the approver should know about this month"></textarea>
                 </div>
 
@@ -264,21 +321,32 @@
                                 </div>
                             @endif
                         @else
-                            <button type="button" wire:click="saveDraft"
-                                    class="nks-btn nks-btn--outline nks-btn--sm"
-                                    wire:loading.attr="disabled" wire:target="saveDraft">
-                                <i class="fa-solid fa-floppy-disk" wire:loading.remove wire:target="saveDraft"></i>
-                                <span class="nks-btn-spinner" wire:loading wire:target="saveDraft"></span>
-                                Save Draft
-                            </button>
+                            @if ($this->isEditable)
+                                <button type="button" wire:click="saveDraft"
+                                        class="nks-btn nks-btn--outline nks-btn--sm"
+                                        wire:loading.attr="disabled" wire:target="saveDraft,submitForApproval">
+                                    <i class="fa-solid fa-floppy-disk" wire:loading.remove wire:target="saveDraft"></i>
+                                    <span class="nks-btn-spinner" wire:loading wire:target="saveDraft"></span>
+                                    Save Draft
+                                </button>
 
-                            <button type="button" wire:click="submitForApproval"
-                                    class="nks-btn nks-btn--primary nks-btn--sm nks-btn--block"
-                                    wire:loading.attr="disabled" wire:target="submitForApproval">
-                                <i class="fa-solid fa-paper-plane" wire:loading.remove wire:target="submitForApproval"></i>
-                                <span class="nks-btn-spinner" wire:loading wire:target="submitForApproval"></span>
-                                Submit for Approval
-                            </button>
+                                <button type="button" wire:click="submitForApproval"
+                                        class="nks-btn nks-btn--primary nks-btn--sm nks-btn--block"
+                                        wire:loading.attr="disabled" wire:target="saveDraft,submitForApproval">
+                                    <i class="fa-solid fa-paper-plane" wire:loading.remove wire:target="submitForApproval"></i>
+                                    <span class="nks-btn-spinner" wire:loading wire:target="submitForApproval"></span>
+                                    Submit for Approval
+                                </button>
+                            @elseif ($timesheet && in_array($timesheet['status'], ['pending_l1', 'pending_l2'], true))
+                                <button type="button" wire:click="recallTimesheet"
+                                        wire:confirm="Recall this timesheet? It returns to draft and the approver is no longer asked to review it."
+                                        class="nks-btn nks-btn--outline nks-btn--sm"
+                                        wire:loading.attr="disabled" wire:target="recallTimesheet">
+                                    <i class="fa-solid fa-rotate-left" wire:loading.remove wire:target="recallTimesheet"></i>
+                                    <span class="nks-btn-spinner" wire:loading wire:target="recallTimesheet"></span>
+                                    Recall
+                                </button>
+                            @endif
                         @endif
                     </div>
                 </div>
@@ -391,18 +459,30 @@
                                 </tr>
                             </thead>
                             <tbody>
-                                @foreach ($entries as $entry)
-                                    <tr>
-                                        <td>{{ \Carbon\Carbon::parse($entry['work_date'])->format('d M Y') }}</td>
-                                        <td>{{ \Carbon\Carbon::parse($entry['work_date'])->format('D') }}</td>
-                                        <td>{{ $entry['project_name'] ?: '-' }}</td>
-                                        <td>{{ $entry['task_description'] ?: '-' }}</td>
-                                        <td style="text-align: right;">{{ number_format((float) $entry['hours_worked'], 2) }}</td>
-                                        <td style="text-align: right;">{{ number_format((float) $entry['overtime_hours'], 2) }}</td>
-                                        <td style="text-align: right;">
-                                            <strong>{{ number_format((float) $entry['hours_worked'] + (float) $entry['overtime_hours'], 2) }}</strong>
-                                        </td>
-                                    </tr>
+                                @foreach ($this->displayRows as $row)
+                                    @if ($row['kind'] === 'leave')
+                                        <tr>
+                                            <td>{{ \Carbon\Carbon::parse($row['date'])->format('d M Y') }}</td>
+                                            <td>{{ \Carbon\Carbon::parse($row['date'])->format('D') }}</td>
+                                            <td colspan="2"><strong>{{ $row['info']['label'] ?? 'On leave' }}</strong></td>
+                                            <td style="text-align: right;">&mdash;</td>
+                                            <td style="text-align: right;">&mdash;</td>
+                                            <td style="text-align: right;">&mdash;</td>
+                                        </tr>
+                                    @else
+                                        @php $entry = $entries[$row['index']]; @endphp
+                                        <tr>
+                                            <td>{{ \Carbon\Carbon::parse($entry['work_date'])->format('d M Y') }}</td>
+                                            <td>{{ \Carbon\Carbon::parse($entry['work_date'])->format('D') }}</td>
+                                            <td>{{ $this->projectLabel($entry['project_id']) ?: '-' }}</td>
+                                            <td>{{ $entry['task_description'] ?: '-' }}</td>
+                                            <td style="text-align: right;">{{ number_format((float) $entry['hours_worked'], 2) }}</td>
+                                            <td style="text-align: right;">{{ number_format((float) $entry['overtime_hours'], 2) }}</td>
+                                            <td style="text-align: right;">
+                                                <strong>{{ number_format((float) $entry['hours_worked'] + (float) $entry['overtime_hours'], 2) }}</strong>
+                                            </td>
+                                        </tr>
+                                    @endif
                                 @endforeach
                             </tbody>
                             <tfoot>

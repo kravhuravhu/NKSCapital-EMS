@@ -58,13 +58,23 @@
         </thead>
         <tbody>
             @foreach($details->sortBy('work_date') as $detail)
-                <tr>
-                    <td>{{ $detail->work_date->format('d M Y') }}</td>
-                    <td>{{ $detail->work_date->format('D') }}</td>
-                    <td>{{ $detail->project->project_code ?? 'N/A' }}</td>
-                    <td>{{ $detail->task_description ?? '-' }}</td>
-                    <td style="text-align: right;">{{ number_format($detail->hours_worked, 2) }}</td>
-                </tr>
+                @if(($detail->entry_type ?? 'work') === 'leave')
+                    <tr style="background: #fef3c7;">
+                        <td>{{ $detail->work_date->format('d M Y') }}</td>
+                        <td>{{ $detail->work_date->format('D') }}</td>
+                        <td><strong>LEAVE</strong></td>
+                        <td>{{ $detail->task_description ?? 'On leave' }}</td>
+                        <td style="text-align: right;">-</td>
+                    </tr>
+                @else
+                    <tr>
+                        <td>{{ $detail->work_date->format('d M Y') }}</td>
+                        <td>{{ $detail->work_date->format('D') }}</td>
+                        <td>{{ $detail->project->project_code ?? 'N/A' }}</td>
+                        <td>{{ $detail->task_description ?? '-' }}</td>
+                        <td style="text-align: right;">{{ number_format($detail->hours_worked, 2) }}</td>
+                    </tr>
+                @endif
             @endforeach
         </tbody>
     </table>
@@ -78,6 +88,10 @@
             <tr>
                 <td><strong>Overtime Hours:</strong></td>
                 <td style="text-align: right;">{{ number_format($timesheet->total_overtime_hours, 2) }}</td>
+            </tr>
+            <tr>
+                <td><strong>Leave Days:</strong></td>
+                <td style="text-align: right;">{{ $details->where('entry_type', 'leave')->count() }}</td>
             </tr>
             <tr style="border-top: 2px solid #1a56db;">
                 <td><strong>Total Hours:</strong></td>
