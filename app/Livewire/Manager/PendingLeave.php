@@ -15,6 +15,9 @@ class PendingLeave extends Component
     public ?string $flash = null;
 
     public array $requests = [];
+
+    /** 'decisions' = pending and held requests, 'proof' = uploaded proof awaiting review */
+    public string $mode = 'decisions';
     public array $pagination = [];
     public array $configs = [];
     public int $page = 1;
@@ -71,10 +74,11 @@ class PendingLeave extends Component
         $this->loading = true;
         $this->error = null;
 
-        $response = Api::get('/leave/pending', [
+        $response = Api::get('/leave/pending', array_filter([
             'page' => $this->page,
             'per_page' => 15,
-        ]);
+            'scope' => $this->mode === 'proof' ? 'proof' : null,
+        ]));
 
         if (!$response['ok']) {
             $this->error = $response['message'] ?? 'Unable to load pending leave requests.';
@@ -92,6 +96,33 @@ class PendingLeave extends Component
         ];
 
         $this->loading = false;
+    }
+
+    public function switchMode(string $mode): void
+    {
+        if (! in_array($mode, ['decisions', 'proof'], true)) return;
+
+        $this->mode = $mode;
+        $this->page = 1;
+        $this->error = null;
+        $this->flash = null;
+        $this->load();
+    }
+
+    public function approveProof(int $id): void
+    {
+        $this->error = null;
+        $this->flash = null;
+
+        $response = Api::post("/leave/{$id}/approve-proof");
+
+        if (! $response['ok']) {
+            $this->failWith($response, 'Unable to approve the proof.');
+            return;
+        }
+
+        $this->load();
+        $this->flash = 'Proof approved. The leave is now fully approved and the employee has been notified.';
     }
 
     public function gotoPage(int $page): void

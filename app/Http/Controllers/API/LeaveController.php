@@ -20,6 +20,7 @@ use Illuminate\Support\Facades\Storage;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
 use App\Support\RoleCheck;
+use App\Support\Access;
 use App\Models\HalfDayNotice;
 
 class LeaveController extends Controller
@@ -216,7 +217,7 @@ class LeaveController extends Controller
         if ($status !== 'auto_approved') {
             // Fall back to a director so a request never waits on nobody
             $approverId = $user->manager_id
-                ?: User::whereIn('role', ['director', 'operational_manager'])->where('is_active', true)->value('id');
+                ?: User::whereIn('role', ['director', 'operational_manager'])->where('is_active', true)->where('id', '!=', $user->id)->value('id');
 
             if ($approverId) {
                 Notification::create([
@@ -399,6 +400,15 @@ class LeaveController extends Controller
             return response()->json(['status' => 'error', 'message' => 'Unauthorized to approve leave'], 403);
         }
 
+        if (!Access::canManageEmployee($user, $leaveRequest->user_id, 'leave')) {
+            AuditService::logWarning('LEAVE_DECISION_OUT_OF_SCOPE', 'leave_requests', $leaveRequest->id, ['actor_id' => $user->id]);
+
+            return response()->json([
+                'status' => 'error',
+                'message' => 'This employee is not in your team, or you are trying to decide your own request.',
+            ], 403);
+        }
+
         if (!in_array($leaveRequest->status, ['pending', 'hold'], true)) {
             return response()->json([
                 'status' => 'error',
@@ -515,6 +525,15 @@ class LeaveController extends Controller
             return response()->json(['status' => 'error', 'message' => 'Unauthorized'], 403);
         }
 
+        if (!Access::canManageEmployee($user, $leaveRequest->user_id, 'leave')) {
+            AuditService::logWarning('LEAVE_DECISION_OUT_OF_SCOPE', 'leave_requests', $leaveRequest->id, ['actor_id' => $user->id]);
+
+            return response()->json([
+                'status' => 'error',
+                'message' => 'This employee is not in your team, or you are trying to decide your own request.',
+            ], 403);
+        }
+
         if (!in_array($leaveRequest->status, ['pending', 'hold'], true)) {
             return response()->json([
                 'status' => 'error',
@@ -579,6 +598,15 @@ class LeaveController extends Controller
             return response()->json(['status' => 'error', 'message' => 'Unauthorized'], 403);
         }
 
+        if (!Access::canManageEmployee($user, $leaveRequest->user_id, 'leave')) {
+            AuditService::logWarning('LEAVE_DECISION_OUT_OF_SCOPE', 'leave_requests', $leaveRequest->id, ['actor_id' => $user->id]);
+
+            return response()->json([
+                'status' => 'error',
+                'message' => 'This employee is not in your team, or you are trying to decide your own request.',
+            ], 403);
+        }
+
         if ($leaveRequest->status !== 'pending') {
             return response()->json([
                 'status' => 'error',
@@ -639,6 +667,15 @@ class LeaveController extends Controller
 
         if (!\App\Support\RoleCheck::has($user, ['manager', 'director', 'operational_manager', 'admin', 'super_admin'])) {
             return response()->json(['status' => 'error', 'message' => 'Unauthorized'], 403);
+        }
+
+        if (!Access::canManageEmployee($user, $leaveRequest->user_id, 'leave')) {
+            AuditService::logWarning('LEAVE_DECISION_OUT_OF_SCOPE', 'leave_requests', $leaveRequest->id, ['actor_id' => $user->id]);
+
+            return response()->json([
+                'status' => 'error',
+                'message' => 'This employee is not in your team, or you are trying to decide your own request.',
+            ], 403);
         }
 
         if (!in_array($leaveRequest->status, ['pending', 'hold'], true)) {
@@ -1041,15 +1078,17 @@ class LeaveController extends Controller
             return response()->json(['status' => 'error', 'message' => 'Unauthorized'], 403);
         }
 
-        $query = LeaveRequest::with(['user:id,first_name,last_name,employee_number,department'])
-            ->whereIn('status', ['pending', 'hold']);
+        $proofQueue = $request->query('scope') === 'proof';
 
-        // Manager sees own team
-        if ($user->role === 'manager') {
-            $query->whereHas('user', function ($q) use ($user) {
-                $q->where('manager_id', $user->id);
-            });
-        }
+        $query = LeaveRequest::with(['user:id,first_name,last_name,employee_number,department'])
+            ->when(
+                $proofQueue,
+                fn ($q) => $q->where('status', 'approved_pending_proof')->whereNotNull('proof_uploaded_at'),
+                fn ($q) => $q->whereIn('status', ['pending', 'hold'])
+            );
+
+        // Team only: direct reports, project members, and anyone covered by a delegation
+        Access::scopeToTeam($query, $user, 'leave');
 
         $requests = $query->orderBy('created_at', 'asc')
             ->paginate($request->per_page ?? 15);

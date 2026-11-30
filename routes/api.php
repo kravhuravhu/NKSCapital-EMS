@@ -164,6 +164,7 @@ Route::prefix('v1')->middleware(['auth:sanctum'])->group(function () {
 
     // PS Timesheet Routes
     Route::prefix('timesheet/ps')->group(function () {
+        Route::put('save-draft', [PSTimesheetController::class, 'saveDraft']);
         Route::post('create', [PSTimesheetController::class, 'create']);
         Route::post('generate-template', [PSTimesheetController::class, 'generateTemplate']);
         Route::get('download-template', [PSTimesheetController::class, 'downloadTemplate']);
@@ -253,6 +254,7 @@ Route::prefix('v1')->middleware(['auth:sanctum'])->group(function () {
         Route::post('{leaveRequestId}/approve-proof', [LeaveAttachmentController::class, 'approveProof'])
             ->middleware(['role:manager,director,admin,super_admin']);
         Route::get('{leaveRequestId}/proof-status', [LeaveAttachmentController::class, 'status']);
+        Route::get('{leaveRequestId}/attachment', [LeaveAttachmentController::class, 'download']);
         
         // Admin/Director only
         Route::middleware(['role:admin,director,super_admin'])->group(function () {

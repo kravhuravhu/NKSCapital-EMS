@@ -20,6 +20,9 @@ use Carbon\Carbon;
 use App\Models\LeaveCalendar;
 use App\Support\RoleCheck;
 use App\Services\TimesheetLeaveService;
+use App\Support\Access;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Mail;
 
 class PSTimesheetController extends Controller
 {
@@ -45,6 +48,9 @@ class PSTimesheetController extends Controller
                 'message' => 'No client assigned to your profile. Contact admin.'
             ], 400);
         }
+
+        // Drop blank rows; PS has no overtime concept, so any overtime is billed as hours
+        $request->merge(['entries' => $this->normalizeEntries((array) $request->input('entries', []))]);
 
         $validator = Validator::make($request->all(), [
             'month_year' => 'required|date_format:Y-m-d',
@@ -370,24 +376,79 @@ class PSTimesheetController extends Controller
             ], 422);
         }
 
+        $month = $timesheet->month_year->format('F Y');
+        $signedPath = Storage::disk('public')->path((string) $timesheet->signed_pdf_path);
+
+        if (! $timesheet->signed_pdf_path || ! is_file($signedPath)) {
+            return response()->json([
+                'status' => 'error',
+                'message' => 'The signed PDF could not be found. Upload it again, then send.',
+            ], 422);
+        }
+
+        try {
+            $name = e($user->full_name);
+            Mail::html(
+                "<p>Hello,</p><p>Please find attached the signed timesheet for {$name} for {$month}.</p><p>Sent from the NKS Capital Employee Management System on behalf of {$name}.</p>",
+                function ($mail) use ($request, $user, $month, $signedPath) {
+                    $mail->to($request->client_manager_email)
+                        ->subject("Signed timesheet: {$user->full_name} ({$month})")
+                        ->attach($signedPath, ['as' => 'timesheet-' . str_replace(' ', '-', strtolower($month)) . '.pdf', 'mime' => 'application/pdf']);
+
+                    if ($user->email) {
+                        $mail->replyTo($user->email, $user->full_name);
+                    }
+                }
+            );
+        } catch (\Throwable $e) {
+            report($e);
+
+            AuditService::logError(
+                action: 'PS_EMAIL_FAILED',
+                tableName: 'ps_timesheets',
+                recordId: $timesheet->id,
+                errorMessage: $e->getMessage(),
+                context: ['client_email' => $request->client_manager_email]
+            );
+
+            // Status is untouched, so the employee can fix the address and try again
+            return response()->json([
+                'status' => 'error',
+                'message' => 'The email could not be sent. Check the address and try again. Your signed timesheet is still saved.',
+            ], 502);
+        }
+
         $timesheet->client_manager_email = $request->client_manager_email;
         $timesheet->client_emailed_at = now();
         $timesheet->status = 'submitted_to_client';
         $timesheet->save();
 
-        // Send copy to L2 (Director) for storage
-        $directors = User::where('role', 'director')->where('is_active', true)->get();
+        // Copy to L2 for storage (directors and operational managers are the same tier)
+        $directors = User::whereIn('role', ['director', 'operational_manager'])
+            ->where('is_active', true)
+            ->where('id', '!=', $user->id)
+            ->get();
+
         foreach ($directors as $director) {
             Notification::create([
                 'user_id' => $director->id,
                 'type' => 'PS_TIMESHEET_STORED',
                 'title' => 'PS Timesheet Stored',
-                'message' => "PS timesheet for {$user->full_name} ({$timesheet->month_year->format('F Y')}) has been submitted and stored.",
+                'message' => "PS timesheet for {$user->full_name} ({$month}) has been submitted and stored.",
                 'reference_id' => $timesheet->id,
                 'reference_type' => PSTimesheet::class,
                 'is_read' => false,
             ]);
         }
+
+        Notification::create([
+            'user_id' => $user->id,
+            'type' => 'PS_TIMESHEET_SENT',
+            'title' => 'Timesheet Sent to Client',
+            'message' => "Your signed timesheet for {$month} was emailed to {$request->client_manager_email}.",
+            'reference_id' => $timesheet->id,
+            'reference_type' => PSTimesheet::class,
+        ]);
 
         // Audit log
         AuditService::log(
@@ -412,6 +473,148 @@ class PSTimesheetController extends Controller
         ], 200);
     }
 
+    private function normalizeEntries(array $entries): array
+    {
+        $out = [];
+
+        foreach ($entries as $e) {
+            $hours = (float) ($e['hours_worked'] ?? 0) + (float) ($e['overtime_hours'] ?? 0);
+
+            if ($hours <= 0) {
+                continue;
+            }
+
+            $out[] = [
+                'work_date' => $e['work_date'] ?? null,
+                'project_id' => ($e['project_id'] ?? '') === '' ? null : ($e['project_id'] ?? null),
+                'task_description' => $e['task_description'] ?? null,
+                'hours_worked' => $hours,
+                'is_overtime' => false,
+            ];
+        }
+
+        return $out;
+    }
+
+    /**
+     * PUT /api/v1/timesheet/ps/save-draft
+     * Editing after the template was generated resets it, so the client never signs stale hours.
+     */
+    public function saveDraft(Request $request)
+    {
+        $user = Auth::user();
+
+        $request->merge(['entries' => $this->normalizeEntries((array) $request->input('entries', []))]);
+
+        $validator = Validator::make($request->all(), [
+            'timesheet_id' => 'required|exists:ps_timesheets,id',
+            'entries' => 'required|array|min:1',
+            'entries.*.work_date' => 'required|date',
+            'entries.*.project_id' => 'required|exists:projects,id',
+            'entries.*.hours_worked' => 'required|numeric|min:0.5|max:24',
+            'entries.*.task_description' => 'nullable|string|max:500',
+            'notes' => 'nullable|string|max:2000',
+        ], [
+            'entries.required' => 'Add at least one entry with hours.',
+            'entries.min' => 'Add at least one entry with hours.',
+            'entries.*.project_id.required' => 'Select a project for every row that has hours.',
+            'entries.*.hours_worked.min' => 'Each entry needs at least 0.5 hours.',
+        ]);
+
+        if ($validator->fails()) {
+            return response()->json([
+                'status' => 'error',
+                'message' => 'Validation failed',
+                'errors' => $validator->errors(),
+            ], 422);
+        }
+
+        $timesheet = PSTimesheet::where('user_id', $user->id)->findOrFail($request->timesheet_id);
+
+        if (! in_array($timesheet->status, ['draft', 'template_generated'], true)) {
+            return response()->json([
+                'status' => 'error',
+                'message' => 'This timesheet is already with the client process. Recall it first to edit.',
+                'current_status' => $timesheet->status,
+            ], 422);
+        }
+
+        $month = Carbon::parse($timesheet->month_year)->startOfMonth();
+        $entries = $request->input('entries');
+
+        foreach ($entries as $entry) {
+            if (! Carbon::parse($entry['work_date'])->isSameMonth($month)) {
+                return response()->json([
+                    'status' => 'error',
+                    'message' => 'Entry dates must fall within ' . $month->format('F Y') . '.',
+                ], 422);
+            }
+        }
+
+        $service = app(TimesheetLeaveService::class);
+        $conflicts = $service->conflicts($user, $entries);
+
+        if ($conflicts) {
+            return response()->json([
+                'status' => 'error',
+                'message' => $service->conflictMessage($conflicts),
+                'conflicts' => $conflicts,
+            ], 422);
+        }
+
+        $templateReset = $timesheet->status === 'template_generated';
+        $leaveDays = 0;
+
+        DB::transaction(function () use ($timesheet, $entries, $request, $service, $user, $templateReset, &$leaveDays) {
+            $timesheet->details()->where('entry_type', 'work')->delete();
+
+            foreach ($entries as $entry) {
+                $timesheet->details()->create([
+                    'work_date' => $entry['work_date'],
+                    'project_id' => $entry['project_id'],
+                    'hours_worked' => $entry['hours_worked'],
+                    'is_overtime' => false,
+                    'task_description' => $entry['task_description'] ?? null,
+                    'is_billable' => true,
+                ]);
+            }
+
+            if ($request->has('notes')) {
+                $timesheet->notes = $request->notes;
+            }
+
+            if ($templateReset) {
+                $timesheet->status = 'draft';
+                $timesheet->template_generated_at = null;
+            }
+
+            $timesheet->total_hours = (float) $timesheet->details()->where('entry_type', 'work')->sum('hours_worked');
+            $timesheet->save();
+
+            $leaveDays = $service->syncLeaveRows($timesheet, $user);
+        });
+
+        AuditService::log(
+            action: 'PS_DRAFT_SAVED',
+            tableName: 'ps_timesheets',
+            recordId: $timesheet->id,
+            newValues: ['entries_count' => count($entries), 'leave_days' => $leaveDays, 'template_reset' => $templateReset],
+            logType: 'success'
+        );
+
+        return response()->json([
+            'status' => 'success',
+            'message' => 'Draft saved successfully',
+            'data' => [
+                'timesheet_id' => $timesheet->id,
+                'status' => $timesheet->status,
+                'total_hours' => $timesheet->total_hours,
+                'leave_days' => $leaveDays,
+                'template_reset' => $templateReset,
+            ],
+        ], 200);
+    }
+
     /**
      * GET /api/v1/timesheet/ps/{id}
      */
@@ -421,7 +624,7 @@ class PSTimesheetController extends Controller
         $timesheet = PSTimesheet::with(['details.project', 'user.client', 'clientManager'])
             ->findOrFail($id);
 
-        if ($user->id !== $timesheet->user_id && !RoleCheck::has($user, ['admin', 'director', 'manager', 'operational_manager'])) {
+        if ($user->id !== $timesheet->user_id && ! Access::canManageEmployee($user, $timesheet->user_id, 'timesheet')) {
             return response()->json([
                 'status' => 'error',
                 'message' => 'Unauthorized to view this timesheet'
@@ -460,6 +663,8 @@ class PSTimesheetController extends Controller
                     'template_generated_at' => $ts->template_generated_at,
                     'client_signature_date' => $ts->client_signature_date,
                     'client_emailed_at' => $ts->client_emailed_at,
+                    'client_manager_email' => $ts->client_manager_email,
+                    'notes' => $ts->notes,
                 ];
             })
         ], 200);

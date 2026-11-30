@@ -18,6 +18,7 @@ use Carbon\Carbon;
 use App\Models\LeaveCalendar;
 use App\Models\SystemConfig;
 use App\Support\RoleCheck;
+use App\Support\Access;
 use App\Services\TimesheetLeaveService;
 use Illuminate\Support\Facades\DB;
 
@@ -334,7 +335,8 @@ class PRTimesheetController extends Controller
         }
 
         $project = $user->project;
-        $l1ApproverId = $project?->project_manager_id ?: $user->manager_id;
+        $l1ApproverId = collect([$project?->project_manager_id, $user->manager_id])
+            ->first(fn ($id) => $id && (int) $id !== (int) $user->id);
 
         if (! $l1ApproverId) {
             return $this->fail('No approver is assigned to you (project manager or line manager). Ask an administrator to assign one, then submit again.');
@@ -422,7 +424,7 @@ class PRTimesheetController extends Controller
         $user = Auth::user();
         $timesheet = PRTimesheet::findOrFail($request->timesheet_id);
 
-        if ($user->id !== $timesheet->level1_approver_id) {
+        if (! Access::actsAs($user, $timesheet->level1_approver_id, 'timesheet') || $timesheet->user_id === $user->id) {
             return response()->json([
                 'status' => 'error',
                 'message' => 'You are not authorized to approve this timesheet as L1',
@@ -439,9 +441,11 @@ class PRTimesheetController extends Controller
 
         $l2Approver = User::where('role', 'operational_manager')
                 ->where('is_active', true)
+                ->where('id', '!=', $timesheet->user_id)
                 ->first()
             ?? User::where('role', 'director')
                 ->where('is_active', true)
+                ->where('id', '!=', $timesheet->user_id)
                 ->first();
 
         if (!$l2Approver) {
@@ -528,7 +532,7 @@ class PRTimesheetController extends Controller
         $user = Auth::user();
         $timesheet = PRTimesheet::findOrFail($request->timesheet_id);
 
-        if ($user->id !== $timesheet->level1_approver_id) {
+        if (! Access::actsAs($user, $timesheet->level1_approver_id, 'timesheet') || $timesheet->user_id === $user->id) {
             return response()->json([
                 'status' => 'error',
                 'message' => 'You are not authorized to reject this timesheet'
@@ -615,7 +619,7 @@ class PRTimesheetController extends Controller
 
         $timesheet = PRTimesheet::findOrFail($request->timesheet_id);
 
-        if ($timesheet->level2_approver_id !== $user->id) {
+        if (! Access::actsAs($user, $timesheet->level2_approver_id, 'timesheet') || $timesheet->user_id === $user->id) {
             return response()->json([
                 'status' => 'error',
                 'message' => 'You are not the assigned L2 approver',
@@ -716,7 +720,7 @@ class PRTimesheetController extends Controller
         $user = Auth::user();
         $timesheet = PRTimesheet::findOrFail($request->timesheet_id);
 
-        if ($timesheet->level2_approver_id !== $user->id) {
+        if (! Access::actsAs($user, $timesheet->level2_approver_id, 'timesheet') || $timesheet->user_id === $user->id) {
             return response()->json([
                 'status' => 'error',
                 'message' => 'You are not the assigned L2 approver'
@@ -792,10 +796,22 @@ class PRTimesheetController extends Controller
         }
 
         $oldStatus = $timesheet->status;
+        $approverToTell = $oldStatus === 'pending_l1' ? $timesheet->level1_approver_id : $timesheet->level2_approver_id;
         $timesheet->status = 'draft';
         $timesheet->level1_approver_id = null;
         $timesheet->level2_approver_id = null;
         $timesheet->save();
+
+        if ($approverToTell) {
+            Notification::create([
+                'user_id' => $approverToTell,
+                'type' => 'TIMESHEET_RECALLED',
+                'title' => 'Timesheet Withdrawn',
+                'message' => "{$user->full_name} recalled their timesheet for {$timesheet->month_year->format('F Y')}. It no longer needs your review.",
+                'reference_id' => $timesheet->id,
+                'reference_type' => PRTimesheet::class,
+            ]);
+        }
 
         AuditService::log(
             action: 'PR_TIMESHEET_RECALLED',
@@ -825,10 +841,10 @@ class PRTimesheetController extends Controller
             'level2Approver:id,first_name,last_name'
         ])->findOrFail($id);
 
-        if ($user->id !== $timesheet->user_id 
-            && $user->id !== $timesheet->level1_approver_id
-            && $user->id !== $timesheet->level2_approver_id
-            && !RoleCheck::has($user, ['admin', 'director', 'operational_manager', 'manager'])) {
+        if ($user->id !== $timesheet->user_id
+            && ! Access::actsAs($user, $timesheet->level1_approver_id, 'timesheet')
+            && ! Access::actsAs($user, $timesheet->level2_approver_id, 'timesheet')
+            && ! Access::canManageEmployee($user, $timesheet->user_id, 'timesheet')) {
             return response()->json([
                 'status' => 'error',
                 'message' => 'Unauthorized to view this timesheet'
@@ -902,7 +918,9 @@ class PRTimesheetController extends Controller
     {
         $user = Auth::user();
 
-        if (!RoleCheck::has($user, ['manager', 'admin', 'director'])) {
+        $approverIds = Access::approverIds($user, 'timesheet');
+
+        if (!RoleCheck::has($user, ['manager', 'admin', 'super_admin', 'director']) && count($approverIds) === 1) {
             return response()->json([
                 'status' => 'error',
                 'message' => 'Unauthorized'
@@ -914,7 +932,7 @@ class PRTimesheetController extends Controller
             'user:id,first_name,last_name,employee_number'
         ])
             ->where('status', 'pending_l1')
-            ->where('level1_approver_id', $user->id)
+            ->whereIn('level1_approver_id', $approverIds)
             ->orderBy('created_at', 'asc')
             ->get();
 
@@ -931,7 +949,9 @@ class PRTimesheetController extends Controller
     {
         $user = Auth::user();
 
-        if (!RoleCheck::has($user, ['director', 'operational_manager', 'admin'])) {
+        $approverIds = Access::approverIds($user, 'timesheet');
+
+        if (!RoleCheck::has($user, ['director', 'operational_manager', 'admin', 'super_admin']) && count($approverIds) === 1) {
             return response()->json([
                 'status' => 'error',
                 'message' => 'Unauthorized'
@@ -944,7 +964,7 @@ class PRTimesheetController extends Controller
             'level1Approver:id,first_name,last_name'
         ])
             ->where('status', 'pending_l2')
-            ->where('level2_approver_id', $user->id)
+            ->whereIn('level2_approver_id', $approverIds)
             ->orderBy('level1_approved_at', 'asc')
             ->get();
 

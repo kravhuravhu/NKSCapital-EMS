@@ -65,24 +65,24 @@ class Timesheet extends Component
         $this->loading = false;
     }
 
-  protected function loadProjects(): void
-  {
-      $response = Api::get('/project/list/assigned');
+    protected function loadProjects(): void
+    {
+        $response = Api::get('/project/list/assigned');
 
-      if (! $response['ok']) {
-          $this->projects = [];
-          return;
-      }
+        if (! $response['ok']) {
+            $this->projects = [];
+            return;
+        }
 
-      $assigned = $response['data']['assigned_projects'] ?? [];
+        $assigned = $response['data']['assigned_projects'] ?? [];
 
-      $this->projects = collect($assigned)
-          ->map(fn ($row) => is_array($row) && isset($row['project']) && is_array($row['project'])
-              ? $row
-              : ['project' => $row])
-          ->values()
-          ->all();
-  }
+        $this->projects = collect($assigned)
+            ->map(fn ($row) => is_array($row) && isset($row['project']) && is_array($row['project'])
+                ? $row
+                : ['project' => $row])
+            ->values()
+            ->all();
+    }
 
     protected function loadLeaveBalances(): void
     {
@@ -239,9 +239,9 @@ class Timesheet extends Component
             return true;
         }
 
-        // PS timesheets have no draft-update endpoint; they are locked once created
+        // PS: editable until the signed copy is uploaded (editing resets a generated template)
         if ($this->workflow === 'ps') {
-            return false;
+            return in_array($this->timesheet['status'] ?? 'draft', ['draft', 'template_generated'], true);
         }
 
         return in_array($this->timesheet['status'] ?? 'draft', ['draft', 'rejected'], true);
@@ -599,7 +599,7 @@ class Timesheet extends Component
         if (($response['status'] ?? 0) === 409) {
             // Already exists (for example created in another tab): load it and continue
             $this->loadTimesheet();
-            return $this->timesheet && $this->workflow === 'pr' ? $this->persistDraft($quiet) : false;
+            return $this->timesheet ? $this->persistDraft($quiet) : false;
         }
 
         if (! $response['ok']) {
@@ -618,7 +618,7 @@ class Timesheet extends Component
 
     protected function persistDraft(bool $quiet = false): bool
     {
-        $response = Api::put('/timesheet/pr/save-draft', [
+        $response = Api::put($this->workflow === 'ps' ? '/timesheet/ps/save-draft' : '/timesheet/pr/save-draft', [
             'timesheet_id' => $this->timesheet['id'],
             'entries' => $this->payloadEntries(),
             'notes' => $this->notes,
@@ -630,7 +630,8 @@ class Timesheet extends Component
         }
 
         if (! $quiet) {
-            $this->flash = 'Draft saved.' . $this->leaveSuffix($response['data']['leave_days'] ?? 0);
+            $this->flash = 'Draft saved.' . $this->leaveSuffix($response['data']['leave_days'] ?? 0)
+                . (($response['data']['template_reset'] ?? false) ? ' The client template was reset. Generate it again before sending.' : '');
         }
 
         return true;
@@ -640,7 +641,6 @@ class Timesheet extends Component
     {
         $this->error = null;
 
-        if ($this->workflow !== 'pr') return;
         if (! $this->guardEditable() || ! $this->validateLocally()) return;
 
         if (! $this->timesheet) {
@@ -687,9 +687,12 @@ class Timesheet extends Component
     {
         $this->error = null;
 
-        if ($this->workflow !== 'pr' || ! $this->timesheet) return;
+        if (! $this->timesheet) return;
 
-        $response = Api::post('/timesheet/pr/recall', ['timesheet_id' => $this->timesheet['id']]);
+        $response = Api::post(
+            $this->workflow === 'ps' ? '/timesheet/ps/recall' : '/timesheet/pr/recall',
+            ['timesheet_id' => $this->timesheet['id']]
+        );
 
         if (! $response['ok']) {
             $this->failWith($response, 'Unable to recall the timesheet.');
@@ -702,19 +705,26 @@ class Timesheet extends Component
 
     public function generateTemplate(): void
     {
+        $this->error = null;
+
         if (! $this->timesheet) {
             $this->error = 'Create the timesheet first.';
             return;
         }
 
+        // The template must match what is on screen
+        if ($this->isEditable && ($this->hasAnythingToSave())) {
+            if (! $this->validateLocally() || ! $this->persistDraft(true)) return;
+        }
+
         $response = Api::post('/timesheet/ps/generate-template', ['timesheet_id' => $this->timesheet['id']]);
 
         if (! $response['ok']) {
-            $this->error = $response['message'] ?? 'Failed.';
+            $this->failWith($response, 'Unable to generate the template.');
             return;
         }
 
-        $this->flash = 'Client template generated.';
+        $this->flash = 'Client template generated. Download it, get it signed, then upload the signed copy.';
         $this->loadTimesheet();
     }
 
@@ -732,11 +742,11 @@ class Timesheet extends Component
         );
 
         if (! $response['ok']) {
-            $this->error = $response['message'] ?? 'Failed.';
+            $this->failWith($response, 'Unable to upload the signed file.');
             return;
         }
 
-        $this->flash = 'Signed file uploaded.';
+        $this->flash = 'Signed file uploaded. Enter the client manager email to send it.';
         $this->signedFile = null;
         $this->loadTimesheet();
     }
@@ -754,11 +764,11 @@ class Timesheet extends Component
         ]);
 
         if (! $response['ok']) {
-            $this->error = $response['message'] ?? 'Failed.';
+            $this->failWith($response, 'Unable to send the timesheet.');
             return;
         }
 
-        $this->flash = 'Sent to client.';
+        $this->flash = 'Signed timesheet emailed to ' . $this->clientEmail . ' and a copy was stored for L2.';
         $this->loadTimesheet();
     }
 

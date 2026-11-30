@@ -17,6 +17,9 @@ use App\Models\Requisition;
 use App\Models\User;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
+use App\Support\RoleCheck;
+use App\Support\Access;
+use App\Models\HalfDayNotice;
 
 class DashboardService
 {
@@ -364,16 +367,32 @@ class DashboardService
                 ->whereIn('status', ['pending', 'hold'])->count();
         }
 
-        if ($user->role === 'manager') {
-            $teamIds = User::where('manager_id', $user->id)->pluck('id');
-            $counts['l1_approvals'] = PRTimesheet::whereIn('user_id', $teamIds)
-                ->where('status', 'pending_l1')->count();
-            $counts['team_leave_requests'] = LeaveRequest::whereIn('user_id', $teamIds)
-                ->where('status', 'pending')->count();
+        // Counts mirror exactly what each approval list shows, delegations included.
+        if (RoleCheck::has($user, ['manager', 'director', 'operational_manager', 'admin', 'super_admin'])) {
+            $counts['l1_approvals'] = PRTimesheet::where('status', 'pending_l1')
+                ->whereIn('level1_approver_id', Access::approverIds($user, 'timesheet'))
+                ->count();
+
+            $counts['team_leave_requests'] = Access::scopeToTeam(
+                LeaveRequest::query()->whereIn('status', ['pending', 'hold']),
+                $user,
+                'leave'
+            )->count();
+
+            $counts['half_day_notices'] = Access::scopeToTeam(
+                HalfDayNotice::query()->where('status', 'pending'),
+                $user,
+                'leave'
+            )->count();
         }
 
-        if (in_array($user->role, ['director', 'admin', 'super_admin'])) {
-            $counts['l2_approvals'] = PRTimesheet::where('status', 'pending_l2')->count();
+        if (RoleCheck::has($user, ['director', 'operational_manager', 'admin', 'super_admin'])) {
+            $counts['l2_approvals'] = PRTimesheet::where('status', 'pending_l2')
+                ->whereIn('level2_approver_id', Access::approverIds($user, 'timesheet'))
+                ->count();
+        }
+
+        if (RoleCheck::has($user, ['director', 'admin', 'super_admin'])) {
             $counts['contract_expiring'] = Contract::expiringSoon(30)->count();
             $counts['overdue_assets'] = Asset::overdue()->count();
         }

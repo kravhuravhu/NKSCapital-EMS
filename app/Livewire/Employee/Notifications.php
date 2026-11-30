@@ -86,6 +86,27 @@ class Notifications extends Component
         return array_values(array_filter($groups, fn ($g) => count($g['items']) > 0));
     }
 
+    /** Mark read, then go to the page the notification points at. */
+    public function openNotification(int $notificationId): void
+    {
+        $url = null;
+
+        foreach ($this->groups as $group) {
+            foreach ($group['items'] as $item) {
+                if ((int) ($item['id'] ?? 0) === $notificationId) {
+                    $url = $item['action_url'] ?? null;
+                }
+            }
+        }
+
+        $this->markRead($notificationId);
+
+        // Only same-site paths; never follow an arbitrary URL
+        if ($url && str_starts_with($url, '/') && ! str_starts_with($url, '//')) {
+            $this->redirect($url, navigate: true);
+        }
+    }
+
     public function markRead(int $notificationId): void
     {
         $response = Api::post('/notifications/mark-read', ['notification_id' => $notificationId]);
