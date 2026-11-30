@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\LeaveCalendar;
 use App\Models\PRTimesheet;
 use App\Models\User;
 use Illuminate\Support\Facades\Storage;
@@ -12,8 +13,10 @@ class PayrollExportService
     /**
      * Generate payroll export data for approved timesheets
      */
-    public function generatePayrollData(?string $monthYear = null, ?int $userId = null): array
+    public function generatePayrollData(?string $monthYear = null, ?int $userId = null, bool $includeExported = false): array
     {
+        $monthYear = $this->normalizeMonth($monthYear);
+
         $query = PRTimesheet::with([
             'user:id,employee_number,first_name,last_name,email,department,position',
             'user.contracts' => function ($q) {
@@ -21,9 +24,13 @@ class PayrollExportService
             },
             'level1Approver:id,first_name,last_name',
             'level2Approver:id,first_name,last_name',
+            'details',
         ])
-            ->where('status', 'approved')
-            ->where('exported_to_payroll', false);
+            ->where('status', 'approved');
+
+        if (! $includeExported) {
+            $query->where('exported_to_payroll', false);
+        }
 
         if ($monthYear) {
             $query->where('month_year', $monthYear);
@@ -42,9 +49,16 @@ class PayrollExportService
             // Get hourly rate from active contract or default
             $hourlyRate = $this->getHourlyRate($timesheet->user);
 
-            $regularAmount = $timesheet->total_regular_hours * $hourlyRate;
+            // Hours come from the rows themselves, the same rows the approved PDF prints
+            $work = $timesheet->details->where('entry_type', 'work');
+            $regularHours = (float) $work->where('is_overtime', false)->sum('hours_worked');
+            $overtimeHours = (float) $work->where('is_overtime', true)->sum('hours_worked');
+            $leaveDays = $timesheet->details->where('entry_type', 'leave')->count();
+            $unpaidLeaveDays = $this->unpaidLeaveDays($timesheet);
+
+            $regularAmount = $regularHours * $hourlyRate;
             $overtimeRate = $hourlyRate * 1.5;
-            $overtimeAmount = $timesheet->total_overtime_hours * $overtimeRate;
+            $overtimeAmount = $overtimeHours * $overtimeRate;
 
             $totalAmount += $regularAmount + $overtimeAmount;
 
@@ -54,8 +68,11 @@ class PayrollExportService
                 'department' => $timesheet->user->department,
                 'position' => $timesheet->user->position,
                 'month' => $timesheet->month_year->format('F Y'),
-                'regular_hours' => (float) $timesheet->total_regular_hours,
-                'overtime_hours' => (float) $timesheet->total_overtime_hours,
+                'timesheet_id' => $timesheet->id,
+                'regular_hours' => $regularHours,
+                'overtime_hours' => $overtimeHours,
+                'leave_days' => $leaveDays,
+                'unpaid_leave_days' => $unpaidLeaveDays,
                 'hourly_rate' => $hourlyRate,
                 'regular_amount' => round($regularAmount, 2),
                 'overtime_amount' => round($overtimeAmount, 2),
@@ -73,6 +90,9 @@ class PayrollExportService
                 'total_employees' => count($payrollData),
                 'total_regular_hours' => array_sum(array_column($payrollData, 'regular_hours')),
                 'total_overtime_hours' => array_sum(array_column($payrollData, 'overtime_hours')),
+                'total_leave_days' => array_sum(array_column($payrollData, 'leave_days')),
+                'total_unpaid_leave_days' => array_sum(array_column($payrollData, 'unpaid_leave_days')),
+                'timesheet_ids' => array_column($payrollData, 'timesheet_id'),
                 'total_amount' => round($totalAmount, 2),
                 'generated_at' => now()->format('Y-m-d H:i:s'),
                 'generated_by' => auth()->user()?->full_name ?? 'System',
@@ -96,22 +116,43 @@ class PayrollExportService
         return 500.00;
     }
 
-    /**
-     * Mark timesheets as exported
-     */
-    public function markAsExported(?string $monthYear = null): int
+    private function normalizeMonth(?string $monthYear): ?string
     {
-        $query = PRTimesheet::where('status', 'approved')
-            ->where('exported_to_payroll', false);
-
-        if ($monthYear) {
-            $query->where('month_year', $monthYear);
+        if ($monthYear === null || $monthYear === '') {
+            return null;
         }
 
-        return $query->update([
-            'exported_to_payroll' => true,
-            'exported_at' => now(),
-        ]);
+        return Carbon::parse(strlen($monthYear) === 7 ? $monthYear . '-01' : $monthYear)->startOfMonth()->format('Y-m-d');
+    }
+
+    /** Days the employee was away without pay: unpaid leave and leave converted to unpaid. */
+    private function unpaidLeaveDays(PRTimesheet $timesheet): int
+    {
+        $month = Carbon::parse($timesheet->month_year);
+
+        return LeaveCalendar::where('user_id', $timesheet->user_id)
+            ->whereBetween('leave_date', [$month->copy()->startOfMonth()->toDateString(), $month->copy()->endOfMonth()->toDateString()])
+            ->where(fn ($q) => $q->where('leave_type', 'unpaid')->orWhere('is_unpaid_conversion', true))
+            ->count();
+    }
+
+    /**
+     * Mark exactly the timesheets that were exported. Never "everything approved this month":
+     * a timesheet approved after the export was generated must stay available for the next run.
+     */
+    public function markAsExported(array $timesheetIds): int
+    {
+        if (empty($timesheetIds)) {
+            return 0;
+        }
+
+        return PRTimesheet::whereIn('id', $timesheetIds)
+            ->where('status', 'approved')
+            ->where('exported_to_payroll', false)
+            ->update([
+                'exported_to_payroll' => true,
+                'exported_at' => now(),
+            ]);
     }
 
     /**
@@ -133,6 +174,8 @@ class PayrollExportService
             'Month',
             'Regular Hours',
             'Overtime Hours',
+            'Leave Days',
+            'Unpaid Leave Days',
             'Hourly Rate (R)',
             'Regular Amount (R)',
             'Overtime Amount (R)',
@@ -153,6 +196,8 @@ class PayrollExportService
                 $row['month'],
                 $row['regular_hours'],
                 $row['overtime_hours'],
+                $row['leave_days'],
+                $row['unpaid_leave_days'],
                 $row['hourly_rate'],
                 $row['regular_amount'],
                 $row['overtime_amount'],
@@ -166,7 +211,7 @@ class PayrollExportService
 
         // Summary row
         fputcsv($handle, []);
-        fputcsv($handle, ['SUMMARY', '', '', '', '', '', '', '', '', '', '', '', '', '', '']);
+        fputcsv($handle, ['SUMMARY']);
         fputcsv($handle, [
             'Total Employees',
             $payrollData['summary']['total_employees'],
@@ -178,6 +223,14 @@ class PayrollExportService
         fputcsv($handle, [
             'Total Overtime Hours',
             $payrollData['summary']['total_overtime_hours'],
+        ]);
+        fputcsv($handle, [
+            'Total Leave Days',
+            $payrollData['summary']['total_leave_days'],
+        ]);
+        fputcsv($handle, [
+            'Total Unpaid Leave Days',
+            $payrollData['summary']['total_unpaid_leave_days'],
         ]);
         fputcsv($handle, [
             'Total Amount (R)',
