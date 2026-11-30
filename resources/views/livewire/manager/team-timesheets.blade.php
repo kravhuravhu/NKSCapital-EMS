@@ -204,7 +204,13 @@
                                         <tr>
                                             <td>{{ \Carbon\Carbon::parse($row['work_date'])->format('d M Y') }}</td>
                                             <td>{{ \Carbon\Carbon::parse($row['work_date'])->format('D') }}</td>
-                                            <td>{{ $row['project']['project_code'] ?? '—' }}</td>
+                                            <td>
+                                            @if (($row['entry_type'] ?? 'work') === 'leave')
+                                                <x-nks.badge tone="gold">Leave</x-nks.badge>
+                                            @else
+                                                {{ $row['project']['project_code'] ?? '—' }}
+                                            @endif
+                                        </td>
                                             <td>{{ $row['task_description'] ?? '—' }}</td>
                                             <td style="text-align: right;">
                                                 {{ \App\Livewire\Employee\Timesheet::formatHours((float) $row['hours_worked']) }}

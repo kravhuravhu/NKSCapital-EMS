@@ -96,7 +96,7 @@ Route::middleware(['auth', 'api.token', '2fa.enrolled'])->prefix('portal')->name
     });
 
     // employee
-    Route::middleware('role:employee,manager,director,operational_manager,admin,super_admin')
+    Route::middleware('role:employee,recruiter,manager,director,operational_manager,admin,super_admin')
         ->prefix('employee')->name('employee.')->group(function () {
             Route::get('/dashboard', EmployeeDashboard::class)->name('dashboard');
             Route::get('/timesheet', Timesheet::class)->name('timesheet');

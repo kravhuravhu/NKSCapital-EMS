@@ -5,6 +5,7 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\MorphTo;
+use Illuminate\Support\Facades\Route;
 
 class Notification extends Model
 {
@@ -40,6 +41,51 @@ class Notification extends Model
         'failed_at' => 'datetime',
         'expires_at' => 'datetime',
     ];
+
+    /** Where a notification of each type should take the reader: [route name, button label]. */
+    private const DESTINATIONS = [
+        'TIMESHEET_PENDING_L1' => ['portal.manager.pending-l1', 'Review timesheet'],
+        'TIMESHEET_PENDING_L2' => ['portal.director.pending-l2', 'Review timesheet'],
+        'TIMESHEET_APPROVED' => ['portal.employee.timesheet', 'View timesheet'],
+        'TIMESHEET_L1_APPROVED' => ['portal.employee.timesheet', 'View timesheet'],
+        'TIMESHEET_L1_REJECTED' => ['portal.employee.timesheet', 'Fix timesheet'],
+        'TIMESHEET_L2_REJECTED' => ['portal.employee.timesheet', 'Fix timesheet'],
+        'TIMESHEET_OVERRIDE_APPROVED' => ['portal.employee.timesheet', 'View timesheet'],
+        'TIMESHEET_SUBMITTED' => ['portal.employee.timesheet', 'View timesheet'],
+        'TIMESHEET_RECALLED' => ['portal.manager.pending-l1', 'Open approvals'],
+        'TIMESHEET_LEAVE_CONFLICT' => ['portal.employee.timesheet', 'Fix timesheet'],
+        'TIMESHEET_LEAVE_STALE' => ['portal.employee.timesheet', 'Open timesheet'],
+        'LEAVE_PENDING' => ['portal.manager.pending-leave', 'Review request'],
+        'LEAVE_CANCELLED' => ['portal.manager.pending-leave', 'Open leave'],
+        'LEAVE_PROOF_UPLOADED' => ['portal.manager.pending-leave', 'Review proof'],
+        'LEAVE_SUBMITTED' => ['portal.employee.leave', 'View request'],
+        'LEAVE_AUTO_APPROVED' => ['portal.employee.leave', 'View leave'],
+        'LEAVE_APPROVED' => ['portal.employee.leave', 'View leave'],
+        'LEAVE_APPROVED_PENDING_PROOF' => ['portal.employee.leave', 'Upload proof'],
+        'LEAVE_PARTIALLY_APPROVED' => ['portal.employee.leave', 'View leave'],
+        'LEAVE_PARTIALLY_APPROVED_PENDING_PROOF' => ['portal.employee.leave', 'Upload proof'],
+        'LEAVE_REJECTED' => ['portal.employee.leave', 'View request'],
+        'LEAVE_HOLD' => ['portal.employee.leave', 'View request'],
+        'LEAVE_PROOF_APPROVED' => ['portal.employee.leave', 'View leave'],
+        'PS_TIMESHEET_SENT' => ['portal.employee.timesheet', 'View timesheet'],
+        'PAYROLL_READY' => ['portal.director.payroll-export', 'Open payroll export'],
+    ];
+
+    protected static function booted(): void
+    {
+        static::creating(function (Notification $notification) {
+            if (! empty($notification->action_url)) {
+                return;
+            }
+
+            [$route, $label] = self::DESTINATIONS[$notification->type] ?? [null, null];
+
+            if ($route && Route::has($route)) {
+                $notification->action_url = route($route, [], false);
+                $notification->action_label = $notification->action_label ?: $label;
+            }
+        });
+    }
 
     public function user(): BelongsTo
     {

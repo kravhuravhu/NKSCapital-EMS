@@ -9,16 +9,27 @@
             <div class="pl-header">
                 <i class="fa-solid fa-umbrella-beach pl-header-icon"></i>
                 <div>
-                    <h2>Pending Leave Requests</h2>
-                    <p>Leave requests from your team awaiting your decision</p>
+                    <h2>{{ $mode === 'proof' ? 'Proof Awaiting Review' : 'Pending Leave Requests' }}</h2>
+                    <p>{{ $mode === 'proof' ? 'Supporting documents your team uploaded for approved leave' : 'Leave requests from your team awaiting your decision' }}</p>
                 </div>
+            </div>
+
+            <div class="pl-tabs" style="display: flex; gap: 8px; margin: 0 0 16px;">
+                <button type="button" wire:click="switchMode('decisions')"
+                        class="nks-btn nks-btn--sm {{ $mode === 'decisions' ? 'nks-btn--primary' : 'nks-btn--outline' }}">
+                    Decisions
+                </button>
+                <button type="button" wire:click="switchMode('proof')"
+                        class="nks-btn nks-btn--sm {{ $mode === 'proof' ? 'nks-btn--primary' : 'nks-btn--outline' }}">
+                    Proof review
+                </button>
             </div>
 
             @if (count($requests) === 0)
                 <div class="pl-empty">
                     <i class="fa-solid fa-calendar-check"></i>
-                    <strong>No pending leave requests</strong>
-                    <span>When your team members request leave, it will appear here for review.</span>
+                    <strong>{{ $mode === 'proof' ? 'No proof to review' : 'No pending leave requests' }}</strong>
+                    <span>{{ $mode === 'proof' ? 'When your team uploads proof for approved leave, it will appear here.' : 'When your team members request leave, it will appear here for review.' }}</span>
                 </div>
             @else
                 <div class="pl-table-wrapper">
@@ -84,7 +95,23 @@
                                         @endif
                                     </td>
                                     <td>
-                                        <div class="pl-actions">
+                                        @if ($mode === 'proof')
+                                            <div class="pl-actions">
+                                                <a href="/api/v1/leave/{{ $row['id'] }}/attachment" target="_blank"
+                                                   class="nks-btn nks-btn--outline nks-btn--sm">
+                                                    <i class="fa-solid fa-file-arrow-down"></i>
+                                                    View proof
+                                                </a>
+                                                <button type="button" wire:click="approveProof({{ $row['id'] }})"
+                                                        wire:confirm="Accept this proof? The leave becomes fully approved."
+                                                        wire:loading.attr="disabled" wire:target="approveProof"
+                                                        class="nks-btn nks-btn--primary nks-btn--sm">
+                                                    <i class="fa-solid fa-check"></i>
+                                                    Accept
+                                                </button>
+                                            </div>
+                                        @else
+                                            <div class="pl-actions">
                                             <button type="button"
                                                     wire:click="view({{ $row['id'] }})"
                                                     class="nks-btn nks-btn--outline nks-btn--sm">
@@ -120,6 +147,7 @@
                                                 Reject
                                             </button>
                                         </div>
+                                        @endif
                                     </td>
                                 </tr>
                             @endforeach

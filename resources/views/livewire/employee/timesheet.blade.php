@@ -283,42 +283,78 @@
                                     Create Timesheet
                                 </button>
                             @else
-                                <button type="button" wire:click="generateTemplate"
-                                        class="nks-btn nks-btn--primary nks-btn--sm"
-                                        wire:loading.attr="disabled" wire:target="generateTemplate">
-                                    <i class="fa-solid fa-file-lines" wire:loading.remove wire:target="generateTemplate"></i>
-                                    <span class="nks-btn-spinner" wire:loading wire:target="generateTemplate"></span>
-                                    Generate Template
-                                </button>
+                                @php $psStatus = $timesheet['status'] ?? 'draft'; @endphp
 
-                                <a href="/api/v1/timesheet/ps/download-template?timesheet_id={{ $timesheet['id'] }}"
-                                   class="nks-btn nks-btn--primary nks-btn--sm" target="_blank">
-                                    <i class="fa-solid fa-download"></i>
-                                    Download
-                                </a>
-
-                                <div class="ts-upload-row">
-                                    <input type="file" wire:model="signedFile" accept="application/pdf" class="ts-file-input">
-                                    <button type="button" wire:click="uploadSigned"
+                                @if ($this->isEditable)
+                                    <button type="button" wire:click="saveDraft"
                                             class="nks-btn nks-btn--outline nks-btn--sm"
-                                            wire:loading.attr="disabled" wire:target="uploadSigned">
-                                        <i class="fa-solid fa-cloud-arrow-up" wire:loading.remove wire:target="uploadSigned"></i>
-                                        <span class="nks-btn-spinner" wire:loading wire:target="uploadSigned"></span>
-                                        Upload Signed
+                                            wire:loading.attr="disabled" wire:target="saveDraft,generateTemplate">
+                                        <i class="fa-solid fa-floppy-disk" wire:loading.remove wire:target="saveDraft"></i>
+                                        <span class="nks-btn-spinner" wire:loading wire:target="saveDraft"></span>
+                                        Save Draft
                                     </button>
-                                </div>
 
-                                <div class="ts-email-row">
-                                    <input type="email" wire:model="clientEmail" class="ts-cell-input"
-                                           placeholder="Client manager email">
-                                    <button type="button" wire:click="sendToClient"
+                                    <button type="button" wire:click="generateTemplate"
                                             class="nks-btn nks-btn--primary nks-btn--sm"
-                                            wire:loading.attr="disabled" wire:target="sendToClient">
-                                        <i class="fa-solid fa-paper-plane" wire:loading.remove wire:target="sendToClient"></i>
-                                        <span class="nks-btn-spinner" wire:loading wire:target="sendToClient"></span>
-                                        Send
+                                            wire:loading.attr="disabled" wire:target="saveDraft,generateTemplate">
+                                        <i class="fa-solid fa-file-lines" wire:loading.remove wire:target="generateTemplate"></i>
+                                        <span class="nks-btn-spinner" wire:loading wire:target="generateTemplate"></span>
+                                        {{ $psStatus === 'template_generated' ? 'Regenerate Template' : 'Generate Template' }}
                                     </button>
-                                </div>
+                                @endif
+
+                                @if ($psStatus === 'template_generated')
+                                    <a href="/api/v1/timesheet/ps/download-template?timesheet_id={{ $timesheet['id'] }}"
+                                       class="nks-btn nks-btn--primary nks-btn--sm" target="_blank">
+                                        <i class="fa-solid fa-download"></i>
+                                        Download
+                                    </a>
+
+                                    <div class="ts-upload-row">
+                                        <input type="file" wire:model="signedFile" accept="application/pdf" class="ts-file-input">
+                                        <button type="button" wire:click="uploadSigned"
+                                                class="nks-btn nks-btn--outline nks-btn--sm"
+                                                wire:loading.attr="disabled" wire:target="uploadSigned,signedFile">
+                                            <i class="fa-solid fa-cloud-arrow-up" wire:loading.remove wire:target="uploadSigned"></i>
+                                            <span class="nks-btn-spinner" wire:loading wire:target="uploadSigned"></span>
+                                            Upload Signed
+                                        </button>
+                                    </div>
+                                @endif
+
+                                @if ($psStatus === 'external_signed')
+                                    <div class="ts-email-row">
+                                        <input type="email" wire:model="clientEmail" class="ts-cell-input"
+                                               placeholder="Client manager email">
+                                        <button type="button" wire:click="sendToClient"
+                                                class="nks-btn nks-btn--primary nks-btn--sm"
+                                                wire:loading.attr="disabled" wire:target="sendToClient">
+                                            <i class="fa-solid fa-paper-plane" wire:loading.remove wire:target="sendToClient"></i>
+                                            <span class="nks-btn-spinner" wire:loading wire:target="sendToClient"></span>
+                                            Send
+                                        </button>
+                                    </div>
+                                @endif
+
+                                @if ($psStatus === 'submitted_to_client')
+                                    <p class="ts-notice-text">
+                                        Sent to {{ $timesheet['client_manager_email'] ?? 'the client' }}
+                                        @if (! empty($timesheet['client_emailed_at']))
+                                            on {{ \Carbon\Carbon::parse($timesheet['client_emailed_at'])->format('d M Y') }}
+                                        @endif
+                                        and stored for L2.
+                                    </p>
+                                @endif
+
+                                @if (in_array($psStatus, ['draft', 'template_generated', 'external_pending'], true) && $psStatus !== 'draft')
+                                    <button type="button" wire:click="recallTimesheet"
+                                            wire:confirm="Recall this timesheet? The template and any signed copy are cleared."
+                                            class="nks-btn nks-btn--outline nks-btn--sm"
+                                            wire:loading.attr="disabled" wire:target="recallTimesheet">
+                                        <i class="fa-solid fa-rotate-left"></i>
+                                        Recall
+                                    </button>
+                                @endif
                             @endif
                         @else
                             @if ($this->isEditable)

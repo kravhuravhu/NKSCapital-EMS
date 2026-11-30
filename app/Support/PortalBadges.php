@@ -3,18 +3,25 @@
 namespace App\Support;
 
 use App\Models\User;
+use Illuminate\Support\Facades\Cache;
 
 class PortalBadges
 {
     public static function for(User $user): array
     {
-        $response = Api::get('/dashboard/pending-counts');
+        $data = Cache::remember(
+            'portal-badges:' . $user->id,
+            15,
+            function () {
+                $response = Api::get('/dashboard/pending-counts');
 
-        if (!$response['ok'] || !is_array($response['data'])) {
+                return ($response['ok'] && is_array($response['data'])) ? $response['data'] : [];
+            }
+        );
+
+        if (! $data) {
             return [];
         }
-
-        $data = $response['data'];
 
         return [
             'l1_pending'    => $data['l1_approvals']         ?? 0,

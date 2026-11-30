@@ -42,6 +42,13 @@
                                             <strong>{{ $item['title'] ?? 'Notification' }}</strong>
                                             <p>{{ $item['message'] ?? '' }}</p>
                                             <span>{{ self::prettyTime($item['created_at'] ?? null) }}</span>
+                                            @if (! empty($item['action_url']))
+                                                <button type="button"
+                                                        wire:click="openNotification({{ $item['id'] }})"
+                                                        class="nks-btn nks-btn--outline nks-btn--sm">
+                                                    {{ $item['action_label'] ?? 'Open' }}
+                                                </button>
+                                            @endif
                                         </div>
                                         <div class="nf-actions">
                                             @if (! ($item['is_read'] ?? false))

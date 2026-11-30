@@ -256,7 +256,13 @@
                                         <tr>
                                             <td>{{ \Carbon\Carbon::parse($entry['work_date'])->format('d M Y') }}</td>
                                             <td>{{ \Carbon\Carbon::parse($entry['work_date'])->format('D') }}</td>
-                                            <td>{{ $entry['project']['project_code'] ?? $entry['project']['name'] ?? '—' }}</td>
+                                            <td>
+                                            @if (($entry['entry_type'] ?? 'work') === 'leave')
+                                                <x-nks.badge tone="gold">Leave</x-nks.badge>
+                                            @else
+                                                {{ $entry['project']['project_code'] ?? $entry['project']['name'] ?? '—' }}
+                                            @endif
+                                        </td>
                                             <td>{{ $entry['task_description'] ?? '—' }}</td>
                                             <td style="text-align: right;">{{ number_format((float) $entry['hours_worked'], 2) }}</td>
                                             <td style="text-align: right;">
