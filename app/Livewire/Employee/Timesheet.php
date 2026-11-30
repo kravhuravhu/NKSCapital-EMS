@@ -65,14 +65,24 @@ class Timesheet extends Component
         $this->loading = false;
     }
 
-    protected function loadProjects(): void
-    {
-        $response = Api::get('/project/list/assigned');
+  protected function loadProjects(): void
+  {
+      $response = Api::get('/project/list/assigned');
 
-        if ($response['ok']) {
-            $this->projects = $response['data']['assigned_projects'] ?? [];
-        }
-    }
+      if (! $response['ok']) {
+          $this->projects = [];
+          return;
+      }
+
+      $assigned = $response['data']['assigned_projects'] ?? [];
+
+      $this->projects = collect($assigned)
+          ->map(fn ($row) => is_array($row) && isset($row['project']) && is_array($row['project'])
+              ? $row
+              : ['project' => $row])
+          ->values()
+          ->all();
+  }
 
     protected function loadLeaveBalances(): void
     {
