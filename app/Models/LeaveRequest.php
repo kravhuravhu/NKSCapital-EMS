@@ -98,21 +98,30 @@ class LeaveRequest extends Model
 
     // Helpers
 
+    /** Whole days from today until the leave starts (negative once it has started). */
+    public function daysUntilStart(): int
+    {
+        // false = signed difference; works on Carbon 2 and 3
+        return (int) now()->startOfDay()->diffInDays($this->start_date->copy()->startOfDay(), false);
+    }
+
+    public function isCancellableStatus(): bool
+    {
+        return in_array($this->status, [
+            'approved', 'auto_approved', 'partially_approved',
+            'pending', 'hold', 'approved_pending_proof',
+        ], true);
+    }
+
     public function canCancel(): bool
     {
-        if (!in_array($this->status, [
-            'approved', 'auto_approved', 'partially_approved',
-            'pending', 'approved_pending_proof'
-        ])) {
-            return false;
-        }
         // Can only cancel 2+ days before start
-        return $this->start_date->diffInDays(now()) >= 2;
+        return $this->isCancellableStatus() && $this->daysUntilStart() >= 2;
     }
 
     public function isLateCancellation(): bool
     {
-        return $this->start_date->diffInDays(now()) < 2;
+        return $this->daysUntilStart() < 2;
     }
 
     public function isPendingProof(): bool

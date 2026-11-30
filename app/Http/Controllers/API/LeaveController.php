@@ -12,6 +12,7 @@ use App\Models\Notification;
 use App\Services\AuditService;
 use App\Services\LeaveApprovalService;
 use App\Services\LeaveProofService;
+use App\Services\TimesheetLeaveService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Facades\Auth;
@@ -77,6 +78,22 @@ class LeaveController extends Controller
             return response()->json([
                 'status' => 'error',
                 'message' => 'No business days in the selected range'
+            ], 422);
+        }
+
+        // A second request over the same dates would overwrite the first one's calendar rows
+        $overlap = LeaveRequest::where('user_id', $user->id)
+            ->whereIn('status', ['pending', 'hold', 'approved', 'auto_approved', 'partially_approved', 'approved_pending_proof'])
+            ->whereDate('start_date', '<=', $endDate->format('Y-m-d'))
+            ->whereDate('end_date', '>=', $startDate->format('Y-m-d'))
+            ->first();
+
+        if ($overlap) {
+            return response()->json([
+                'status' => 'error',
+                'message' => 'You already have a ' . str_replace('_', ' ', $overlap->status) . ' ' . $overlap->leave_type
+                    . ' leave request from ' . $overlap->start_date->format('d M Y') . ' to ' . $overlap->end_date->format('d M Y')
+                    . '. Cancel it first or choose different dates.',
             ], 422);
         }
 
@@ -177,6 +194,7 @@ class LeaveController extends Controller
         if ($status === 'auto_approved') {
             $this->deductBalance($user, $request->leave_type, $daysTaken, $leaveRequest);
             $this->blockCalendar($user, $startDate, $endDate, $request->leave_type, $leaveRequest, true, false, false);
+            $this->refreshTimesheets($user, $startDate, $endDate);
         }
 
         AuditService::log(
@@ -193,16 +211,35 @@ class LeaveController extends Controller
             logType: 'success'
         );
 
-        if ($status !== 'auto_approved' && $user->manager_id) {
-            Notification::create([
-                'user_id' => $user->manager_id,
-                'type' => 'LEAVE_PENDING',
-                'title' => 'Leave Request Pending Approval',
-                'message' => "{$user->full_name} has applied for {$daysTaken} days of {$request->leave_type} leave.",
-                'reference_id' => $leaveRequest->id,
-                'reference_type' => LeaveRequest::class,
-            ]);
+        $approverId = null;
+
+        if ($status !== 'auto_approved') {
+            // Fall back to a director so a request never waits on nobody
+            $approverId = $user->manager_id
+                ?: User::whereIn('role', ['director', 'operational_manager'])->where('is_active', true)->value('id');
+
+            if ($approverId) {
+                Notification::create([
+                    'user_id' => $approverId,
+                    'type' => 'LEAVE_PENDING',
+                    'title' => 'Leave Request Pending Approval',
+                    'message' => "{$user->full_name} has applied for {$daysTaken} days of {$request->leave_type} leave ({$startDate->format('d M')} to {$endDate->format('d M Y')}).",
+                    'reference_id' => $leaveRequest->id,
+                    'reference_type' => LeaveRequest::class,
+                ]);
+            }
         }
+
+        Notification::create([
+            'user_id' => $user->id,
+            'type' => $status === 'auto_approved' ? 'LEAVE_AUTO_APPROVED' : 'LEAVE_SUBMITTED',
+            'title' => $status === 'auto_approved' ? 'Leave Approved' : 'Leave Request Submitted',
+            'message' => $status === 'auto_approved'
+                ? "Your {$request->leave_type} leave ({$daysTaken} days, {$startDate->format('d M')} to {$endDate->format('d M Y')}) was approved automatically."
+                : "Your {$request->leave_type} leave request ({$daysTaken} days, {$startDate->format('d M')} to {$endDate->format('d M Y')}) was sent for approval.",
+            'reference_id' => $leaveRequest->id,
+            'reference_type' => LeaveRequest::class,
+        ]);
 
         return response()->json([
             'status' => 'success',
@@ -214,6 +251,7 @@ class LeaveController extends Controller
                 'days_taken' => $daysTaken,
                 'conflicts' => $conflicts,
                 'auto_approved' => $status === 'auto_approved',
+                'awaiting_approver' => $status === 'auto_approved' || (bool) $approverId,
                 'requires_proof' => $requiresProof,
                 'service_months' => $user->getMonthsOfService(),
                 'remaining_balance' => $user->fresh()->getLeaveBalance($request->leave_type),
@@ -361,7 +399,7 @@ class LeaveController extends Controller
             return response()->json(['status' => 'error', 'message' => 'Unauthorized to approve leave'], 403);
         }
 
-        if ($leaveRequest->status !== 'pending') {
+        if (!in_array($leaveRequest->status, ['pending', 'hold'], true)) {
             return response()->json([
                 'status' => 'error',
                 'message' => 'Leave request is not pending',
@@ -397,6 +435,7 @@ class LeaveController extends Controller
             $leaveRequest->status = $newStatus;
             $leaveRequest->approved_by = $user->id;
             $leaveRequest->approved_at = now();
+            $leaveRequest->rejection_reason = null;
 
             if ($isPendingProof) {
                 $leaveRequest->requires_proof = true;
@@ -422,13 +461,15 @@ class LeaveController extends Controller
             logType: 'success'
         );
 
+        $this->refreshTimesheets($employee, $leaveRequest->start_date, $leaveRequest->end_date);
+
         Notification::create([
             'user_id' => $employee->id,
             'type' => $isPendingProof ? 'LEAVE_APPROVED_PENDING_PROOF' : 'LEAVE_APPROVED',
             'title' => $isPendingProof ? 'Leave Approved, Proof Required' : 'Leave Request Approved',
             'message' => $isPendingProof
                 ? "Your {$leaveRequest->leave_type} leave ({$leaveRequest->days_taken} days) has been approved. Please upload proof by {$leaveRequest->proof_upload_deadline->format('d M Y H:i')}."
-                : "Your {$leaveRequest->leave_type} leave ({$leaveRequest->days_taken} days) has been approved.",
+                : "Your {$leaveRequest->leave_type} leave ({$leaveRequest->days_taken} days) has been approved." . ($request->comment ? " Note: {$request->comment}" : ''),
             'reference_id' => $leaveRequest->id,
             'reference_type' => LeaveRequest::class,
         ]);
@@ -474,7 +515,7 @@ class LeaveController extends Controller
             return response()->json(['status' => 'error', 'message' => 'Unauthorized'], 403);
         }
 
-        if ($leaveRequest->status !== 'pending') {
+        if (!in_array($leaveRequest->status, ['pending', 'hold'], true)) {
             return response()->json([
                 'status' => 'error',
                 'message' => 'Leave request is not pending'
@@ -600,7 +641,7 @@ class LeaveController extends Controller
             return response()->json(['status' => 'error', 'message' => 'Unauthorized'], 403);
         }
 
-        if ($leaveRequest->status !== 'pending') {
+        if (!in_array($leaveRequest->status, ['pending', 'hold'], true)) {
             return response()->json([
                 'status' => 'error',
                 'message' => 'Leave request is not pending',
@@ -676,6 +717,8 @@ class LeaveController extends Controller
             ]
         );
 
+        $this->refreshTimesheets($employee, $leaveRequest->start_date, $approvedEndDate);
+
         Notification::create([
             'user_id' => $leaveRequest->user_id,
             'type' => $isPendingProof ? 'LEAVE_PARTIALLY_APPROVED_PENDING_PROOF' : 'LEAVE_PARTIALLY_APPROVED',
@@ -724,11 +767,19 @@ class LeaveController extends Controller
         $leaveRequest = LeaveRequest::where('user_id', $user->id)
             ->findOrFail($request->leave_request_id);
 
+        if (!$leaveRequest->isCancellableStatus()) {
+            return response()->json([
+                'status' => 'error',
+                'message' => 'A ' . str_replace('_', ' ', $leaveRequest->status) . ' request cannot be cancelled.',
+                'current_status' => $leaveRequest->status,
+            ], 422);
+        }
+
         if (!$leaveRequest->canCancel()) {
             return response()->json([
                 'status' => 'error',
-                'message' => 'Cannot cancel leave less than 2 days before start date, or in current status',
-                'current_status' => $leaveRequest->status
+                'message' => 'Leave can only be cancelled at least 2 days before it starts. Speak to your manager.',
+                'current_status' => $leaveRequest->status,
             ], 422);
         }
 
@@ -776,6 +827,19 @@ class LeaveController extends Controller
             ],
             logType: 'success'
         );
+
+        $this->refreshTimesheets($user, $leaveRequest->start_date, $leaveRequest->end_date);
+
+        if ($user->manager_id) {
+            Notification::create([
+                'user_id' => $user->manager_id,
+                'type' => 'LEAVE_CANCELLED',
+                'title' => 'Leave Request Cancelled',
+                'message' => "{$user->full_name} cancelled {$leaveRequest->leave_type} leave ({$leaveRequest->start_date->format('d M')} to {$leaveRequest->end_date->format('d M Y')}).",
+                'reference_id' => $leaveRequest->id,
+                'reference_type' => LeaveRequest::class,
+            ]);
+        }
 
         return response()->json([
             'status' => 'success',
@@ -1240,6 +1304,19 @@ class LeaveController extends Controller
         }
 
         return $days;
+    }
+
+    /**
+     * Keep timesheets in step with leave. A failure here must never undo a leave decision.
+     */
+    private function refreshTimesheets(User $employee, Carbon $start, Carbon $end): void
+    {
+        try {
+            $service = app(TimesheetLeaveService::class);
+            $service->notifyImpact($employee, $service->refreshForLeaveChange($employee, $start, $end));
+        } catch (\Throwable $e) {
+            report($e);
+        }
     }
 
     /**

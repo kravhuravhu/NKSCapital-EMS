@@ -39,6 +39,9 @@ class Leave extends Component
 
     public array $selfConflicts = [];
 
+    public ?int $proofForId = null;
+    public $proofFile = null;
+
     public bool $showHalfDay = false;
     public array $halfDayForm = [];
 
@@ -181,7 +184,7 @@ class Leave extends Component
     {
         return array_values(array_filter(
             $this->myRequests,
-            fn ($r) => in_array($r['status'] ?? '', ['pending', 'hold'], true)
+            fn ($r) => in_array($r['status'] ?? '', ['pending', 'hold', 'approved_pending_proof'], true)
         ));
     }
 
@@ -206,10 +209,11 @@ class Leave extends Component
 
     public function switchTab(string $tab): void
     {
-        if (in_array($tab, ['apply', 'requests', 'half-day'], true)) {
+        if (in_array($tab, ['apply', 'pending', 'requests', 'half-day'], true)) {
             $this->tab = $tab;
+            $this->error = null;
 
-            if ($tab === 'requests') $this->loadMyRequests();
+            if (in_array($tab, ['pending', 'requests'], true)) $this->loadMyRequests();
             if ($tab === 'half-day') $this->loadMyHalfDays();
         }
     }
@@ -272,8 +276,13 @@ class Leave extends Component
             return;
         }
 
+        if (! empty($this->selfConflicts)) {
+            $this->error = 'You already have leave on some of these dates. Pick different dates.';
+            return;
+        }
+
         if (! empty($this->conflicts)) {
-            $this->error = 'There is a conflict with a teammate on leave.';
+            $this->error = 'A teammate in your department is already on leave on some of these dates.';
             return;
         }
 
@@ -295,14 +304,107 @@ class Leave extends Component
             : Api::post('/leave/apply', $payload);
 
         if (! $response['ok']) {
-            $errs = $response['errors'] ?? [];
-            $this->error = collect($errs)->flatten()->first() ?: ($response['message'] ?? 'Failed.');
+            $this->failWith($response, 'Unable to submit the leave request.');
             return;
         }
 
-        $this->flash = 'Leave request submitted.';
+        $data = $response['data'] ?? [];
+        $days = (float) ($data['days_taken'] ?? $this->daysTaken);
+        $autoApproved = (bool) ($data['auto_approved'] ?? false);
+        $noApprover = ! ($data['awaiting_approver'] ?? true);
+        $needsProof = (bool) ($data['requires_proof'] ?? false);
+
         $this->resetForm();
         $this->load();
+
+        $this->flash = $autoApproved
+            ? "Leave approved automatically. {$days} " . \Illuminate\Support\Str::plural('day', $days) . ' will show on your timesheet.'
+            : 'Leave request submitted. Your manager has been notified.' . ($needsProof ? ' You will need to upload proof once it is approved.' : '');
+
+        if ($noApprover) {
+            $this->error = 'No manager is assigned to you, so nobody has been notified. Ask an administrator to assign one.';
+        }
+
+        $this->tab = 'pending';
+    }
+
+    /** Same rule as the API: cancellable status and at least 2 days before the start. */
+    public function canCancelRow(array $row): bool
+    {
+        return in_array($row['status'] ?? '', ['pending', 'hold', 'approved', 'auto_approved', 'partially_approved', 'approved_pending_proof'], true)
+            && Carbon::today()->diffInDays(Carbon::parse($row['start_date'])->startOfDay(), false) >= 2;
+    }
+
+    public function cancelRequest(int $id): void
+    {
+        $this->error = null;
+        $this->flash = null;
+
+        $response = Api::post('/leave/cancel', ['leave_request_id' => $id]);
+
+        if (! $response['ok']) {
+            $this->failWith($response, 'Unable to cancel the leave request.');
+            return;
+        }
+
+        $returned = (float) ($response['data']['days_returned'] ?? 0);
+
+        $this->load();
+        $this->flash = 'Leave request cancelled.' . ($returned > 0 ? " {$returned} " . \Illuminate\Support\Str::plural('day', $returned) . ' returned to your balance.' : '');
+    }
+
+    public function openProof(int $id): void
+    {
+        $this->proofForId = $id;
+        $this->proofFile = null;
+        $this->error = null;
+    }
+
+    public function closeProof(): void
+    {
+        $this->proofForId = null;
+        $this->proofFile = null;
+    }
+
+    public function uploadProof(): void
+    {
+        $this->error = null;
+
+        if (! $this->proofForId || ! $this->proofFile) {
+            $this->error = 'Choose a PDF, image or zip file first.';
+            return;
+        }
+
+        $response = Api::upload("/leave/{$this->proofForId}/upload-attachment", [], ['attachment' => $this->proofFile]);
+
+        if (! $response['ok']) {
+            $this->failWith($response, 'Unable to upload the proof.');
+            return;
+        }
+
+        $this->closeProof();
+        $this->load();
+        $this->flash = 'Proof uploaded. Your manager will review it.';
+    }
+
+    protected function failWith(array $response, string $fallback): void
+    {
+        $message = $response['message'] ?? null;
+        $first = collect($response['errors'] ?? [])->flatten()->first();
+
+        // Rule failures carry a readable message; validation failures carry field errors
+        $this->error = ($message && $message !== 'Validation failed')
+            ? $message
+            : (is_string($first) && $first !== '' ? $first : ($message ?: $fallback));
+    }
+
+    public static function statusTone(string $status): string
+    {
+        return match ($status) {
+            'approved', 'auto_approved' => 'success',
+            'rejected', 'cancelled' => 'danger',
+            default => 'gold',
+        };
     }
 
     public function openHalfDay(): void
@@ -327,8 +429,7 @@ class Leave extends Component
         $response = Api::post('/half-day/request', $this->halfDayForm);
 
         if (! $response['ok']) {
-            $errs = $response['errors'] ?? [];
-            $this->error = collect($errs)->flatten()->first() ?: ($response['message'] ?? 'Failed.');
+            $this->failWith($response, 'Unable to send the half-day notice.');
             return;
         }
 

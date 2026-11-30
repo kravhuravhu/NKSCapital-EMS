@@ -3,6 +3,9 @@
 namespace App\Services;
 
 use App\Models\LeaveCalendar;
+use App\Models\Notification;
+use App\Models\PRTimesheet;
+use App\Models\PSTimesheet;
 use App\Models\User;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Model;
@@ -113,6 +116,85 @@ class TimesheetLeaveService
         }
 
         return $days->count();
+    }
+
+    /**
+     * A leave was approved, partly approved, or cancelled. Bring the employee's
+     * editable timesheets in line and report what could not be fixed automatically.
+     *
+     * @return array{conflicts: array, stale: array}
+     */
+    public function refreshForLeaveChange(User $employee, Carbon $start, Carbon $end): array
+    {
+        $impact = ['conflicts' => [], 'stale' => []];
+
+        for ($month = $start->copy()->startOfMonth(); $month->lte($end); $month->addMonth()) {
+            $first = $month->format('Y-m-d');
+            $label = $month->format('F Y');
+
+            $pr = PRTimesheet::where('user_id', $employee->id)->where('month_year', $first)->first();
+
+            if ($pr && in_array($pr->status, ['draft', 'rejected'], true)) {
+                $this->syncLeaveRows($pr, $employee);
+                $impact['conflicts'] = array_merge($impact['conflicts'], $this->workOnLeaveDates($pr, $employee, $month));
+            } elseif ($pr && in_array($pr->status, ['pending_l1', 'pending_l2'], true)) {
+                $impact['stale'][] = $label . ' (recall it, then submit again)';
+            }
+
+            $ps = PSTimesheet::where('user_id', $employee->id)->where('month_year', $first)->first();
+
+            if ($ps && in_array($ps->status, ['draft', 'template_generated'], true)) {
+                $this->syncLeaveRows($ps, $employee);
+                $impact['conflicts'] = array_merge($impact['conflicts'], $this->workOnLeaveDates($ps, $employee, $month));
+
+                if ($ps->status === 'template_generated') {
+                    $impact['stale'][] = $label . ' (generate the client template again)';
+                }
+            }
+        }
+
+        $impact['conflicts'] = array_values(array_unique($impact['conflicts']));
+
+        return $impact;
+    }
+
+    private function workOnLeaveDates(Model $timesheet, User $employee, Carbon $month): array
+    {
+        $leaveDates = $this->leaveDaysForMonth($employee, $month)->keys()->all();
+
+        if (! $leaveDates) {
+            return [];
+        }
+
+        return $timesheet->details()
+            ->where('entry_type', 'work')
+            ->where('hours_worked', '>', 0)
+            ->whereIn('work_date', $leaveDates)
+            ->get()
+            ->map(fn ($d) => $d->work_date->format('d M Y'))
+            ->all();
+    }
+
+    public function notifyImpact(User $employee, array $impact): void
+    {
+        if ($impact['conflicts']) {
+            Notification::create([
+                'user_id' => $employee->id,
+                'type' => 'TIMESHEET_LEAVE_CONFLICT',
+                'title' => 'Timesheet needs attention',
+                'message' => 'Your leave now covers ' . implode(', ', $impact['conflicts'])
+                    . ', but your timesheet has hours logged on those days. Clear them before you submit.',
+            ]);
+        }
+
+        if ($impact['stale']) {
+            Notification::create([
+                'user_id' => $employee->id,
+                'type' => 'TIMESHEET_LEAVE_STALE',
+                'title' => 'Timesheet out of date',
+                'message' => 'A leave change affects: ' . implode('; ', $impact['stale']) . '.',
+            ]);
+        }
     }
 
     public function weekdaysInMonth(Carbon $month): int
