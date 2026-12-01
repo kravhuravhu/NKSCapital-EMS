@@ -120,14 +120,25 @@ class DocumentController extends Controller
         $user = Auth::user();
 
         if ($type === 'contract') {
-            $contract = Contract::where('user_id', $user->id)->findOrFail($id);
-            $path     = $contract->file_path;
+            $contract = Contract::findOrFail($id);
 
-            if (!$path || !Storage::disk('public')->exists($path)) {
+            // The PDF carries the salary: only the employee and HR may open it
+            if ($contract->user_id !== $user->id && !RoleCheck::has($user, ['admin', 'director', 'super_admin'])) {
+                abort(403);
+            }
+
+            $path = request()->query('signed') === '1' && $contract->signed_file_path
+                ? $contract->signed_file_path
+                : $contract->file_path;
+
+            // Private disk first; older uploads may still be on the public one
+            $disk = collect(['local', 'public'])->first(fn ($d) => $path && Storage::disk($d)->exists($path));
+
+            if (!$disk) {
                 abort(404, 'Contract file not uploaded yet.');
             }
 
-            return Storage::disk('public')->download($path, basename($path));
+            return Storage::disk($disk)->download($path, basename($path));
         }
 
         $document = Document::findOrFail($id);

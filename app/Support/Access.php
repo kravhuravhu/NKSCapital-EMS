@@ -63,6 +63,12 @@ class Access
             || in_array((int) ($employee->project?->project_manager_id), $ids, true);
     }
 
+    /** People who run assets: register, loan, return, write off. Managers only see their own team's assets. */
+    public static function canAdministerAssets(?User $user): bool
+    {
+        return RoleCheck::has($user, ['super_admin', 'admin', 'director', 'operational_manager']);
+    }
+
     /** Roles only a super admin may hand out or take away. */
     public const PRIVILEGED_ROLES = ['super_admin', 'admin'];
 

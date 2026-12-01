@@ -2,6 +2,8 @@
 
 namespace Tests\Support;
 
+use App\Models\Asset;
+use App\Models\Contract;
 use App\Models\LeaveCalendar;
 use App\Models\LeaveRequest;
 use App\Models\PRTimesheet;
@@ -72,5 +74,29 @@ trait MakesFixtures
             'is_billable' => true,
             'task_description' => 'Test work',
         ]);
+    }
+
+    protected function makeAsset(array $attrs = []): Asset
+    {
+        static $n = 0;
+        $n++;
+
+        return Asset::forceCreate(array_merge([
+            'asset_tag' => 'AST-' . str_pad((string) $n, 4, '0', STR_PAD_LEFT),
+            'model' => 'Laptop ' . $n,
+            'status' => 'available',
+            'condition' => 'good',
+        ], $attrs));
+    }
+
+    protected function makeContract(User $user, array $attrs = []): Contract
+    {
+        return Contract::forceCreate(array_merge([
+            'user_id' => $user->id,
+            'file_path' => 'contracts/test.pdf',
+            'effective_date' => '2025-01-01',
+            'status' => 'active',
+            'version' => 1,
+        ], $attrs));
     }
 }

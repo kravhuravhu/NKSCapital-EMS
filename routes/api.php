@@ -288,6 +288,8 @@ Route::prefix('v1')->middleware(['auth:sanctum'])->group(function () {
     // M7: Asset Tracking
     // ========================================
     Route::prefix('asset')->group(function () {
+        Route::post('mark-lost/{id}', [AssetController::class, 'markLost'])->middleware('role:admin,super_admin,director')->whereNumber('id');
+        Route::post('repair-status/{id}', [AssetController::class, 'repairStatus'])->middleware('role:admin,super_admin,director')->whereNumber('id');
         Route::post('register', [AssetController::class, 'register']);
         Route::post('loan', [AssetController::class, 'loan']);
         Route::post('return', [AssetController::class, 'returnAsset']);

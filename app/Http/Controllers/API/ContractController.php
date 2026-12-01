@@ -12,6 +12,7 @@ use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Storage;
 use App\Support\RoleCheck;
+use App\Support\Access;
 
 class ContractController extends Controller
 {
@@ -28,7 +29,7 @@ class ContractController extends Controller
     public function upload(Request $request)
     {
         $user = Auth::user();
-        if (!RoleCheck::has($user, ['admin', 'super_admin', 'manager', 'director'])) {
+        if (!RoleCheck::has($user, ['admin', 'super_admin', 'director'])) {
             return response()->json(['status' => 'error', 'message' => 'Unauthorized'], 403);
         }
 
@@ -89,6 +90,10 @@ class ContractController extends Controller
             return response()->json(['status' => 'error', 'message' => 'Unauthorized'], 403);
         }
 
+        if (! $this->isHr($user) && $user->id !== $contract->user_id) {
+            $contract->makeHidden('salary_annual');
+        }
+
         return response()->json(['status' => 'success', 'data' => $contract], 200);
     }
 
@@ -108,7 +113,14 @@ class ContractController extends Controller
             ? $contract->signed_file_path
             : $contract->file_path;
 
-        if (!Storage::disk('public')->exists($which)) {
+        // The document carries the salary: employee and HR only (managers see the record, not the PDF)
+        if (! $this->isHr($user) && $user->id !== $contract->user_id) {
+            return response()->json(['status' => 'error', 'message' => 'Unauthorized'], 403);
+        }
+
+        $disk = $this->diskFor($which);
+
+        if (! $disk) {
             return response()->json(['status' => 'error', 'message' => 'File not found'], 404);
         }
 
@@ -121,7 +133,7 @@ class ContractController extends Controller
         );
 
         return response()->download(
-            Storage::disk('public')->path($which),
+            Storage::disk($disk)->path($which),
             basename($which),
             ['Content-Type' => 'application/pdf']
         );
@@ -133,7 +145,7 @@ class ContractController extends Controller
     public function renew(Request $request)
     {
         $user = Auth::user();
-        if (!RoleCheck::has($user, ['admin', 'super_admin', 'director', 'manager'])) {
+        if (!RoleCheck::has($user, ['admin', 'super_admin', 'director'])) {
             return response()->json(['status' => 'error', 'message' => 'Unauthorized'], 403);
         }
 
@@ -156,11 +168,16 @@ class ContractController extends Controller
         }
 
         $old = Contract::findOrFail($request->contract_id);
-        $new = $this->contractService->renewContract($old, $request->all(), $user);
+
+        try {
+            $new = $this->contractService->renewContract($old, $request->all(), $user);
+        } catch (\RuntimeException $e) {
+            return response()->json(['status' => 'error', 'message' => $e->getMessage()], 422);
+        }
 
         return response()->json([
             'status' => 'success',
-            'message' => 'Contract renewed successfully',
+            'message' => 'Renewal created. The current contract stays active until the new one is signed.',
             'data' => [
                 'old_contract' => $old->fresh(),
                 'new_contract' => $new,
@@ -180,8 +197,8 @@ class ContractController extends Controller
 
         $validator = Validator::make($request->all(), [
             'contract_id' => 'required|exists:contracts,id',
-            'status' => 'required|in:active,expired,terminated,renewed,draft,pending_signature,superseded',
-            'reason' => 'nullable|string|max:1000',
+            'status' => 'required|in:expired,terminated,pending_signature',
+            'reason' => 'required_if:status,terminated|nullable|string|max:1000',
             'effective_date' => 'nullable|date',
         ]);
 
@@ -194,12 +211,17 @@ class ContractController extends Controller
         }
 
         $contract = Contract::findOrFail($request->contract_id);
-        $contract = $this->contractService->updateStatus(
-            $contract,
-            $request->status,
-            $request->all(),
-            $user
-        );
+
+        try {
+            $contract = $this->contractService->updateStatus(
+                $contract,
+                $request->status,
+                $request->all(),
+                $user
+            );
+        } catch (\RuntimeException $e) {
+            return response()->json(['status' => 'error', 'message' => $e->getMessage()], 422);
+        }
 
         return response()->json([
             'status' => 'success',
@@ -233,7 +255,11 @@ class ContractController extends Controller
             ], 422);
         }
 
-        $contract = $this->contractService->signContract($contract, $request->file('signed_file'), $user);
+        try {
+            $contract = $this->contractService->signContract($contract, $request->file('signed_file'), $user);
+        } catch (\RuntimeException $e) {
+            return response()->json(['status' => 'error', 'message' => $e->getMessage()], 422);
+        }
 
         return response()->json([
             'status' => 'success',
@@ -267,11 +293,13 @@ class ContractController extends Controller
             ->whereNotNull('expiry_date')
             ->whereBetween('expiry_date', [now()->toDateString(), now()->addDays($days)->toDateString()]);
 
-        if ($user->role === 'manager') {
-            $query->whereHas('user', fn ($q) => $q->where('manager_id', $user->id));
+        $hr = $this->isHr($user);
+
+        if (! $hr) {
+            Access::scopeToTeam($query, $user, 'leave');
         }
 
-        $contracts = $query->orderBy('expiry_date')->get()->map(function ($c) {
+        $contracts = $query->orderBy('expiry_date')->get()->map(function ($c) use ($hr) {
             return [
                 'id' => $c->id,
                 'version' => $c->version,
@@ -280,7 +308,7 @@ class ContractController extends Controller
                 'effective_date' => $c->effective_date?->toDateString(),
                 'expiry_date' => $c->expiry_date?->toDateString(),
                 'days_until_expiry' => $c->daysUntilExpiry(),
-                'salary_annual' => $c->salary_annual,
+                'salary_annual' => $hr ? $c->salary_annual : null,
                 'alerts_sent' => $c->expiry_alerts_sent,
             ];
         });
@@ -339,13 +367,24 @@ class ContractController extends Controller
             });
         }
 
+        $hr = $this->isHr($user);
+
+        if (! $hr) {
+            Access::scopeToTeam($query, $user, 'leave');
+        }
+
         $contracts = $query->orderByDesc('created_at')->paginate($request->per_page ?? 20);
 
-        // add port-safe download URLs derived from the public disk
-        $contracts->getCollection()->transform(function ($c) {
-            $c->download_url = $c->file_path ? Storage::url($c->file_path) : null;
-            $c->signed_download_url = $c->signed_file_path ? Storage::url($c->signed_file_path) : null;
+        // Files are private: links go through the download endpoint, which checks who is asking
+        $contracts->getCollection()->transform(function ($c) use ($hr) {
+            $c->download_url = $c->file_path ? '/api/v1/contract/download/' . $c->id : null;
+            $c->signed_download_url = $c->signed_file_path ? '/api/v1/contract/download/' . $c->id . '?signed=1' : null;
             $c->days_until_expiry = $c->daysUntilExpiry();
+
+            if (! $hr) {
+                $c->makeHidden('salary_annual');
+            }
+
             return $c;
         });
 
@@ -371,6 +410,10 @@ class ContractController extends Controller
             ->where('user_id', $target->id)
             ->orderBy('version', 'desc')
             ->get();
+
+        if (! $this->isHr($user) && $user->id !== $target->id) {
+            $contracts->each->makeHidden('salary_annual');
+        }
 
         return response()->json([
             'status' => 'success',
@@ -427,19 +470,34 @@ class ContractController extends Controller
     // HELPERS
     // ========================================
 
+    protected function isHr(User $user): bool
+    {
+        return RoleCheck::has($user, ['admin', 'super_admin', 'director']);
+    }
+
+    /** Files live on the private disk; older uploads may still be on the public one. */
+    protected function diskFor(string $path): ?string
+    {
+        foreach (['local', 'public'] as $disk) {
+            if (Storage::disk($disk)->exists($path)) {
+                return $disk;
+            }
+        }
+
+        return null;
+    }
+
     protected function canView(User $actor, Contract $contract): bool
     {
-        if ($actor->id === $contract->user_id) return true;
-        if (RoleCheck::has($actor, ['admin', 'super_admin', 'director'])) return true;
-        if ($actor->role === 'manager' && $contract->user?->manager_id === $actor->id) return true;
-        return false;
+        return $actor->id === $contract->user_id
+            || $this->isHr($actor)
+            || Access::canManageEmployee($actor, $contract->user_id, 'leave');
     }
 
     protected function canViewUser(User $actor, User $target): bool
     {
-        if ($actor->id === $target->id) return true;
-        if (RoleCheck::has($actor, ['admin', 'super_admin', 'director'])) return true;
-        if ($actor->role === 'manager' && $target->manager_id === $actor->id) return true;
-        return false;
+        return $actor->id === $target->id
+            || $this->isHr($actor)
+            || Access::canManageEmployee($actor, $target, 'leave');
     }
 }

@@ -71,10 +71,42 @@ class Notification extends Model
         'PAYROLL_READY' => ['portal.director.payroll-export', 'Open payroll export'],
     ];
 
+    /** Types that only make sense on the admin pages, shown only to people who can open them. */
+    private const ADMIN_PAGE_TYPES = [
+        'ASSET_REPAIR_REQUESTED' => ['portal.admin.assets', 'Open assets'],
+        'ASSET_LOST' => ['portal.admin.assets', 'Open assets'],
+        'ASSET_FORMER_EMPLOYEE' => ['portal.admin.assets', 'Recover asset'],
+        'ASSET_OVERDUE_L14_DIRECTOR' => ['portal.admin.assets', 'Open assets'],
+        'CONTRACT_AUTO_EXPIRED' => ['portal.admin.contracts', 'Open contracts'],
+    ];
+
     protected static function booted(): void
     {
         static::creating(function (Notification $notification) {
             if (! empty($notification->action_url)) {
+                return;
+            }
+
+            $type = (string) $notification->type;
+
+            // Expiry alerts for HR, assets held by the user, and a manager's team assets
+            $pattern = match (true) {
+                (bool) preg_match('/^CONTRACT_EXPIRY_L\d+_HR$/', $type) => ['portal.admin.contracts', 'Open contracts'],
+                (bool) preg_match('/^ASSET_OVERDUE_L\d+_MANAGER$/', $type) => ['portal.manager.team-assets', 'Open team assets'],
+                (bool) preg_match('/^ASSET_OVERDUE_L\d+$/', $type), $type === 'ASSET_LOANED' => ['portal.employee.assets', 'Open my assets'],
+                default => null,
+            };
+
+            if ($pattern === null && isset(self::ADMIN_PAGE_TYPES[$type])) {
+                // The admin pages are for admins and super admins only
+                $role = User::whereKey($notification->user_id)->value('role');
+                $pattern = in_array($role, ['admin', 'super_admin'], true) ? self::ADMIN_PAGE_TYPES[$type] : null;
+            }
+
+            if ($pattern && Route::has($pattern[0])) {
+                $notification->action_url = route($pattern[0], [], false);
+                $notification->action_label = $notification->action_label ?: $pattern[1];
+
                 return;
             }
 
