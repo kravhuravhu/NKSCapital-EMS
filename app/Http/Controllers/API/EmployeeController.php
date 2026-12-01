@@ -14,23 +14,27 @@ use Illuminate\Support\Str;
 use App\Services\AuditService;
 use App\Services\EmployeeNumberService;
 use App\Support\RoleCheck;
+use App\Support\Access;
+use App\Services\EmployeeLifecycleService;
+use App\Services\LeaveAccrualService;
+use Carbon\Carbon;
 
 class EmployeeController extends Controller
 {
     /**
      * POST /api/v1/employee/create
-     * Admin creates employee profile
+     * Admin creates employee profile. The employee sets their own password from an emailed link;
+     * no password is generated for anyone to read or pass on.
      */
     public function createEmployee(Request $request)
     {
         $validator = Validator::make($request->all(), [
-            // Required fields
             'first_name' => 'required|string|max:255',
             'last_name' => 'required|string|max:255',
             'email' => 'required|email|unique:users,email',
             'employee_type' => 'required|in:ps,pr',
             'service_type' => 'required|in:permanent,contractor,temporary,intern',
-            'role' => 'required|in:employee,manager,director,admin,recruiter',
+            'role' => 'required|in:employee,manager,director,operational_manager,recruiter,admin,super_admin',
             'employee_number' => 'nullable|string|unique:users,employee_number',
             'id_number' => 'nullable|string',
             'phone' => 'nullable|string',
@@ -39,7 +43,8 @@ class EmployeeController extends Controller
             'manager_id' => 'nullable|exists:users,id',
             'client_id' => 'nullable|exists:clients,id',
             'project_id' => 'nullable|exists:projects,id',
-            'hire_date' => 'nullable|date',
+            // The hire date drives leave accrual and service-length rules, so it is not optional
+            'hire_date' => 'required|date',
             'address' => 'nullable|string',
             'emergency_contact_name' => 'nullable|string',
             'emergency_contact_phone' => 'nullable|string',
@@ -53,7 +58,20 @@ class EmployeeController extends Controller
             ], 422);
         }
 
-        // Validate PS employee has client assigned
+        $actor = Auth::user();
+        $lifecycle = app(EmployeeLifecycleService::class);
+
+        if (! Access::canGrantRole($actor, $request->role)) {
+            return response()->json([
+                'status' => 'error',
+                'message' => 'Only a super admin can create administrators.'
+            ], 403);
+        }
+
+        if ($problem = $lifecycle->managerProblem($request->manager_id ? (int) $request->manager_id : null)) {
+            return response()->json(['status' => 'error', 'message' => $problem, 'errors' => ['manager_id' => [$problem]]], 422);
+        }
+
         if ($request->employee_type === 'ps' && !$request->client_id) {
             return response()->json([
                 'status' => 'error',
@@ -61,7 +79,6 @@ class EmployeeController extends Controller
             ], 422);
         }
 
-        // Validate PR employee has project assigned
         if ($request->employee_type === 'pr' && !$request->project_id) {
             return response()->json([
                 'status' => 'error',
@@ -69,18 +86,15 @@ class EmployeeController extends Controller
             ], 422);
         }
 
-        // Generate employee number if not provided
         $employeeNumber = $request->employee_number ?? app(EmployeeNumberService::class)->generate();
-
-        // Generate temporary password
-        $tempPassword = Str::random(10);
 
         $user = User::create([
             'employee_number' => $employeeNumber,
             'first_name' => $request->first_name,
             'last_name' => $request->last_name,
             'email' => $request->email,
-            'password' => Hash::make($tempPassword),
+            // Unusable until the employee sets their own through the emailed link
+            'password' => Hash::make(Str::random(40)),
             'id_number' => $request->id_number,
             'phone' => $request->phone,
             'department' => $request->department,
@@ -98,20 +112,53 @@ class EmployeeController extends Controller
             'is_active' => true,
         ]);
 
-        // Assign role using Spatie
         $user->assignRole($request->role);
 
-        // TODO: Send welcome email with temporary password
+        // Fixed entitlements are given up front; accruing types start at zero and build up
+        $opening = app(LeaveAccrualService::class)->initialBalances($user);
+
+        $welcomeSent = $lifecycle->sendWelcome($user);
+
+        AuditService::log(
+            action: 'EMPLOYEE_CREATED',
+            tableName: 'users',
+            recordId: $user->id,
+            newValues: ['email' => $user->email, 'role' => $user->role, 'hire_date' => $request->hire_date, 'opening_balances' => $opening, 'welcome_email_sent' => $welcomeSent],
+            logType: 'success'
+        );
 
         return response()->json([
             'status' => 'success',
-            'message' => 'Employee created successfully',
+            'message' => $welcomeSent
+                ? 'Employee created. A welcome email with a link to set their password was sent.'
+                : 'Employee created, but the welcome email could not be sent. Use "Send welcome email" to try again.',
             'data' => [
                 'user' => $user,
-                'temporary_password' => $tempPassword,
+                'welcome_email_sent' => $welcomeSent,
+                'opening_balances' => $opening,
                 'roles' => $user->getRoleNames(),
             ]
         ], 201);
+    }
+
+    /**
+     * POST /api/v1/employee/resend-welcome/{id}
+     */
+    public function resendWelcome($id)
+    {
+        $user = User::findOrFail($id);
+
+        if (! $user->is_active) {
+            return response()->json(['status' => 'error', 'message' => 'This employee is deactivated.'], 422);
+        }
+
+        $sent = app(EmployeeLifecycleService::class)->sendWelcome($user);
+
+        AuditService::log(action: 'EMPLOYEE_WELCOME_RESENT', tableName: 'users', recordId: $user->id, newValues: ['sent' => $sent]);
+
+        return $sent
+            ? response()->json(['status' => 'success', 'message' => 'Welcome email sent to ' . $user->email . '.'], 200)
+            : response()->json(['status' => 'error', 'message' => 'The email could not be sent. Check the mail settings and try again.'], 502);
     }
 
     /**
@@ -125,7 +172,7 @@ class EmployeeController extends Controller
 
         // Check permission
         $authUser = Auth::user();
-        if ($authUser->id !== $user->id && !RoleCheck::has($authUser, ['admin', 'director', 'manager'])) {
+        if ($authUser->id !== $user->id && ! Access::canManageEmployee($authUser, $user, 'leave')) {
             return response()->json([
                 'status' => 'error',
                 'message' => 'Unauthorized to view this profile'
@@ -229,6 +276,26 @@ class EmployeeController extends Controller
         }
 
         $target = User::findOrFail($id);
+
+        if ($target->id === $authUser->id) {
+            return response()->json(['status' => 'error', 'message' => 'You cannot change your own roles.'], 403);
+        }
+
+        // Only a super admin can hand out or take away the admin roles
+        foreach (Access::PRIVILEGED_ROLES as $privileged) {
+            $adding = in_array($privileged, $request->roles, true) && ! $target->hasRole($privileged);
+            $removing = $target->hasRole($privileged) && ! in_array($privileged, $request->roles, true);
+
+            if (($adding || $removing) && ! Access::canGrantRole($authUser, $privileged)) {
+                return response()->json(['status' => 'error', 'message' => "Only a super admin can change the {$privileged} role."], 403);
+            }
+        }
+
+        if ($target->hasRole('super_admin') && ! in_array('super_admin', $request->roles, true)
+            && User::role('super_admin')->where('is_active', true)->where('id', '!=', $target->id)->count() === 0) {
+            return response()->json(['status' => 'error', 'message' => 'This is the only super admin. Appoint another first.'], 422);
+        }
+
         $oldRoles = $target->getRoleNames()->toArray();
         $oldPrimary = $target->role;
 
@@ -236,13 +303,10 @@ class EmployeeController extends Controller
 
         $primary = $request->primary_role;
 
-        if (in_array($primary, ['employee', 'manager', 'director', 'admin', 'recruiter', 'operational_manager'], true)) {
-            $target->role = $primary;
-        } elseif (in_array($primary, ['admin', 'super_admin'], true) && $primary === 'super_admin') {
-            $target->role = 'admin';
-        } else {
-            $target->role = 'employee';
-        }
+        // users.role is an enum that includes super_admin; keep it exactly as chosen
+        $target->role = in_array($primary, ['employee', 'manager', 'director', 'operational_manager', 'admin', 'recruiter', 'super_admin'], true)
+            ? $primary
+            : 'employee';
 
         $target->save();
 
@@ -321,15 +385,16 @@ class EmployeeController extends Controller
 
     /**
      * PUT /api/v1/employee/update-full/{id}
-     * Full profile update (Admin/Manager)
+     * HR-style edit of an employee record. Only fields on the whitelist can change: roles go through
+     * Manage roles, activation through Deactivate and Reactivate, balances through the leave ledger.
      */
     public function updateFullProfile(Request $request, $id)
     {
         $user = User::findOrFail($id);
-
-        // Check permission
         $authUser = Auth::user();
-        if (!RoleCheck::has($authUser, ['admin', 'director', 'manager'])) {
+
+        // Managers are not HR: they used to be able to rewrite any record, including roles and passwords
+        if (! Access::isOrgWide($authUser)) {
             return response()->json([
                 'status' => 'error',
                 'message' => 'Unauthorized to update this profile'
@@ -340,15 +405,20 @@ class EmployeeController extends Controller
             'first_name' => 'sometimes|string|max:255',
             'last_name' => 'sometimes|string|max:255',
             'email' => 'sometimes|email|unique:users,email,' . $id,
+            'id_number' => 'nullable|string',
+            'phone' => 'nullable|string',
             'department' => 'nullable|string',
             'position' => 'nullable|string',
-            'role' => 'nullable|in:employee,manager,director,admin,recruiter',
+            'role' => 'nullable|in:employee,manager,director,operational_manager,recruiter,admin,super_admin',
             'employee_type' => 'nullable|in:ps,pr',
             'service_type' => 'nullable|in:permanent,contractor,temporary,intern',
             'manager_id' => 'nullable|exists:users,id',
             'client_id' => 'nullable|exists:clients,id',
             'project_id' => 'nullable|exists:projects,id',
             'hire_date' => 'nullable|date',
+            'address' => 'nullable|string',
+            'emergency_contact_name' => 'nullable|string',
+            'emergency_contact_phone' => 'nullable|string',
             'is_active' => 'nullable|boolean',
         ]);
 
@@ -360,37 +430,60 @@ class EmployeeController extends Controller
             ], 422);
         }
 
-        // capture old values before mutating for the audit trail
-        $oldValues = $user->only([
-            'first_name', 'last_name', 'email', 'department', 'position',
-            'role', 'employee_type', 'service_type', 'manager_id',
-            'client_id', 'project_id', 'hire_date', 'is_active',
-        ]);
+        if ($request->has('is_active') && (bool) $request->is_active !== (bool) $user->is_active) {
+            return response()->json([
+                'status' => 'error',
+                'message' => 'Use Deactivate or Reactivate to change whether an account is active.'
+            ], 422);
+        }
 
-        // merge incoming values over the current row for rule-checking
+        $fields = ['first_name', 'last_name', 'email', 'id_number', 'phone', 'department', 'position', 'employee_type', 'service_type',
+            'manager_id', 'client_id', 'project_id', 'hire_date', 'address', 'emergency_contact_name', 'emergency_contact_phone'];
+
+        $oldValues = $user->only(array_merge($fields, ['role']));
+
         $nextType = $request->input('employee_type', $user->employee_type);
         $nextClient = $request->input('client_id', $user->client_id);
         $nextProject = $request->input('project_id', $user->project_id);
 
         if ($nextType === 'ps' && !$nextClient) {
-            return response()->json([
-                'status' => 'error',
-                'message' => 'PS employee must have a client assigned.'
-            ], 422);
+            return response()->json(['status' => 'error', 'message' => 'PS employee must have a client assigned.'], 422);
         }
 
         if ($nextType === 'pr' && !$nextProject) {
-            return response()->json([
-                'status' => 'error',
-                'message' => 'PR employee must have a project assigned.'
-            ], 422);
+            return response()->json(['status' => 'error', 'message' => 'PR employee must have a project assigned.'], 422);
         }
 
-        $user->update($request->all());
+        if ($request->filled('manager_id') && (int) $request->manager_id !== (int) $user->manager_id) {
+            if ($problem = app(EmployeeLifecycleService::class)->managerProblem((int) $request->manager_id, $user)) {
+                return response()->json(['status' => 'error', 'message' => $problem, 'errors' => ['manager_id' => [$problem]]], 422);
+            }
+        }
 
-        // If role changed, update Spatie role
-        if ($request->has('role')) {
-            $user->syncRoles([$request->role]);
+        // A role change is a grant: same rules as Manage roles
+        $newRole = $request->input('role');
+
+        if ($newRole && $newRole !== $user->role) {
+            if ($user->id === $authUser->id) {
+                return response()->json(['status' => 'error', 'message' => 'You cannot change your own role.'], 403);
+            }
+
+            if (! Access::canGrantRole($authUser, $newRole) || (RoleCheck::has($user, Access::PRIVILEGED_ROLES) && ! RoleCheck::has($authUser, ['super_admin']))) {
+                return response()->json(['status' => 'error', 'message' => 'Only a super admin can change administrator roles.'], 403);
+            }
+        }
+
+        $user->update($request->only($fields));
+
+        if ($newRole && $newRole !== $user->role) {
+            // Swap only the old primary role; any extra roles the person holds stay
+            if ($user->role && $user->hasRole($user->role)) {
+                $user->removeRole($user->role);
+            }
+
+            $user->assignRole($newRole);
+            $user->role = $newRole;
+            $user->save();
         }
 
         AuditService::log(
@@ -410,84 +503,86 @@ class EmployeeController extends Controller
     }
 
     /**
-     * POST /api/v1/employee/deactivate/{id}
-     * Deactivate employee account
+     * GET /api/v1/employee/offboarding-preview/{id}?last_day=YYYY-MM-DD
+     * What deactivating this person would move, cancel or leave behind.
      */
-    public function deactivateEmployee($id)
+    public function offboardingPreview(Request $request, $id)
     {
-        $user = User::findOrFail($id);
-
-        // Check permission
-        if (!RoleCheck::has(Auth::user(), ['admin', 'director'])) {
-            return response()->json([
-                'status' => 'error',
-                'message' => 'Unauthorized to deactivate employees'
-            ], 403);
-        }
-
-        $user->is_active = false;
-        $user->termination_date = now();
-        $user->save();
+        $employee = User::findOrFail($id);
+        $lastDay = Carbon::parse($request->query('last_day', now()->toDateString()))->startOfDay();
 
         return response()->json([
             'status' => 'success',
-            'message' => 'Employee deactivated successfully',
-            'data' => [
-                'id' => $user->id,
-                'name' => $user->full_name,
-                'is_active' => $user->is_active,
-                'termination_date' => $user->termination_date,
-            ]
+            'data' => app(EmployeeLifecycleService::class)->preview($employee, $lastDay),
         ], 200);
     }
 
     /**
+     * POST /api/v1/employee/deactivate/{id}
+     * Body (all optional): last_day, replacement_manager_id, assets_acknowledged, reason.
+     * A future last_day schedules the switch-off; the account stays usable until then.
+     */
+    public function deactivateEmployee(Request $request, $id)
+    {
+        if (! RoleCheck::has(Auth::user(), ['admin', 'super_admin'])) {
+            return response()->json(['status' => 'error', 'message' => 'Unauthorized to deactivate employees'], 403);
+        }
+
+        $validator = Validator::make($request->all(), [
+            'last_day' => 'nullable|date',
+            'replacement_manager_id' => 'nullable|exists:users,id',
+            'assets_acknowledged' => 'nullable|boolean',
+            'reason' => 'nullable|string|max:500',
+        ]);
+
+        if ($validator->fails()) {
+            return response()->json(['status' => 'error', 'message' => 'Validation failed', 'errors' => $validator->errors()], 422);
+        }
+
+        $result = app(EmployeeLifecycleService::class)->offboard(
+            User::findOrFail($id),
+            Carbon::parse($request->input('last_day', now()->toDateString()))->startOfDay(),
+            Auth::user(),
+            $request->filled('replacement_manager_id') ? (int) $request->replacement_manager_id : null,
+            $request->boolean('assets_acknowledged'),
+            $request->input('reason')
+        );
+
+        if (! $result['ok']) {
+            return response()->json(array_filter([
+                'status' => 'error',
+                'message' => $result['message'],
+                'needs' => $result['needs'] ?? null,
+            ]), $result['status']);
+        }
+
+        return response()->json(['status' => 'success', 'message' => $result['message'], 'data' => $result['data']], 200);
+    }
+
+    /**
      * POST /api/v1/employee/reactivate/{id}
-     *
-     * Reverse of deactivateEmployee, clears termination_date and re-enables login.
+     * Reverse of deactivate: re-enables login and clears the last day. Leave accrual does not back-pay the time away.
      */
     public function reactivateEmployee($id)
     {
         $authUser = Auth::user();
 
         if (!RoleCheck::has($authUser, ['admin', 'super_admin', 'director'])) {
-            return response()->json([
-                'status' => 'error',
-                'message' => 'Unauthorized to reactivate employees.'
-            ], 403);
+            return response()->json(['status' => 'error', 'message' => 'Unauthorized to reactivate employees.'], 403);
         }
 
         $user = User::findOrFail($id);
 
-        if ($user->is_active) {
-            return response()->json([
-                'status' => 'error',
-                'message' => 'Employee is already active.'
-            ], 422);
+        if ($user->is_active && ! $user->termination_date) {
+            return response()->json(['status' => 'error', 'message' => 'Employee is already active.'], 422);
         }
 
-        $user->is_active = true;
-        $user->termination_date = null;
-        $user->save();
-
-        AuditService::log(
-            action: 'EMPLOYEE_REACTIVATED',
-            tableName: 'users',
-            recordId: $user->id,
-            oldValues: ['is_active' => false],
-            newValues: ['is_active' => true, 'termination_date' => null],
-            logType: 'success'
-        );
+        $result = app(EmployeeLifecycleService::class)->reactivate($user, $authUser);
 
         return response()->json([
             'status' => 'success',
-            'message' => 'Employee reactivated successfully.',
-            'data' => [
-                'id' => $user->id,
-                'name' => $user->full_name,
-                'is_active' => true,
-                'termination_date' => null,
-            ]
+            'message' => $user->is_active && $result['gap_periods'] === 0 ? 'Employee reactivated successfully.' : 'Employee reactivated. Accrual skips the time they were away.',
+            'data' => ['id' => $user->id, 'name' => $user->full_name, 'is_active' => true, 'termination_date' => null],
         ], 200);
     }
 
@@ -640,7 +735,7 @@ class EmployeeController extends Controller
         }
 
         // Check permission
-        if (!RoleCheck::has(Auth::user(), ['admin', 'director', 'manager'])) {
+        if (! Access::isOrgWide(Auth::user())) {
             return response()->json([
                 'status' => 'error',
                 'message' => 'Unauthorized to assign clients'
@@ -685,7 +780,7 @@ class EmployeeController extends Controller
         }
 
         // Check permission
-        if (!RoleCheck::has(Auth::user(), ['admin', 'director', 'manager'])) {
+        if (! Access::isOrgWide(Auth::user())) {
             return response()->json([
                 'status' => 'error',
                 'message' => 'Unauthorized to assign projects'
@@ -738,9 +833,21 @@ class EmployeeController extends Controller
         }
 
         $user = User::findOrFail($request->user_id);
+
+        if ($user->id === Auth::id()) {
+            return response()->json(['status' => 'error', 'message' => 'You cannot change your own role.'], 403);
+        }
+
+        if (! Access::canGrantRole(Auth::user(), $request->role)
+            || (RoleCheck::has($user, Access::PRIVILEGED_ROLES) && ! RoleCheck::has(Auth::user(), ['super_admin']))) {
+            return response()->json(['status' => 'error', 'message' => 'Only a super admin can change administrator roles.'], 403);
+        }
+
         $user->syncRoles([$request->role]);
-        $user->role = $request->role;
+        $user->role = in_array($request->role, ['employee', 'manager', 'director', 'operational_manager', 'admin', 'recruiter', 'super_admin'], true) ? $request->role : $user->role;
         $user->save();
+
+        AuditService::log(action: 'EMPLOYEE_ROLE_ASSIGNED', tableName: 'users', recordId: $user->id, newValues: ['role' => $request->role]);
 
         return response()->json([
             'status' => 'success',

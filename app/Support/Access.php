@@ -63,6 +63,18 @@ class Access
             || in_array((int) ($employee->project?->project_manager_id), $ids, true);
     }
 
+    /** Roles only a super admin may hand out or take away. */
+    public const PRIVILEGED_ROLES = ['super_admin', 'admin'];
+
+    public static function canGrantRole(User $actor, string $role): bool
+    {
+        if (in_array($role, self::PRIVILEGED_ROLES, true)) {
+            return RoleCheck::has($actor, ['super_admin']);
+        }
+
+        return RoleCheck::has($actor, ['admin', 'super_admin']);
+    }
+
     /** Limit a query to the employees the actor may act on. Own rows are always excluded. */
     public static function scopeToTeam(Builder $query, User $actor, string $module, string $userRelation = 'user'): Builder
     {

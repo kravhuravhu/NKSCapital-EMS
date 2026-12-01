@@ -415,8 +415,12 @@
                                 <option value="employee">Employee</option>
                                 <option value="manager">Manager</option>
                                 <option value="director">Director</option>
-                                <option value="admin">Admin</option>
+                                <option value="operational_manager">Operational Manager</option>
                                 <option value="recruiter">Recruiter</option>
+                                @if (auth()->user()->hasRole('super_admin') || auth()->user()->role === 'super_admin')
+                                    <option value="admin">Admin</option>
+                                    <option value="super_admin">Super Admin</option>
+                                @endif
                             </select>
                         </div>
                         <div class="nks-field">
@@ -442,7 +446,7 @@
                             </select>
                         </div>
                         <div class="nks-field">
-                            <label class="nks-label">Hire Date</label>
+                            <label class="nks-label">Hire Date <span class="nks-required">*</span></label>
                             <input type="date" wire:model="createForm.hire_date" class="nks-input">
                         </div>
 
@@ -506,7 +510,11 @@
                 <div class="em-modal-body">
                     <p class="em-cred-text">
                         {{ $createdUser['full_name'] ?? 'New employee' }} has been created.
-                        Share the temporary password below, or send them a password reset email.
+                        @if ($welcomeEmailSent)
+                            A welcome email with a link to set their password was sent to {{ $createdUser['email'] ?? 'their email' }}.
+                        @else
+                            The welcome email could not be sent. Send it again below.
+                        @endif
                     </p>
 
                     <div class="em-cred-meta">
@@ -514,38 +522,18 @@
                         <div><span class="em-detail-label">Email</span><span class="em-detail-value">{{ $createdUser['email'] ?? '—' }}</span></div>
                     </div>
 
-                    <div class="em-cred-password">
-                        <label class="em-cred-label">Temporary Password</label>
-                        <div class="em-cred-value">
-                            <code>{{ $createdPassword }}</code>
-                        </div>
-                        <div class="em-cred-actions">
-                            <button type="button" class="nks-btn nks-btn--outline nks-btn--sm"
-                                    onclick="navigator.clipboard.writeText('{{ $createdPassword }}')">
-                                <i class="fa-solid fa-copy"></i>
-                                Copy Password
-                            </button>
-                            @if (!$resetEmailSent)
-                                <button type="button" wire:click="sendResetEmailFromCredentials"
-                                        class="nks-btn nks-btn--primary nks-btn--sm">
-                                    <i class="fa-solid fa-envelope"></i>
-                                    Send Reset Email
-                                </button>
-                            @else
-                                <span class="em-cred-sent">
-                                    <i class="fa-solid fa-circle-check"></i>
-                                    Reset email sent
-                                </span>
-                            @endif
-                        </div>
+                    <div class="em-cred-actions">
+                        <button type="button" wire:click="sendResetEmailFromCredentials"
+                                class="nks-btn nks-btn--outline nks-btn--sm"
+                                wire:loading.attr="disabled" wire:target="sendResetEmailFromCredentials">
+                            <i class="fa-solid fa-envelope"></i>
+                            {{ $resetEmailSent ? 'Send again' : 'Send welcome email' }}
+                        </button>
                     </div>
 
                     <div class="em-cred-warning">
-                        <i class="fa-solid fa-triangle-exclamation"></i>
-                        <span>
-                            The temporary password will not be shown again after you close this dialog.
-                            If the employee does not receive it, use the Reset Password action from the employee list.
-                        </span>
+                        <i class="fa-solid fa-circle-info"></i>
+                        <span>No password is created or shown. The employee chooses their own from the emailed link.</span>
                     </div>
                 </div>
                 <footer class="em-modal-foot">
@@ -735,8 +723,56 @@
                 <div class="em-modal-body">
                     <p class="em-cred-text">
                         You are about to deactivate <strong>{{ $deactivateName }}</strong>.
-                        They will no longer be able to sign in. Their data is preserved and the account can be reactivated later.
+                        Their data is preserved and the account can be reactivated later.
                     </p>
+
+                    <div class="nks-field">
+                        <label class="nks-label">Last working day</label>
+                        <input type="date" wire:model.live="deactivateLastDay" class="nks-input">
+                        <span class="nks-help">A future date keeps the account working until that day ends.</span>
+                    </div>
+
+                    @if ($deactivatePreview)
+                        @php $pv = $deactivatePreview; @endphp
+                        <ul class="nks-help" style="margin: 8px 0 12px; padding-left: 18px;">
+                            <li>{{ count($pv['reports']) }} direct report(s)</li>
+                            <li>{{ count($pv['projects_managed']) }} project(s) managed</li>
+                            <li>{{ $pv['approvals_to_move'] }} timesheet approval(s) waiting on them</li>
+                            <li>{{ $pv['leave_to_cancel'] }} leave request(s) will be cancelled</li>
+                            <li>{{ $pv['open_timesheets'] }} unfinished timesheet(s), {{ $pv['delegations'] }} delegation(s) ended</li>
+                            <li>Annual leave balance: {{ rtrim(rtrim(number_format($pv['annual_leave_balance'], 2), '0'), '.') }} day(s)</li>
+                        </ul>
+
+                        @if ($pv['needs_replacement'])
+                            <div class="nks-field">
+                                <label class="nks-label">Replacement manager <span class="nks-required">*</span></label>
+                                <select wire:model="replacementManagerId" class="nks-input">
+                                    <option value="">Choose who takes over their team and projects</option>
+                                    @foreach ($managers as $manager)
+                                        @if ((int) $manager['id'] !== (int) $deactivateId)
+                                            <option value="{{ $manager['id'] }}">{{ $manager['first_name'] }} {{ $manager['last_name'] }}</option>
+                                        @endif
+                                    @endforeach
+                                </select>
+                            </div>
+                        @endif
+
+                        @if (count($pv['assets_outstanding']) > 0)
+                            <label class="nks-checkbox" style="display: flex; gap: 8px; align-items: flex-start; margin-bottom: 12px;">
+                                <input type="checkbox" wire:model="assetsAcknowledged">
+                                <span>
+                                    Assets are still assigned ({{ collect($pv['assets_outstanding'])->pluck('name')->take(4)->implode(', ') }}).
+                                    I will follow up on getting them back.
+                                </span>
+                            </label>
+                        @endif
+                    @endif
+
+                    <div class="nks-field">
+                        <label class="nks-label">Reason (optional)</label>
+                        <input type="text" wire:model="deactivateReason" class="nks-input" maxlength="500">
+                    </div>
+
                     <div class="nks-field">
                         <label class="nks-label">
                             Enter your admin password to confirm <span class="nks-required">*</span>
@@ -749,7 +785,8 @@
                 </div>
                 <footer class="em-modal-foot">
                     <button type="button" wire:click="closeDeactivate" class="nks-btn nks-btn--outline">Cancel</button>
-                    <button type="button" wire:click="submitDeactivate" class="nks-btn nks-btn--danger">
+                    <button type="button" wire:click="submitDeactivate" class="nks-btn nks-btn--danger"
+                            wire:loading.attr="disabled" wire:target="submitDeactivate">
                         <i class="fa-solid fa-user-slash"></i>
                         Deactivate
                     </button>

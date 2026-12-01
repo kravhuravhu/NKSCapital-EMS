@@ -46,7 +46,7 @@ class EmployeeManagement extends Component
     // post-create credentials modal
     public bool $showCredentials = false;
     public ?array $createdUser = null;
-    public string $createdPassword = '';
+    public bool $welcomeEmailSent = false;
     public bool $resetEmailSent = false;
 
     // edit modal
@@ -65,6 +65,11 @@ class EmployeeManagement extends Component
     public ?int $deactivateId = null;
     public string $deactivateName = '';
     public string $deactivatePassword = '';
+    public string $deactivateLastDay = '';
+    public ?array $deactivatePreview = null;
+    public string $replacementManagerId = '';
+    public bool $assetsAcknowledged = false;
+    public string $deactivateReason = '';
 
     // roles modal
     public bool $showRoles = false;
@@ -88,7 +93,7 @@ class EmployeeManagement extends Component
             $all = $mgrs['data']['data'] ?? [];
             $this->managers = array_values(array_filter(
                 $all,
-                fn ($u) => in_array($u['role'] ?? '', ['manager', 'director', 'admin'], true)
+                fn ($u) => in_array($u['role'] ?? '', ['manager', 'director', 'operational_manager', 'admin', 'super_admin'], true)
             ));
         }
 
@@ -252,6 +257,11 @@ class EmployeeManagement extends Component
             $this->creating = false;
             return;
         }
+        if (empty($this->createForm['hire_date'])) {
+            $this->error = 'Hire date is required. It starts leave accrual.';
+            $this->creating = false;
+            return;
+        }
         if (empty($this->createForm['email'])) {
             $this->error = 'Email is required.';
             $this->creating = false;
@@ -285,7 +295,7 @@ class EmployeeManagement extends Component
 
         $data = $response['data'] ?? [];
         $user = $data['user'] ?? null;
-        $tempPassword = $data['temporary_password'] ?? '';
+        $welcomeSent = (bool) ($data['welcome_email_sent'] ?? false);
 
         if (!$user || empty($user['id'])) {
             $this->error = 'Employee was created but the response was incomplete.';
@@ -293,12 +303,11 @@ class EmployeeManagement extends Component
             return;
         }
 
-        // seed leave balances from leave_configs — backend does not do this yet
-        $this->initLeaveBalances((int) $user['id']);
+        // Opening leave balances are set by the API now (fixed entitlements up front, accruing types at zero)
 
         // open credentials modal
         $this->createdUser = $user;
-        $this->createdPassword = $tempPassword;
+        $this->welcomeEmailSent = $welcomeSent;
         $this->resetEmailSent = false;
         $this->showCredentials = true;
 
@@ -307,31 +316,11 @@ class EmployeeManagement extends Component
         $this->load();
     }
 
-    protected function initLeaveBalances(int $userId): void
-    {
-        $annual = (float) ($this->leaveConfigs['annual']['default_entitlement'] ?? 0);
-        $sick = (float) ($this->leaveConfigs['sick']['default_entitlement'] ?? 0);
-        $family = (float) ($this->leaveConfigs['family']['default_entitlement'] ?? 0);
-
-        if ($annual <= 0 && $sick <= 0 && $family <= 0) {
-            return;
-        }
-
-        // reset-employee accepts only annual, sick, family — the other four
-        // default to 0 and are adjusted manually when needed
-        Api::put('/admin/leave-config/reset-employee/' . $userId, [
-            'annual_balance' => $annual,
-            'sick_balance' => $sick,
-            'family_balance' => $family,
-            'reason' => 'Initial balance set on employee creation',
-        ]);
-    }
-
     public function closeCredentials(): void
     {
         $this->showCredentials = false;
         $this->createdUser = null;
-        $this->createdPassword = '';
+        $this->welcomeEmailSent = false;
         $this->resetEmailSent = false;
     }
 
@@ -341,15 +330,14 @@ class EmployeeManagement extends Component
             return;
         }
 
-        $response = Api::post('/auth/password/forgot', [
-            'email' => $this->createdUser['email'],
-        ]);
+        $response = Api::post('/employee/resend-welcome/' . $this->createdUser['id']);
 
         if ($response['ok']) {
             $this->resetEmailSent = true;
-            $this->flash = 'Password reset email sent to ' . $this->createdUser['email'];
+            $this->welcomeEmailSent = true;
+            $this->flash = 'Welcome email sent to ' . $this->createdUser['email'];
         } else {
-            $this->error = $response['message'] ?? 'Failed to send reset email.';
+            $this->error = $response['message'] ?? 'Failed to send the welcome email.';
         }
     }
 
@@ -490,9 +478,32 @@ class EmployeeManagement extends Component
         $this->deactivateId = $id;
         $this->deactivateName = trim(($row['first_name'] ?? '') . ' ' . ($row['last_name'] ?? ''));
         $this->deactivatePassword = '';
+        $this->deactivateLastDay = now()->toDateString();
+        $this->replacementManagerId = '';
+        $this->assetsAcknowledged = false;
+        $this->deactivateReason = '';
         $this->error = null;
+        $this->loadOffboardingPreview();
         $this->showDeactivate = true;
         $this->closeView();
+    }
+
+    public function updatedDeactivateLastDay(): void
+    {
+        $this->loadOffboardingPreview();
+    }
+
+    protected function loadOffboardingPreview(): void
+    {
+        $this->deactivatePreview = null;
+
+        if (! $this->deactivateId || ! $this->deactivateLastDay) return;
+
+        $response = Api::get('/employee/offboarding-preview/' . $this->deactivateId, ['last_day' => $this->deactivateLastDay]);
+
+        if ($response['ok']) {
+            $this->deactivatePreview = $response['data'] ?? null;
+        }
     }
 
     public function closeDeactivate(): void
@@ -501,6 +512,7 @@ class EmployeeManagement extends Component
         $this->deactivateId = null;
         $this->deactivateName = '';
         $this->deactivatePassword = '';
+        $this->deactivatePreview = null;
     }
 
     public function submitDeactivate(): void
@@ -523,14 +535,19 @@ class EmployeeManagement extends Component
             return;
         }
 
-        $response = Api::post('/employee/deactivate/' . $this->deactivateId);
+        $response = Api::post('/employee/deactivate/' . $this->deactivateId, array_filter([
+            'last_day' => $this->deactivateLastDay,
+            'replacement_manager_id' => $this->replacementManagerId,
+            'assets_acknowledged' => $this->assetsAcknowledged ? 1 : null,
+            'reason' => $this->deactivateReason,
+        ], fn ($v) => $v !== '' && $v !== null));
 
         if (!$response['ok']) {
             $this->error = $response['message'] ?? 'Failed to deactivate employee.';
             return;
         }
 
-        $this->flash = $this->deactivateName . ' deactivated.';
+        $this->flash = $this->deactivateName . ': ' . ($response['message'] ?? 'deactivated.');
         $this->closeDeactivate();
         $this->load();
     }
@@ -538,8 +555,10 @@ class EmployeeManagement extends Component
     public static function roleTone(string $role): string
     {
         return match ($role) {
+            'super_admin' => 'red',
             'admin'     => 'red',
             'director'  => 'gold',
+            'operational_manager' => 'gold',
             'manager'   => 'blue',
             'recruiter' => 'purple',
             default     => 'muted',

@@ -10,6 +10,7 @@ use App\Http\Middleware\AuditLogMiddleware;
 use App\Http\Middleware\RateLimitMiddleware;
 use App\Http\Middleware\EnsureApiToken;
 use App\Http\Middleware\EnsureTwoFactorEnrolled;
+use App\Http\Middleware\EnsureUserIsActive;
 
 return Application::configure(basePath: dirname(__DIR__))
     ->withRouting(
@@ -36,6 +37,12 @@ return Application::configure(basePath: dirname(__DIR__))
         // Ensure API token is issued for every authenticated user
         $middleware->web(append: [
             EnsureApiToken::class,
+            EnsureUserIsActive::class,
+        ]);
+
+        // A deactivated user's existing tokens stop working immediately
+        $middleware->api(append: [
+            EnsureUserIsActive::class,
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
