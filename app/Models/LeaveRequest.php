@@ -6,6 +6,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Carbon\Carbon;
+use App\Services\WorkingDayService;
 
 class LeaveRequest extends Model
 {
@@ -147,14 +148,7 @@ class LeaveRequest extends Model
      */
     public function calculateProofDeadline(int $deadlineDays): Carbon
     {
-        $date = $this->end_date->copy();
-        $added = 0;
-        while ($added < $deadlineDays) {
-            $date->addDay();
-            if (!$date->isWeekend()) {
-                $added++;
-            }
-        }
+        $date = app(WorkingDayService::class)->addWorkingDays($this->end_date, $deadlineDays);
         $date->setTime(17, 0, 0); // 5 PM
         return $date;
     }

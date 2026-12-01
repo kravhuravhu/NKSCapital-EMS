@@ -3,6 +3,7 @@
 namespace App\Livewire\Employee;
 
 use App\Services\TimesheetLeaveService;
+use App\Services\WorkingDayService;
 use App\Support\Api;
 use Carbon\Carbon;
 use Livewire\Component;
@@ -168,7 +169,7 @@ class Timesheet extends Component
 
                     // Regular and overtime rows of the same day/project/task become one UI row
                     $loaded = $rows
-                        ->filter(fn ($d) => ($d['entry_type'] ?? 'work') !== 'leave')
+                        ->filter(fn ($d) => ($d['entry_type'] ?? 'work') === 'work')
                         ->groupBy(fn ($d) => substr($d['work_date'], 0, 10) . '|' . ($d['project_id'] ?? '') . '|' . ($d['task_description'] ?? ''))
                         ->map(function ($group) {
                             $first = $group->first();
@@ -285,9 +286,20 @@ class Timesheet extends Component
             $rows[] = ['kind' => 'leave', 'date' => $date, 'info' => $info];
         }
 
-        usort($rows, fn ($a, $b) => strcmp($a['date'], $b['date']) ?: strcmp($a['kind'], $b['kind']) * -1);
+        foreach ($this->holidaysInMonth as $date => $name) {
+            $rows[] = ['kind' => 'holiday', 'date' => $date, 'name' => $name];
+        }
+
+        $order = ['holiday' => 0, 'leave' => 1, 'work' => 2];
+        usort($rows, fn ($a, $b) => strcmp($a['date'], $b['date']) ?: $order[$a['kind']] <=> $order[$b['kind']]);
 
         return $rows;
+    }
+
+    /** Weekday public holidays this month, listed on the sheet instead of silently skipped. */
+    public function getHolidaysInMonthProperty(): array
+    {
+        return app(WorkingDayService::class)->weekdayHolidaysBetween($this->monthStart(), $this->monthStart()->endOfMonth());
     }
 
     public function getLeaveDayGroupsProperty(): array
@@ -339,7 +351,8 @@ class Timesheet extends Component
 
     protected function isWorkable(Carbon $date): bool
     {
-        return ! $date->isWeekend() && ! $this->isLeaveDay($date->format('Y-m-d'));
+        // A working day: no weekend, no public holiday, no approved leave
+        return app(WorkingDayService::class)->isWorkingDay($date) && ! $this->isLeaveDay($date->format('Y-m-d'));
     }
 
     protected function guardEditable(): bool
@@ -511,7 +524,7 @@ class Timesheet extends Component
         $count = 0;
 
         for ($d = $start->copy(); $d->lte($end); $d->addDay()) {
-            if (! $d->isWeekend() && ! isset($leave[$d->format('Y-m-d')])) $count++;
+            if (app(WorkingDayService::class)->isWorkingDay($d) && ! isset($leave[$d->format('Y-m-d')])) $count++;
         }
 
         return $count;
@@ -848,7 +861,7 @@ class Timesheet extends Component
         while ($cursor->lte($monthEnd)) {
             $dateStr = $cursor->format('Y-m-d');
 
-            if (! $cursor->isWeekend() && ! $this->isLeaveDay($dateStr) && $cursor->lte(now())) {
+            if ($this->isWorkable($cursor) && $cursor->lte(now())) {
                 $workDays[] = $dateStr;
             }
 

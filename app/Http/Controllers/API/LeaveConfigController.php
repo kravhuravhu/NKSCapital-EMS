@@ -187,7 +187,9 @@ class LeaveConfigController extends Controller
 
         return response()->json([
             'status' => 'success',
-            'message' => 'Accrual rate updated successfully',
+            'message' => $request->apply_to_existing
+                ? 'Accrual rate updated. It applies from the next accrual period; existing balances were not rewritten.'
+                : 'Accrual rate updated. It applies from the next accrual period.',
             'data' => [
                 'config' => $config,
                 'employees_affected' => $affected,
@@ -357,31 +359,12 @@ class LeaveConfigController extends Controller
     }
 
     /**
-     * Recalculate all employee balances based on new accrual rate
+     * A new accrual rate applies from the next accrual period. Balances are never rewritten here:
+     * the old code reset annual leave to "months of service x rate", which wiped out leave already taken.
+     * Corrections go through the ledger (php artisan leave:reconcile, or a manual adjustment).
      */
     private function recalculateAllBalances(string $leaveType): int
     {
-        $users = User::where('is_active', true)
-            ->whereIn('employee_type', ['ps', 'pr'])
-            ->get();
-
-        $affected = 0;
-        foreach ($users as $user) {
-            if ($leaveType === 'annual') {
-                $monthsOfService = $user->hire_date
-                    ? $user->hire_date->diffInMonths(now())
-                    : 0;
-                $config = LeaveConfig::where('leave_type', 'annual')->first();
-                $newBalance = min($monthsOfService * $config->accrual_rate, $config->default_entitlement);
-                $user->leave_balance_annual = $newBalance;
-            } elseif ($leaveType === 'sick') {
-                $config = LeaveConfig::where('leave_type', 'sick')->first();
-                $user->leave_balance_sick = $config->default_entitlement;
-            }
-            $user->save();
-            $affected++;
-        }
-
-        return $affected;
+        return 0;
     }
 }

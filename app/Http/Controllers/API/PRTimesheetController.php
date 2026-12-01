@@ -335,7 +335,7 @@ class PRTimesheetController extends Controller
     private function hourLimits(Carbon $month, int $leaveDays): array
     {
         $configured = SystemConfig::get('timesheet.max_regular_hours');
-        $workingDays = max(0, $this->leaveService()->weekdaysInMonth($month) - $leaveDays);
+        $workingDays = max(0, $this->leaveService()->workingDaysInMonth($month) - $leaveDays);
 
         return [
             'regular' => $configured !== null ? (float) $configured : (float) ($workingDays * 8),

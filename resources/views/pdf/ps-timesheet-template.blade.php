@@ -67,6 +67,14 @@
                         <td>{{ $detail->task_description ?? 'On leave' }}</td>
                         <td style="text-align: right;">-</td>
                     </tr>
+                @elseif(($detail->entry_type ?? 'work') === 'holiday')
+                    <tr style="background: #eef2f7;">
+                        <td>{{ $detail->work_date->format('d M Y') }}</td>
+                        <td>{{ $detail->work_date->format('D') }}</td>
+                        <td><strong>HOLIDAY</strong></td>
+                        <td>{{ $detail->task_description ?? 'Public holiday' }}</td>
+                        <td style="text-align: right;">-</td>
+                    </tr>
                 @else
                     <tr>
                         <td>{{ $detail->work_date->format('d M Y') }}</td>
@@ -88,7 +96,7 @@
             </tr>
             <tr>
                 <td><strong>Total Days:</strong></td>
-                <td style="text-align: right;">{{ $details->where('entry_type', '!=', 'leave')->unique('work_date')->count() }}</td>
+                <td style="text-align: right;">{{ $details->where('entry_type', 'work')->unique('work_date')->count() }}</td>
             </tr>
             <tr>
                 <td><strong>Leave Days:</strong></td>

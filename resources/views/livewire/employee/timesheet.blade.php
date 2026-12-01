@@ -30,6 +30,13 @@
                 <input type="month" wire:model.live="monthYear" class="ts-header-month">
             </div>
 
+            @if (count($this->holidaysInMonth) > 0)
+                <x-nks.notice icon="fa-solid fa-calendar-day" title="Public holidays this month">
+                    {{ collect($this->holidaysInMonth)->map(fn ($name, $date) => $name . ' (' . \Carbon\Carbon::parse($date)->format('d M') . ')')->implode(', ') }}.
+                    They are listed on the timesheet and are not part of the working-days target.
+                </x-nks.notice>
+            @endif
+
             @if ($timesheet && ($timesheet['status'] ?? '') === 'rejected')
                 <x-nks.notice tone="danger" icon="fa-solid fa-circle-exclamation" title="This timesheet was rejected">
                     {{ $timesheet['rejection_reason'] ?? 'No reason was given.' }}
@@ -134,6 +141,19 @@
                                         <span class="ts-leave-badge">
                                             <i class="fa-solid fa-umbrella-beach" aria-hidden="true"></i>
                                             {{ $row['info']['label'] ?? 'On leave' }}
+                                        </span>
+                                    </td>
+                                    <td class="ts-td-total">&mdash;</td>
+                                    <td></td>
+                                </tr>
+                            @elseif ($row['kind'] === 'holiday')
+                                <tr class="is-holiday-row" wire:key="holiday-{{ $row['date'] }}">
+                                    <td class="ts-td-date">{{ \Carbon\Carbon::parse($row['date'])->format('d M Y') }}</td>
+                                    <td class="ts-td-day">{{ \Carbon\Carbon::parse($row['date'])->format('D') }}</td>
+                                    <td colspan="4">
+                                        <span class="ts-leave-badge">
+                                            <i class="fa-solid fa-calendar-day" aria-hidden="true"></i>
+                                            Public holiday: {{ $row['name'] }}
                                         </span>
                                     </td>
                                     <td class="ts-td-total">&mdash;</td>
@@ -501,6 +521,15 @@
                                             <td>{{ \Carbon\Carbon::parse($row['date'])->format('d M Y') }}</td>
                                             <td>{{ \Carbon\Carbon::parse($row['date'])->format('D') }}</td>
                                             <td colspan="2"><strong>{{ $row['info']['label'] ?? 'On leave' }}</strong></td>
+                                            <td style="text-align: right;">&mdash;</td>
+                                            <td style="text-align: right;">&mdash;</td>
+                                            <td style="text-align: right;">&mdash;</td>
+                                        </tr>
+                                    @elseif ($row['kind'] === 'holiday')
+                                        <tr>
+                                            <td>{{ \Carbon\Carbon::parse($row['date'])->format('d M Y') }}</td>
+                                            <td>{{ \Carbon\Carbon::parse($row['date'])->format('D') }}</td>
+                                            <td colspan="2"><strong>Public holiday: {{ $row['name'] }}</strong></td>
                                             <td style="text-align: right;">&mdash;</td>
                                             <td style="text-align: right;">&mdash;</td>
                                             <td style="text-align: right;">&mdash;</td>

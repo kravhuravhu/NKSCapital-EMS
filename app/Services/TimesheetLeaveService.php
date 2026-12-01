@@ -20,6 +20,11 @@ use Illuminate\Support\Collection;
  */
 class TimesheetLeaveService
 {
+    private function days(): WorkingDayService
+    {
+        return app(WorkingDayService::class);
+    }
+
     public static function label(string $type, bool $pendingProof = false, bool $unpaidConversion = false): string
     {
         $label = 'On leave (' . ucfirst($type) . ')';
@@ -46,7 +51,7 @@ class TimesheetLeaveService
             ->blocking()
             ->orderBy('leave_date')
             ->get()
-            ->filter(fn ($row) => ! $row->leave_date->isWeekend())
+            ->filter(fn ($row) => $this->days()->isWorkingDay($row->leave_date))
             ->keyBy(fn ($row) => $row->leave_date->format('Y-m-d'));
     }
 
@@ -93,7 +98,7 @@ class TimesheetLeaveService
     {
         $month = Carbon::parse($timesheet->month_year)->startOfMonth();
 
-        $timesheet->details()->where('entry_type', 'leave')->delete();
+        $timesheet->details()->whereIn('entry_type', ['leave', 'holiday'])->delete();
 
         $days = $this->leaveDaysForMonth($user, $month);
 
@@ -112,6 +117,19 @@ class TimesheetLeaveService
                     (bool) $row->is_pending_proof,
                     (bool) $row->is_unpaid_conversion
                 ),
+            ]);
+        }
+
+        // Public holidays are listed too, so a date is never silently missing from the sheet
+        foreach ($this->days()->weekdayHolidaysBetween($month->copy()->startOfMonth(), $month->copy()->endOfMonth()) as $date => $name) {
+            $timesheet->details()->create([
+                'entry_type' => 'holiday',
+                'work_date' => $date,
+                'project_id' => null,
+                'hours_worked' => 0,
+                'is_overtime' => false,
+                'is_billable' => false,
+                'task_description' => 'Public holiday: ' . $name,
             ]);
         }
 
@@ -195,6 +213,12 @@ class TimesheetLeaveService
                 'message' => 'A leave change affects: ' . implode('; ', $impact['stale']) . '.',
             ]);
         }
+    }
+
+    /** Weekdays that are not public holidays. */
+    public function workingDaysInMonth(Carbon $month): int
+    {
+        return $this->days()->workingDaysInMonth($month);
     }
 
     public function weekdaysInMonth(Carbon $month): int

@@ -259,6 +259,8 @@
                                             <td>
                                             @if (($entry['entry_type'] ?? 'work') === 'leave')
                                                 <x-nks.badge tone="gold">Leave</x-nks.badge>
+                                            @elseif (($entry['entry_type'] ?? 'work') === 'holiday')
+                                                <x-nks.badge tone="gold">Holiday</x-nks.badge>
                                             @else
                                                 {{ $entry['project']['project_code'] ?? $entry['project']['name'] ?? '—' }}
                                             @endif

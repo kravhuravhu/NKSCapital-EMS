@@ -995,3 +995,12 @@
     .tsh-stats { grid-template-columns: 1fr; }
     .tsh-detail-meta { grid-template-columns: 1fr; }
 }
+
+// Public holiday rows on the timesheet table
+.is-holiday-row {
+    background: rgba(200, 152, 59, 0.08);
+
+    td {
+        color: #6b6b6b;
+    }
+}

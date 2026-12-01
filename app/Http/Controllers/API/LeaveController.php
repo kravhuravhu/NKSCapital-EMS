@@ -13,6 +13,7 @@ use App\Services\AuditService;
 use App\Services\LeaveApprovalService;
 use App\Services\LeaveProofService;
 use App\Services\TimesheetLeaveService;
+use App\Services\WorkingDayService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Facades\Auth;
@@ -701,10 +702,8 @@ class LeaveController extends Controller
         // spans two working days, the first full and the second half. 0.5
         // approved days is a single half day on the start date.
         $workingDayCount = (int) ceil($approvedDays);
-        $approvedEndDate = $leaveRequest->start_date->copy();
-        if ($workingDayCount > 1) {
-            $approvedEndDate->addWeekdays($workingDayCount - 1);
-        }
+        // Weekends and public holidays do not count as approved days
+        $approvedEndDate = app(WorkingDayService::class)->nthWorkingDayFrom($leaveRequest->start_date, $workingDayCount);
 
         $requiresProof = $config->requiresProofFor($approvedDays) && !$leaveRequest->hasProof();
         $isPendingProof = $requiresProof;
@@ -1332,30 +1331,8 @@ class LeaveController extends Controller
 
     private function calculateBusinessDays(Carbon $start, Carbon $end): float
     {
-        $days = 0;
-        $current = $start->copy();
-
-        while ($current->lte($end)) {
-            if (!$current->isWeekend()) {
-                $days++;
-            }
-            $current->addDay();
-        }
-
-        return $days;
-    }
-
-    /**
-     * Keep timesheets in step with leave. A failure here must never undo a leave decision.
-     */
-    private function refreshTimesheets(User $employee, Carbon $start, Carbon $end): void
-    {
-        try {
-            $service = app(TimesheetLeaveService::class);
-            $service->notifyImpact($employee, $service->refreshForLeaveChange($employee, $start, $end));
-        } catch (\Throwable $e) {
-            report($e);
-        }
+        // Working days: no weekends, no public holidays
+        return (float) app(WorkingDayService::class)->workingDaysBetween($start, $end);
     }
 
     /**
@@ -1448,7 +1425,7 @@ class LeaveController extends Controller
     private function blockCalendar(User $user, Carbon $start, Carbon $end, string $leaveType, LeaveRequest $leaveRequest, bool $isApproved, bool $isPendingProof, bool $isUnpaidConversion): void {
         $current = $start->copy();
         while ($current->lte($end)) {
-            if (!$current->isWeekend()) {
+            if (app(WorkingDayService::class)->isWorkingDay($current)) {
                 LeaveCalendar::updateOrCreate(
                     [
                         'user_id' => $user->id,

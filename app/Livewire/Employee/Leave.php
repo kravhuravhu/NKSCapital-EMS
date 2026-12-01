@@ -2,6 +2,7 @@
 
 namespace App\Livewire\Employee;
 
+use App\Services\WorkingDayService;
 use App\Support\Api;
 use Carbon\Carbon;
 use Livewire\Component;
@@ -161,15 +162,19 @@ class Leave extends Component
 
         if ($end->lt($start)) return 0;
 
-        $count = 0;
-        $current = $start->copy();
+        // No weekends, no public holidays
+        return (float) app(WorkingDayService::class)->workingDaysBetween($start, $end);
+    }
 
-        while ($current->lte($end)) {
-            if (! $current->isWeekend()) $count++;
-            $current->addDay();
-        }
+    /** Public holidays inside the chosen dates, shown so the day count is no surprise. */
+    public function getHolidaysInRangeProperty(): array
+    {
+        if (! $this->startDate || ! $this->endDate) return [];
 
-        return (float) $count;
+        $start = Carbon::parse($this->startDate);
+        $end = Carbon::parse($this->endDate);
+
+        return $end->lt($start) ? [] : app(WorkingDayService::class)->weekdayHolidaysBetween($start, $end);
     }
 
     public function getLeaveTypesProperty(): array
