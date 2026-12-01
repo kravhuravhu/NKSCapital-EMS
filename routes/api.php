@@ -115,8 +115,10 @@ Route::prefix('v1')->middleware(['auth:sanctum'])->group(function () {
         Route::post('create', [EmployeeController::class, 'createEmployee'])->middleware('role:admin,super_admin');
         Route::get('profile/{id}', [EmployeeController::class, 'getProfile']);
         Route::put('update', [EmployeeController::class, 'updateProfile']);
-        Route::put('update-full/{id}', [EmployeeController::class, 'updateFullProfile'])->middleware('role:admin,manager,director');
+        Route::put('update-full/{id}', [EmployeeController::class, 'updateFullProfile'])->middleware('role:admin,super_admin,director,operational_manager');
         Route::post('deactivate/{id}', [EmployeeController::class, 'deactivateEmployee'])->middleware('role:admin,super_admin');
+        Route::get('offboarding-preview/{id}', [EmployeeController::class, 'offboardingPreview'])->middleware('role:admin,super_admin')->whereNumber('id');
+        Route::post('resend-welcome/{id}', [EmployeeController::class, 'resendWelcome'])->middleware('role:admin,super_admin')->whereNumber('id');
         Route::post('reactivate/{id}', [EmployeeController::class, 'reactivateEmployee']);
         Route::post('upload-photo', [EmployeeController::class, 'uploadPhoto']);
         Route::get('list', [EmployeeController::class, 'listEmployees']);

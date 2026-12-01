@@ -78,7 +78,8 @@ class LeaveAccrualService
             return $summary;
         }
 
-        User::where('is_active', true)
+        // Active staff, plus anyone who left since the start date so their final part-month is still credited
+        User::where(fn ($q) => $q->where('is_active', true)->orWhere('termination_date', '>=', $anchor->toDateString()))
             ->whereIn('employee_type', ['ps', 'pr'])
             ->whereNotNull('hire_date')
             ->orderBy('id')
@@ -159,6 +160,59 @@ class LeaveAccrualService
         }
 
         return $touched;
+    }
+
+    /**
+     * Opening balances for a new employee. Types that accrue start at zero and build up;
+     * types with a fixed entitlement get it up front. Idempotent per type.
+     */
+    public function initialBalances(User $user): array
+    {
+        $given = [];
+
+        foreach (\App\Models\LeaveConfig::all() as $config) {
+            if (! in_array($config->leave_type, self::TYPES, true) || $config->is_infinite_balance) {
+                continue;
+            }
+
+            $accrues = $config->is_accruable && (float) $config->accrual_rate > 0 && $config->accrual_frequency !== 'none';
+            $amount = (float) $config->default_entitlement;
+
+            if ($accrues || $amount <= 0 || (float) $user->getLeaveBalance($config->leave_type) > 0) {
+                continue;
+            }
+
+            $this->writeLedger($user->id, $config->leave_type, $amount, 'manual_adjustment', 'INIT-' . $config->leave_type, 'Initial entitlement on joining');
+            $given[$config->leave_type] = $amount;
+        }
+
+        return $given;
+    }
+
+    /**
+     * After a rehire: mark the periods the person was away as processed, so accrual does not
+     * back-pay time they were not employed. Periods that began on or before the last day are left
+     * alone (that part-month is paid by the normal run).
+     */
+    public function markGapPeriods(User $user, Carbon $lastDay, Carbon $returnedOn): int
+    {
+        $written = 0;
+
+        foreach ($this->accruableConfigs() as $config) {
+            $done = LeaveBalance::where('user_id', $user->id)->where('leave_type', $config->leave_type)->whereNotNull('accrual_period')->pluck('accrual_period')->flip();
+
+            foreach ($this->periods($config->accrual_frequency, $lastDay->copy()->startOfDay(), $returnedOn->copy()->startOfDay()) as [$key, $start]) {
+                if ($start->lte($lastDay) || $done->has($key)) {
+                    continue;
+                }
+
+                if ($this->writeLedger($user->id, $config->leave_type, 0.0, 'accrual', $key, "Not employed ({$key})") !== null) {
+                    $written++;
+                }
+            }
+        }
+
+        return $written;
     }
 
     /** Fraction of the period the employee was employed (hire and termination pro-rate). */

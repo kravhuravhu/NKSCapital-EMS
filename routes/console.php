@@ -17,6 +17,9 @@ Schedule::command('leave:send-proof-reminders')->hourly();
 // It does nothing until the first manual run: php artisan leave:accrue --from=YYYY-MM-DD
 Schedule::command('leave:accrue')->dailyAt('01:30')->withoutOverlapping()->onOneServer();
 
+// Offboarding: accounts are switched off the day after the last working day
+Schedule::command('employees:apply-terminations')->dailyAt('00:20')->withoutOverlapping()->onOneServer();
+
 // M7 - Asset overdue escalation
 Schedule::command('assets:check-overdue')->dailyAt('08:00');
 
