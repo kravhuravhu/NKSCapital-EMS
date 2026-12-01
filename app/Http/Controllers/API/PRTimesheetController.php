@@ -20,6 +20,7 @@ use App\Models\SystemConfig;
 use App\Support\RoleCheck;
 use App\Support\Access;
 use App\Services\TimesheetLeaveService;
+use App\Services\TimesheetRulesService;
 use Illuminate\Support\Facades\DB;
 
 class PRTimesheetController extends Controller
@@ -27,6 +28,11 @@ class PRTimesheetController extends Controller
     private function leaveService(): TimesheetLeaveService
     {
         return app(TimesheetLeaveService::class);
+    }
+
+    private function rules(): TimesheetRulesService
+    {
+        return app(TimesheetRulesService::class);
     }
 
     private function fail(string $message, int $status = 422, array $extra = [])
@@ -101,6 +107,14 @@ class PRTimesheetController extends Controller
             if (! Carbon::parse($entry['work_date'])->isSameMonth($month)) {
                 return $this->fail('Entry dates must fall within ' . $month->format('F Y') . '.');
             }
+        }
+
+        if ($closed = $this->rules()->closedReason($month)) {
+            return $this->fail($closed, 422);
+        }
+
+        if ($problems = $this->rules()->problems($user, $entries)) {
+            return $this->fail($problems[0], 422, ['errors' => ['entries' => $problems]]);
         }
 
         $conflicts = $this->leaveService()->conflicts($user, $entries);
@@ -219,6 +233,10 @@ class PRTimesheetController extends Controller
             return $this->fail('Timesheet already exists for this month', 409, [
                 'data' => ['timesheet_id' => $existing->id],
             ]);
+        }
+
+        if ($month->gt(now()->startOfMonth())) {
+            return $this->fail('You cannot start a timesheet for a month that has not begun.');
         }
 
         $entries = $this->normalizeEntries((array) $request->input('entries', []));
@@ -372,6 +390,18 @@ class PRTimesheetController extends Controller
             ->map(fn ($d) => ['work_date' => $d->work_date->format('Y-m-d'), 'hours_worked' => (float) $d->hours_worked])
             ->all();
 
+        if ($closed = $this->rules()->closedReason($month)) {
+            return $this->fail($closed, 422);
+        }
+
+        $storedForRules = $timesheet->details()->where('entry_type', 'work')->get()
+            ->map(fn ($d) => ['work_date' => $d->work_date->format('Y-m-d'), 'project_id' => $d->project_id, 'hours_worked' => (float) $d->hours_worked])
+            ->all();
+
+        if ($problems = $this->rules()->problems($user, $storedForRules)) {
+            return $this->fail($problems[0], 422, ['errors' => ['entries' => $problems]]);
+        }
+
         $conflicts = $this->leaveService()->conflicts($user, $stored);
 
         if ($conflicts) {
@@ -410,7 +440,10 @@ class PRTimesheetController extends Controller
             return $this->fail('No approver is assigned to you (project manager or line manager). Ask an administrator to assign one, then submit again.');
         }
 
+        [$late, $daysLate] = $this->rules()->lateness($month);
+
         $timesheet->status = 'pending_l1';
+        $timesheet->submitted_at = now();
         $timesheet->level1_approver_id = $l1ApproverId;
         $timesheet->level2_approver_id = null;
         $timesheet->total_regular_hours = $totalRegular;
@@ -425,13 +458,16 @@ class PRTimesheetController extends Controller
         $timesheet->save();
 
         $period = $timesheet->month_year->format('F Y');
+        $lateNote = $late
+            ? " Submitted {$daysLate} " . ($daysLate === 1 ? 'day' : 'days') . ' after the ' . $this->rules()->deadline($month)->format('d M') . ' deadline.'
+            : '';
         $leaveNote = $leaveDays > 0 ? " It records {$leaveDays} leave " . ($leaveDays === 1 ? 'day' : 'days') . '.' : '';
 
         Notification::create([
             'user_id' => $l1ApproverId,
             'type' => 'TIMESHEET_PENDING_L1',
             'title' => 'Timesheet Pending L1 Approval',
-            'message' => "{$user->full_name} submitted a timesheet for {$period} awaiting your approval.{$leaveNote}",
+            'message' => "{$user->full_name} submitted a timesheet for {$period} awaiting your approval.{$leaveNote}{$lateNote}",
             'reference_id' => $timesheet->id,
             'reference_type' => PRTimesheet::class,
         ]);
@@ -440,7 +476,7 @@ class PRTimesheetController extends Controller
             'user_id' => $user->id,
             'type' => 'TIMESHEET_SUBMITTED',
             'title' => 'Timesheet Submitted',
-            'message' => "Your timesheet for {$period} was submitted for L1 approval.{$leaveNote}",
+            'message' => "Your timesheet for {$period} was submitted for L1 approval.{$leaveNote}{$lateNote}",
             'reference_id' => $timesheet->id,
             'reference_type' => PRTimesheet::class,
         ]);
@@ -454,6 +490,8 @@ class PRTimesheetController extends Controller
                 'total_overtime_hours' => $totalOvertime,
                 'leave_days' => $leaveDays,
                 'l1_approver_id' => $l1ApproverId,
+                'late' => $late,
+                'days_late' => $daysLate,
             ]
         );
 
@@ -467,6 +505,8 @@ class PRTimesheetController extends Controller
                 'total_overtime_hours' => $totalOvertime,
                 'leave_days' => $leaveDays,
                 'l1_approver_id' => $l1ApproverId,
+                'late' => $late,
+                'days_late' => $daysLate,
             ],
         ], 200);
     }

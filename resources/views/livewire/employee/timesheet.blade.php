@@ -30,6 +30,23 @@
                 <input type="month" wire:model.live="monthYear" class="ts-header-month">
             </div>
 
+            @if ($this->deadlineInfo)
+                @php $dl = $this->deadlineInfo; @endphp
+                @if ($dl['closed'])
+                    <x-nks.notice tone="danger" icon="fa-solid fa-lock" title="This month is closed">
+                        {{ $dl['closed'] }}
+                    </x-nks.notice>
+                @elseif ($dl['late'])
+                    <x-nks.notice tone="danger" icon="fa-solid fa-clock" title="Timesheet overdue">
+                        It was due on {{ $dl['date'] }} ({{ abs($dl['days']) }} {{ \Illuminate\Support\Str::plural('day', abs($dl['days'])) }} ago). Submit it as soon as you can; your approver is told when a timesheet is late.
+                    </x-nks.notice>
+                @elseif ($dl['days'] <= 3)
+                    <x-nks.notice icon="fa-solid fa-clock" title="Timesheet due {{ $dl['days'] === 0 ? 'today' : 'on ' . $dl['date'] }}">
+                        {{ $dl['days'] === 0 ? 'Submit it before the day ends.' : $dl['days'] . ' ' . \Illuminate\Support\Str::plural('day', $dl['days']) . ' left.' }}
+                    </x-nks.notice>
+                @endif
+            @endif
+
             @if (count($this->holidaysInMonth) > 0)
                 <x-nks.notice icon="fa-solid fa-calendar-day" title="Public holidays this month">
                     {{ collect($this->holidaysInMonth)->map(fn ($name, $date) => $name . ' (' . \Carbon\Carbon::parse($date)->format('d M') . ')')->implode(', ') }}.
@@ -167,7 +184,7 @@
                                             <input type="date"
                                                    wire:model.blur="entries.{{ $index }}.work_date"
                                                    min="{{ \Carbon\Carbon::parse($monthYear . '-01')->format('Y-m-d') }}"
-                                                   max="{{ \Carbon\Carbon::parse($monthYear . '-01')->endOfMonth()->format('Y-m-d') }}"
+                                                   max="{{ app(\App\Services\TimesheetRulesService::class)->lastEntryDate(\Carbon\Carbon::parse($monthYear . '-01'))->format('Y-m-d') }}"
                                                    class="ts-cell-input">
                                         @else
                                             {{ \Carbon\Carbon::parse($entry['work_date'])->format('d M Y') }}
@@ -182,8 +199,8 @@
                                                 @disabled(! $this->isEditable)>
                                             <option value="">Select project</option>
                                             @foreach ($projects as $assigned)
-                                                <option value="{{ $assigned['project']['id'] }}">
-                                                    {{ $assigned['project']['name'] ?? $assigned['project']['project_code'] }}
+                                                <option value="{{ $assigned['id'] }}">
+                                                    {{ $assigned['name'] ?: $assigned['project_code'] }}
                                                 </option>
                                             @endforeach
                                         </select>

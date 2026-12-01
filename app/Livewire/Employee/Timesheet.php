@@ -3,6 +3,7 @@
 namespace App\Livewire\Employee;
 
 use App\Services\TimesheetLeaveService;
+use App\Services\TimesheetRulesService;
 use App\Services\WorkingDayService;
 use App\Support\Api;
 use Carbon\Carbon;
@@ -70,19 +71,19 @@ class Timesheet extends Component
     {
         $response = Api::get('/project/list/assigned');
 
-        if (! $response['ok']) {
-            $this->projects = [];
-            return;
+        if ($response['ok']) {
+            // The endpoint returns flat rows (id, name, project_code, ...). Keep only projects that can take hours.
+            $this->projects = collect($response['data']['assigned_projects'] ?? [])
+                ->filter(fn ($p) => ! empty($p['id']) && ! in_array($p['status'] ?? 'active', ['on_hold', 'archived'], true))
+                ->map(fn ($p) => [
+                    'id' => $p['id'],
+                    'name' => $p['name'] ?? '',
+                    'project_code' => $p['project_code'] ?? '',
+                    'status' => $p['status'] ?? null,
+                ])
+                ->values()
+                ->all();
         }
-
-        $assigned = $response['data']['assigned_projects'] ?? [];
-
-        $this->projects = collect($assigned)
-            ->map(fn ($row) => is_array($row) && isset($row['project']) && is_array($row['project'])
-                ? $row
-                : ['project' => $row])
-            ->values()
-            ->all();
     }
 
     protected function loadLeaveBalances(): void
@@ -341,8 +342,8 @@ class Timesheet extends Component
     public function projectLabel($projectId): string
     {
         foreach ($this->projects as $row) {
-            if ((string) ($row['project']['id'] ?? '') === (string) $projectId) {
-                return $row['project']['name'] ?? ($row['project']['project_code'] ?? '');
+            if ((string) ($row['id'] ?? '') === (string) $projectId) {
+                return $row['name'] ?: ($row['project_code'] ?? '');
             }
         }
 
@@ -373,7 +374,7 @@ class Timesheet extends Component
         $next = $this->nextWorkingDate();
 
         if ($next === null) {
-            $this->error = 'No free working days left in this month (weekends and leave days are excluded).';
+            $this->error = 'No free working days left to log (weekends, holidays, leave days and future dates are excluded).';
             return;
         }
 
@@ -384,7 +385,7 @@ class Timesheet extends Component
     {
         return array_merge([
             'work_date' => $date,
-            'project_id' => $this->projects[0]['project']['id'] ?? '',
+            'project_id' => $this->projects[0]['id'] ?? '',
             'task_description' => '',
             'hours_worked' => '8.00',
             'overtime_hours' => '0.00',
@@ -398,7 +399,7 @@ class Timesheet extends Component
 
         $used = collect($this->entries)->pluck('work_date')->all();
         $cursor = $this->monthStart();
-        $end = $this->monthStart()->endOfMonth()->min(now()->endOfDay());
+        $end = app(TimesheetRulesService::class)->lastEntryDate($this->monthStart());
         $added = 0;
 
         while ($cursor->lte($end)) {
@@ -454,6 +455,9 @@ class Timesheet extends Component
             ->pluck('work_date')
             ->filter()
             ->all();
+
+        $limit = app(TimesheetRulesService::class)->lastEntryDate($this->monthStart());
+        $end = $end->min($limit);
 
         $latest = $used ? max($used) : null;
         $cursor = $latest ? Carbon::parse($latest)->addDay() : $start->copy();
@@ -545,6 +549,10 @@ class Timesheet extends Component
     /** Catch what the backend would reject, with messages that name the row. */
     protected function validateLocally(): bool
     {
+        if (! $this->checkDaysLocally()) {
+            return false;
+        }
+
         foreach ($this->entries as $entry) {
             $total = $this->hours($entry['hours_worked']) + $this->hours($entry['overtime_hours']);
             if ($total <= 0) continue;
@@ -568,6 +576,59 @@ class Timesheet extends Component
         }
 
         return true;
+    }
+
+    /** What the API would refuse for dates and daily totals, said before the round trip. */
+    protected function checkDaysLocally(): bool
+    {
+        $rules = app(TimesheetRulesService::class);
+        $limit = $rules->lastEntryDate($this->monthStart());
+        $cap = $rules->config()['max_hours_per_day'];
+        $perDay = [];
+
+        foreach ($this->entries as $entry) {
+            $hours = $this->hours($entry['hours_worked']) + $this->hours($entry['overtime_hours']);
+            if ($hours <= 0) continue;
+
+            if (Carbon::parse($entry['work_date'])->startOfDay()->gt($limit)) {
+                $this->error = Carbon::parse($entry['work_date'])->format('d M Y') . ' is in the future. Log hours once the work is done.';
+                return false;
+            }
+
+            $perDay[$entry['work_date']] = ($perDay[$entry['work_date']] ?? 0) + $hours;
+        }
+
+        foreach ($perDay as $date => $hours) {
+            if ($hours > $cap) {
+                $this->error = Carbon::parse($date)->format('d M Y') . " has {$hours} hours across your rows. The most you can log in a day is {$cap}.";
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /** Deadline banner: when the sheet is due, or how late it is. Null once the sheet is with approvers. */
+    public function getDeadlineInfoProperty(): ?array
+    {
+        if ($this->timesheet && ! in_array($this->timesheet['status'] ?? 'draft', ['draft', 'rejected', 'template_generated'], true)) {
+            return null;
+        }
+
+        $rules = app(TimesheetRulesService::class);
+        $deadline = $rules->deadline($this->monthStart());
+        $days = (int) now()->startOfDay()->diffInDays($deadline->copy()->startOfDay(), false);
+
+        if ($this->monthStart()->gt(now()->startOfMonth())) {
+            return null;
+        }
+
+        return [
+            'date' => $deadline->format('d M Y'),
+            'days' => $days,
+            'late' => $days < 0,
+            'closed' => $rules->closedReason($this->monthStart()),
+        ];
     }
 
     protected function hasAnythingToSave(): bool
@@ -692,7 +753,8 @@ class Timesheet extends Component
             return;
         }
 
-        $this->flash = 'Timesheet submitted for approval.' . $this->leaveSuffix($response['data']['leave_days'] ?? 0);
+        $this->flash = 'Timesheet submitted for approval.' . $this->leaveSuffix($response['data']['leave_days'] ?? 0)
+            . (($response['data']['late'] ?? false) ? ' It was ' . $response['data']['days_late'] . ' ' . \Illuminate\Support\Str::plural('day', $response['data']['days_late']) . ' after the deadline and your approver has been told.' : '');
         $this->loadTimesheet();
     }
 
@@ -875,8 +937,8 @@ class Timesheet extends Component
         }
 
         $projectList = collect($this->projects)->map(fn ($p) => [
-            'id' => $p['project']['id'] ?? null,
-            'name' => $p['project']['name'] ?? ($p['project']['project_code'] ?? ''),
+            'id' => $p['id'] ?? null,
+            'name' => $p['name'] ?: ($p['project_code'] ?? ''),
         ])->filter(fn ($p) => $p['id'] !== null)->values()->toArray();
 
         $response = Api::post('/ai/autofill-timesheet', [

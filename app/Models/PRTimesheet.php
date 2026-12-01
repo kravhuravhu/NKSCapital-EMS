@@ -31,6 +31,7 @@ class PRTimesheet extends Model
         'client_signature_date' => 'datetime',
         'template_generated_at' => 'datetime',
         'client_emailed_at' => 'datetime',
+        'submitted_at' => 'datetime',
         'total_regular_hours' => 'decimal:2',
         'total_overtime_hours' => 'decimal:2',
     ];

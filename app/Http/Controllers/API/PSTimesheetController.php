@@ -20,6 +20,7 @@ use Carbon\Carbon;
 use App\Models\LeaveCalendar;
 use App\Support\RoleCheck;
 use App\Services\TimesheetLeaveService;
+use App\Services\TimesheetRulesService;
 use App\Support\Access;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
@@ -83,6 +84,23 @@ class PSTimesheetController extends Controller
                 'message' => 'Timesheet already exists for this month',
                 'data' => ['timesheet_id' => $existing->id]
             ], 409);
+        }
+
+        // Month rules and integrity checks (future dates, assigned projects, daily cap)
+        if ($closed = app(TimesheetRulesService::class)->closedReason($monthYear)) {
+            return response()->json(['status' => 'error', 'message' => $closed], 422);
+        }
+
+        if ($monthYear->gt(now()->startOfMonth())) {
+            return response()->json(['status' => 'error', 'message' => 'You cannot start a timesheet for a month that has not begun.'], 422);
+        }
+
+        if ($problems = app(TimesheetRulesService::class)->problems($user, (array) $request->entries)) {
+            return response()->json([
+                'status' => 'error',
+                'message' => $problems[0],
+                'errors' => ['entries' => $problems],
+            ], 422);
         }
 
         // Check for leave day conflicts
@@ -549,6 +567,18 @@ class PSTimesheetController extends Controller
                     'message' => 'Entry dates must fall within ' . $month->format('F Y') . '.',
                 ], 422);
             }
+        }
+
+        if ($closed = app(TimesheetRulesService::class)->closedReason($month)) {
+            return response()->json(['status' => 'error', 'message' => $closed], 422);
+        }
+
+        if ($problems = app(TimesheetRulesService::class)->problems($user, $entries)) {
+            return response()->json([
+                'status' => 'error',
+                'message' => $problems[0],
+                'errors' => ['entries' => $problems],
+            ], 422);
         }
 
         $service = app(TimesheetLeaveService::class);
