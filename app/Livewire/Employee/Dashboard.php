@@ -6,6 +6,7 @@ use App\Support\Api;
 use Carbon\Carbon;
 use Livewire\Component;
 use App\Livewire\Concerns\HasFlashMessages;
+use App\Services\WorkingDayService;
 
 class Dashboard extends Component
 {
@@ -100,7 +101,7 @@ class Dashboard extends Component
         for ($day = 1; $day <= $daysInMonth; $day++) {
             $date = $monthStart->copy()->addDays($day - 1);
 
-            if ($date->isWeekend()) continue;
+            if (! app(WorkingDayService::class)->isWorkingDay($date)) continue;
 
             $workingDays++;
 

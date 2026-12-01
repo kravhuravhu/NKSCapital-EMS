@@ -70,6 +70,9 @@
                                     <input type="date" wire:model.live="endDate" class="nks-input">
                                 </div>
                                 <span class="nks-help">{{ $this->daysTaken }} working {{ \Illuminate\Support\Str::plural('day', $this->daysTaken) }}</span>
+                                @if (count($this->holidaysInRange) > 0)
+                                    <span class="nks-help">Public holidays not counted: {{ collect($this->holidaysInRange)->map(fn ($name, $date) => $name . ' (' . \Carbon\Carbon::parse($date)->format('d M') . ')')->implode(', ') }}</span>
+                                @endif
                             </div>
 
                             <div class="nks-field lv-full">

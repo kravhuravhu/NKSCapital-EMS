@@ -8,6 +8,7 @@ use App\Http\Controllers\API\EmployeeTypeController;
 use App\Http\Controllers\API\EmployeeController;
 use App\Http\Controllers\API\ClientController;
 use App\Http\Controllers\API\ProjectController;
+use App\Http\Controllers\API\HolidayController;
 use App\Http\Controllers\API\PSTimesheetController;
 use App\Http\Controllers\API\PRTimesheetController;
 use App\Http\Controllers\API\TimesheetReportController;
@@ -163,6 +164,11 @@ Route::prefix('v1')->middleware(['auth:sanctum'])->group(function () {
     // ========================================
 
     // PS Timesheet Routes
+    // Public holidays (statutory are computed; admins add company closure days)
+    Route::get('holidays', [HolidayController::class, 'index']);
+    Route::post('holidays', [HolidayController::class, 'store'])->middleware('role:admin,super_admin,director');
+    Route::delete('holidays/{id}', [HolidayController::class, 'destroy'])->middleware('role:admin,super_admin,director');
+
     Route::prefix('timesheet/ps')->group(function () {
         Route::put('save-draft', [PSTimesheetController::class, 'saveDraft']);
         Route::post('create', [PSTimesheetController::class, 'create']);

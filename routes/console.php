@@ -13,6 +13,10 @@ Artisan::command('inspire', function () {
 // M6 - Leave proof reminders
 Schedule::command('leave:send-proof-reminders')->hourly();
 
+// Leave accrual: idempotent, so a daily run also catches up after a missed night.
+// It does nothing until the first manual run: php artisan leave:accrue --from=YYYY-MM-DD
+Schedule::command('leave:accrue')->dailyAt('01:30')->withoutOverlapping()->onOneServer();
+
 // M7 - Asset overdue escalation
 Schedule::command('assets:check-overdue')->dailyAt('08:00');
 

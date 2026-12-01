@@ -238,7 +238,8 @@ class LeaveProofService
 
     protected function isWithinWorkingWindow(Carbon $now): bool
     {
-        if ($now->isWeekend()) {
+        // No reminders on weekends or public holidays
+        if (! app(\App\Services\WorkingDayService::class)->isWorkingDay($now)) {
             return false;
         }
         $hour = (int) $now->format('G');
