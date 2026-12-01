@@ -107,7 +107,7 @@ class EmployeeLifecycleService
         $projects = Project::where('project_manager_id', $employee->id)
             ->whereIn('status', ['planning', 'active', 'on_hold'])->get(['id', 'project_code', 'name']);
 
-        $assets = AssetCustodyHistory::with('asset:id,name,asset_tag')
+        $assets = AssetCustodyHistory::with('asset:id,asset_tag,model,manufacturer')
             ->where('assigned_to_id', $employee->id)->whereNull('actual_return_date')->get();
 
         $futureLeave = LeaveRequest::where('user_id', $employee->id)
@@ -118,7 +118,7 @@ class EmployeeLifecycleService
         return [
             'reports' => $reports->map(fn ($u) => ['id' => $u->id, 'name' => trim($u->first_name . ' ' . $u->last_name)])->all(),
             'projects_managed' => $projects->map(fn ($p) => ['id' => $p->id, 'code' => $p->project_code, 'name' => $p->name])->all(),
-            'assets_outstanding' => $assets->map(fn ($h) => ['id' => $h->asset_id, 'name' => $h->asset?->name ?? 'Asset #' . $h->asset_id])->all(),
+            'assets_outstanding' => $assets->map(fn ($h) => ['id' => $h->asset_id, 'name' => trim(($h->asset?->asset_tag ?? 'Asset #' . $h->asset_id) . ' ' . ($h->asset?->model ?? ''))])->all(),
             'leave_to_cancel' => $futureLeave->count(),
             'approvals_to_move' => PRTimesheet::where(fn ($q) => $q->where('status', 'pending_l1')->where('level1_approver_id', $employee->id)
                 ->orWhere(fn ($q2) => $q2->where('status', 'pending_l2')->where('level2_approver_id', $employee->id)))->count(),
@@ -319,13 +319,15 @@ class EmployeeLifecycleService
             // sessions are not stored in the database on this install
         }
 
-        Contract::where('user_id', $employee->id)->where('status', 'active')->update([
+        Contract::where('user_id', $employee->id)->whereIn('status', ['active', 'pending_signature', 'draft'])->update([
             'status' => 'terminated',
             'terminated_at' => now(),
             'termination_reason' => $reason ?: 'Employment ended',
         ]);
 
         ProjectAssignment::where('user_id', $employee->id)->where('is_active', true)->update(['is_active' => false]);
+
+        app(AssetService::class)->flagFormerEmployeeAssets($employee);
     }
 
     /** Daily: finalise everyone whose last working day has passed. */

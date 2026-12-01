@@ -25,7 +25,7 @@ class ContractService
             // Store file
             $filename = 'contract-' . $employee->id . '-v' . $nextVersion . '-' . time()
                 . '.' . $file->getClientOriginalExtension();
-            $path = $file->storeAs('contracts', $filename, 'public');
+            $path = $file->storeAs('contracts', $filename, 'local');
             $fileHash = hash_file('sha256', $file->getRealPath());
 
             $contract = Contract::create([
@@ -91,6 +91,14 @@ class ContractService
      */
     public function renewContract(Contract $oldContract, array $data, User $actor): Contract
     {
+        if ($oldContract->status !== 'active') {
+            throw new \RuntimeException('Only an active contract can be renewed (this one is ' . str_replace('_', ' ', $oldContract->status) . ').');
+        }
+
+        if (Contract::where('parent_contract_id', $oldContract->id)->whereIn('status', ['draft', 'pending_signature'])->exists()) {
+            throw new \RuntimeException('A renewal of this contract is already waiting to be signed.');
+        }
+
         return DB::transaction(function () use ($oldContract, $data, $actor) {
             $employee = $oldContract->user;
 
@@ -113,10 +121,8 @@ class ContractService
                 'uploaded_by' => $actor->id,
             ]);
 
-            // Supersede old
-            $oldContract->status = 'renewed';
-            $oldContract->renewed_at = now();
-            $oldContract->save();
+            // The current contract stays active until the renewal is signed: payroll and expiry
+            // alerts both read the active contract, so there must never be a gap without one.
 
             AuditService::log(
                 action: 'CONTRACT_RENEWED',
@@ -136,8 +142,8 @@ class ContractService
                 'user_id' => $employee->id,
                 'type' => 'CONTRACT_RENEWED',
                 'title' => 'Contract Renewed',
-                'message' => "Your contract has been renewed (v{$nextVersion}). Effective: "
-                             . $new->effective_date?->format('d M Y'),
+                'message' => "A renewed contract (v{$nextVersion}) is ready for you to sign. Effective: "
+                             . $new->effective_date?->format('d M Y') . '. Your current contract stays in force until you sign.',
                 'reference_id' => $new->id,
                 'reference_type' => Contract::class,
             ]);
@@ -162,6 +168,17 @@ class ContractService
      */
     public function updateStatus(Contract $contract, string $newStatus, array $data, User $actor): Contract
     {
+        $allowed = [
+            'draft' => ['pending_signature', 'terminated'],
+            'pending_signature' => ['terminated'],   // becomes active only by being signed
+            'active' => ['terminated', 'expired'],
+        ];
+
+        if (! in_array($newStatus, $allowed[$contract->status] ?? [], true)) {
+            throw new \RuntimeException("A {$contract->status} contract cannot be changed to {$newStatus}."
+                . ($newStatus === 'active' ? ' Contracts become active when they are signed.' : ''));
+        }
+
         return DB::transaction(function () use ($contract, $newStatus, $data, $actor) {
             $oldStatus = $contract->status;
 
@@ -205,16 +222,37 @@ class ContractService
      */
     public function signContract(Contract $contract, UploadedFile $file, User $actor): Contract
     {
+        if ($contract->status !== 'pending_signature') {
+            throw new \RuntimeException('Only a contract that is waiting for signature can be signed (this one is ' . str_replace('_', ' ', $contract->status) . ').');
+        }
+
         return DB::transaction(function () use ($contract, $file, $actor) {
             $filename = 'contract-signed-' . $contract->id . '-' . time()
                 . '.' . $file->getClientOriginalExtension();
-            $path = $file->storeAs('contracts/signed', $filename, 'public');
+            $path = $file->storeAs('contracts/signed', $filename, 'local');
             $hash = hash_file('sha256', $file->getRealPath());
 
             $contract->signed_file_path = $path;
             $contract->signed_by_employee = true;
             $contract->status = 'active';
             $contract->save();
+
+            // One active contract per person: the one being replaced is renewed, anything else is superseded
+            Contract::where('user_id', $contract->user_id)->where('id', '!=', $contract->id)->where('status', 'active')->get()
+                ->each(function (Contract $other) use ($contract) {
+                    $other->status = $other->id === $contract->parent_contract_id ? 'renewed' : 'superseded';
+                    $other->renewed_at = now();
+                    $other->save();
+
+                    AuditService::log(
+                        action: 'CONTRACT_REPLACED',
+                        tableName: 'contracts',
+                        recordId: $other->id,
+                        oldValues: ['status' => 'active'],
+                        newValues: ['status' => $other->status, 'replaced_by' => $contract->id],
+                        logType: 'success'
+                    );
+                });
 
             AuditService::log(
                 action: 'CONTRACT_SIGNED',
@@ -347,6 +385,19 @@ class ContractService
         foreach ($stale as $contract) {
             $contract->status = 'expired';
             $contract->save();
+
+            $employee = $contract->user;
+
+            if ($employee && $employee->is_active && ! Contract::active()->where('user_id', $employee->id)->exists()) {
+                User::whereIn('role', ['admin', 'super_admin'])->where('is_active', true)->get()->each(fn ($hr) => Notification::create([
+                    'user_id' => $hr->id,
+                    'type' => 'CONTRACT_AUTO_EXPIRED',
+                    'title' => 'Contract expired',
+                    'message' => "{$employee->full_name}'s contract (v{$contract->version}) expired on {$contract->expiry_date?->format('d M Y')} and they have no active contract. Renew it or end their employment.",
+                    'reference_id' => $contract->id,
+                    'reference_type' => Contract::class,
+                ]));
+            }
 
             AuditService::log(
                 action: 'CONTRACT_AUTO_EXPIRED',

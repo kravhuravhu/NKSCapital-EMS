@@ -49,8 +49,15 @@ class AssetService
     public function loanAsset(Asset $asset, User $assignee, array $data, User $actor): AssetCustodyHistory
     {
         return DB::transaction(function () use ($asset, $assignee, $data, $actor) {
+            // Lock the row so two people cannot loan the same asset at the same moment
+            $asset = Asset::lockForUpdate()->findOrFail($asset->id);
+
             if ($asset->status !== 'available') {
                 throw new \RuntimeException("Asset is not available (status: {$asset->status}).");
+            }
+
+            if (! $assignee->is_active) {
+                throw new \RuntimeException('Assets can only be loaned to active employees.');
             }
 
             $checkoutDate = isset($data['checkout_date'])
@@ -60,6 +67,10 @@ class AssetService
             $expectedReturn = isset($data['expected_return_date'])
                 ? Carbon::parse($data['expected_return_date'])
                 : null;
+
+            if ($expectedReturn && $expectedReturn->copy()->startOfDay()->lt($checkoutDate->copy()->startOfDay())) {
+                throw new \RuntimeException('The expected return date cannot be before the checkout date.');
+            }
 
             $history = AssetCustodyHistory::create([
                 'asset_id' => $asset->id,
@@ -214,7 +225,8 @@ class AssetService
                 $actor,
                 'ASSET_REPAIR_REQUESTED',
                 'Asset Repair Requested',
-                "Asset {$asset->asset_tag} ({$asset->model}) has a repair request. Urgency: " . ($data['urgency'] ?? 'medium')
+                "Asset {$asset->asset_tag} ({$asset->model}) has a repair request. Urgency: " . ($data['urgency'] ?? 'medium'),
+                $asset
             );
 
             return $asset->fresh();
@@ -227,7 +239,7 @@ class AssetService
      */
     public function escalateOverdue(): array
     {
-        $result = ['level3' => 0, 'level7' => 0, 'level14' => 0];
+        $result = ['level3' => 0, 'level7' => 0, 'level14' => 0, 'former_employee' => 0];
         $now = now();
 
         $overdueAssets = Asset::overdue()->get();
@@ -247,6 +259,8 @@ class AssetService
                 $result['level3']++;
             }
         }
+
+        $result['former_employee'] = $this->flagFormerEmployeeAssets();
 
         return $result;
     }
@@ -268,8 +282,14 @@ class AssetService
         $message = "Asset {$asset->asset_tag} ({$asset->model}) is overdue by {$daysOverdue} days. "
                  . "Assigned to: " . ($assignee?->full_name ?? 'N/A');
 
-        // Notify assignee
-        if ($assignee) {
+        $former = $assignee && ! $assignee->is_active;
+
+        if ($former) {
+            $message .= ' (former employee: the asset needs to be recovered)';
+        }
+
+        // Notify assignee (not someone who has left)
+        if ($assignee && ! $former) {
             Notification::create([
                 'user_id' => $assignee->id,
                 'type' => "ASSET_OVERDUE_L{$level}",
@@ -292,9 +312,9 @@ class AssetService
             ]);
         }
 
-        // Notify directors at level 14
-        if ($level === 14) {
-            $directors = User::where('role', 'director')->where('is_active', true)->get();
+        // Director-level people hear at 14 days; for a former employee, the people who run assets hear at every level
+        if ($level === 14 || $former) {
+            $directors = $this->assetAdmins();
             foreach ($directors as $director) {
                 Notification::create([
                     'user_id' => $director->id,
@@ -326,22 +346,165 @@ class AssetService
         );
     }
 
-    protected function notifyManagersAndAdmins(User $actor, string $type, string $title, string $message): void
+    /** Active people who run assets. */
+    protected function assetAdmins()
     {
-        $recipients = User::whereIn('role', ['manager', 'admin', 'director'])
-            ->where('is_active', true)
-            ->where('id', '!=', $actor->id)
-            ->get();
+        return User::whereIn('role', ['admin', 'super_admin', 'director', 'operational_manager'])->where('is_active', true)->get();
+    }
 
-        foreach ($recipients as $recipient) {
+    protected function notifyManagersAndAdmins(User $actor, string $type, string $title, string $message, ?Asset $asset = null): void
+    {
+        $recipients = $this->assetAdmins()->keyBy('id');
+
+        // The holder's manager should know too, but not every manager in the company
+        if ($asset?->currentAssignee?->manager_id && ($manager = User::where('is_active', true)->find($asset->currentAssignee->manager_id))) {
+            $recipients->put($manager->id, $manager);
+        }
+
+        foreach ($recipients->except($actor->id) as $recipient) {
             Notification::create([
                 'user_id' => $recipient->id,
                 'type' => $type,
                 'title' => $title,
                 'message' => $message,
-                'reference_id' => null,
-                'reference_type' => null,
+                'reference_id' => $asset?->id,
+                'reference_type' => $asset ? Asset::class : null,
             ]);
         }
+    }
+
+    /**
+     * Assets still held by someone who has left. Weekly nudge to the people who run assets,
+     * because an open-ended loan never becomes "overdue" on its own.
+     */
+    public function flagFormerEmployeeAssets(?User $only = null): int
+    {
+        $assets = Asset::with('currentAssignee')
+            ->whereIn('status', ['loaned', 'pending_return'])
+            ->whereHas('currentAssignee', function ($q) use ($only) {
+                $q->where('is_active', false);
+
+                if ($only) {
+                    $q->where('users.id', $only->id);
+                }
+            })
+            ->get();
+
+        $count = 0;
+
+        foreach ($assets as $asset) {
+            $key = 'asset-left:' . $asset->id . ':' . now()->format('o-\WW');
+
+            if (Notification::where('group_key', $key)->exists()) {
+                continue;
+            }
+
+            foreach ($this->assetAdmins() as $admin) {
+                Notification::create([
+                    'user_id' => $admin->id,
+                    'type' => 'ASSET_FORMER_EMPLOYEE',
+                    'title' => 'Asset held by a former employee',
+                    'message' => "Asset {$asset->asset_tag} ({$asset->model}) is still assigned to {$asset->currentAssignee->full_name}, who has left. Recover it, or mark it lost.",
+                    'reference_id' => $asset->id,
+                    'reference_type' => Asset::class,
+                    'group_key' => $key,
+                ]);
+            }
+
+            $count++;
+        }
+
+        return $count;
+    }
+
+    /** Write off an asset that cannot be recovered. Closes the loan and keeps the history. */
+    public function markLost(Asset $asset, array $data, User $actor): Asset
+    {
+        return DB::transaction(function () use ($asset, $data, $actor) {
+            $asset = Asset::lockForUpdate()->findOrFail($asset->id);
+
+            if (! in_array($asset->status, ['loaned', 'pending_return'], true)) {
+                throw new \RuntimeException('Only an asset that is on loan can be marked lost.');
+            }
+
+            $loan = $asset->activeLoan()->first();
+            $holder = $asset->currentAssignee;
+            $reason = $data['reason'];
+
+            $loan?->update([
+                'actual_return_date' => now()->toDateString(),
+                'return_condition' => 'lost',
+                'notes' => trim(($loan->notes ? $loan->notes . ' | ' : '') . 'Marked lost: ' . $reason),
+            ]);
+
+            $asset->update([
+                'status' => 'lost',
+                'current_assignee_id' => null,
+                'overdue_notification_level' => 0,
+                'last_overdue_notified_at' => null,
+            ]);
+
+            AuditService::log(
+                action: 'ASSET_MARKED_LOST',
+                tableName: 'assets',
+                recordId: $asset->id,
+                oldValues: ['status' => 'loaned', 'assignee_id' => $holder?->id],
+                newValues: ['status' => 'lost', 'reason' => $reason],
+                logType: 'warning'
+            );
+
+            $holderName = $holder?->full_name ?? 'unknown';
+            $asset->setRelation('currentAssignee', $holder);
+
+            $this->notifyManagersAndAdmins(
+                $actor,
+                'ASSET_LOST',
+                'Asset written off as lost',
+                "Asset {$asset->asset_tag} ({$asset->model}) was marked lost. Last held by {$holderName}. Reason: {$reason}",
+                $asset
+            );
+
+            return $asset->fresh();
+        });
+    }
+
+    /** Repair workflow: repair_requested or damaged -> maintenance -> available. */
+    public function updateRepairStatus(Asset $asset, string $action, array $data, User $actor): Asset
+    {
+        return DB::transaction(function () use ($asset, $action, $data, $actor) {
+            $asset = Asset::lockForUpdate()->findOrFail($asset->id);
+            $old = $asset->status;
+
+            if ($action === 'start') {
+                if (! in_array($old, ['repair_requested', 'damaged'], true)) {
+                    throw new \RuntimeException("An asset that is {$old} cannot go into maintenance.");
+                }
+
+                $asset->update(['status' => 'maintenance']);
+            } elseif ($action === 'complete') {
+                if (! in_array($old, ['repair_requested', 'damaged', 'maintenance'], true)) {
+                    throw new \RuntimeException("An asset that is {$old} is not being repaired.");
+                }
+
+                $asset->update([
+                    'status' => 'available',
+                    'condition' => $data['condition'] ?? 'good',
+                    'notes' => isset($data['notes']) ? trim(($asset->notes ? $asset->notes . "\n" : '') . $data['notes']) : $asset->notes,
+                ]);
+            } else {
+                throw new \RuntimeException('Unknown repair action.');
+            }
+
+            AuditService::log(
+                action: $action === 'start' ? 'ASSET_REPAIR_STARTED' : 'ASSET_REPAIR_COMPLETED',
+                tableName: 'assets',
+                recordId: $asset->id,
+                oldValues: ['status' => $old],
+                newValues: ['status' => $asset->status, 'condition' => $asset->condition],
+                logType: 'success'
+            );
+
+            return $asset->fresh();
+        });
     }
 }

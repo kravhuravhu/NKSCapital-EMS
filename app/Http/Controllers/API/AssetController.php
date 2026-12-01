@@ -14,6 +14,7 @@ use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Storage;
 use Carbon\Carbon;
 use App\Support\RoleCheck;
+use App\Support\Access;
 
 class AssetController extends Controller
 {
@@ -30,7 +31,7 @@ class AssetController extends Controller
     public function register(Request $request)
     {
         $user = Auth::user();
-        if (!RoleCheck::has($user, ['admin', 'super_admin', 'manager', 'director'])) {
+        if (! Access::canAdministerAssets($user)) {
             return response()->json(['status' => 'error', 'message' => 'Unauthorized'], 403);
         }
 
@@ -70,7 +71,7 @@ class AssetController extends Controller
     public function loan(Request $request)
     {
         $user = Auth::user();
-        if (!RoleCheck::has($user, ['admin', 'super_admin', 'manager', 'director'])) {
+        if (! Access::canAdministerAssets($user)) {
             return response()->json(['status' => 'error', 'message' => 'Unauthorized'], 403);
         }
 
@@ -117,7 +118,7 @@ class AssetController extends Controller
     public function returnAsset(Request $request)
     {
         $user = Auth::user();
-        if (!RoleCheck::has($user, ['admin', 'super_admin', 'manager', 'director'])) {
+        if (! Access::canAdministerAssets($user)) {
             return response()->json(['status' => 'error', 'message' => 'Unauthorized'], 403);
         }
 
@@ -178,9 +179,13 @@ class AssetController extends Controller
             return response()->json(['status' => 'error', 'message' => 'Unauthorized'], 403);
         }
 
-        $assets = Asset::with(['currentAssignee:id,first_name,last_name,employee_number,email'])
-            ->overdue()
-            ->get()
+        $query = Asset::with(['currentAssignee:id,first_name,last_name,employee_number,email'])->overdue();
+
+        if (! Access::canAdministerAssets($user)) {
+            Access::scopeToTeam($query, $user, 'leave', 'currentAssignee');
+        }
+
+        $assets = $query->get()
             ->map(function ($asset) {
                 return [
                     'id' => $asset->id,
@@ -370,11 +375,11 @@ class AssetController extends Controller
         $user = Auth::user();
         $asset = Asset::findOrFail($request->asset_id);
 
-        // If employee, must own the asset
-        if (!RoleCheck::has($user, ['admin', 'super_admin', 'manager', 'director'])) {
-            if ($asset->current_assignee_id !== $user->id) {
-                return response()->json(['status' => 'error', 'message' => 'You can only request repair for assets assigned to you.'], 403);
-            }
+        // The holder, their manager, or whoever runs assets
+        if (! Access::canAdministerAssets($user)
+            && $asset->current_assignee_id !== $user->id
+            && ! ($asset->current_assignee_id && Access::canManageEmployee($user, $asset->current_assignee_id, 'leave'))) {
+            return response()->json(['status' => 'error', 'message' => 'You can only request repair for assets assigned to you or your team.'], 403);
         }
 
         $payload = $request->all();
@@ -406,8 +411,9 @@ class AssetController extends Controller
             'custodyHistory.creator:id,first_name,last_name',
         ])->findOrFail($assetId);
 
-        if (!RoleCheck::has($user, ['admin', 'super_admin', 'manager', 'director'])
-            && $asset->current_assignee_id !== $user->id) {
+        if (! Access::canAdministerAssets($user)
+            && $asset->current_assignee_id !== $user->id
+            && ! ($asset->current_assignee_id && Access::canManageEmployee($user, $asset->current_assignee_id, 'leave'))) {
             return response()->json(['status' => 'error', 'message' => 'Unauthorized'], 403);
         }
 
@@ -429,7 +435,7 @@ class AssetController extends Controller
     public function report(Request $request)
     {
         $user = Auth::user();
-        if (!RoleCheck::has($user, ['admin', 'super_admin', 'manager', 'director'])) {
+        if (! Access::canAdministerAssets($user)) {
             return response()->json(['status' => 'error', 'message' => 'Unauthorized'], 403);
         }
 
@@ -515,6 +521,10 @@ class AssetController extends Controller
             'activeLoan' => fn ($q) => $q->orderBy('checkout_date', 'desc'),
         ]);
 
+        if (! Access::canAdministerAssets($user)) {
+            Access::scopeToTeam($query, $user, 'leave', 'currentAssignee');
+        }
+
         if ($request->filled('status')) {
             $query->where('status', $request->status);
         }
@@ -551,6 +561,68 @@ class AssetController extends Controller
         return response()->json([
             'status' => 'success',
             'data' => $assets,
+        ], 200);
+    }
+
+    /**
+     * POST /api/v1/asset/mark-lost/{id}
+     * Write off an asset that cannot be recovered (for example after the holder has left).
+     */
+    public function markLost(Request $request, $id)
+    {
+        $user = Auth::user();
+
+        if (! Access::canAdministerAssets($user)) {
+            return response()->json(['status' => 'error', 'message' => 'Unauthorized'], 403);
+        }
+
+        $validator = Validator::make($request->all(), ['reason' => 'required|string|max:500']);
+
+        if ($validator->fails()) {
+            return response()->json(['status' => 'error', 'message' => 'Validation failed', 'errors' => $validator->errors()], 422);
+        }
+
+        try {
+            $asset = $this->assetService->markLost(Asset::findOrFail($id), $request->only('reason'), $user);
+        } catch (\RuntimeException $e) {
+            return response()->json(['status' => 'error', 'message' => $e->getMessage()], 422);
+        }
+
+        return response()->json(['status' => 'success', 'message' => 'Asset marked as lost', 'data' => $asset], 200);
+    }
+
+    /**
+     * POST /api/v1/asset/repair-status/{id}   body: action = start | complete, condition?, notes?
+     * Without this an asset sent for repair could never become available again.
+     */
+    public function repairStatus(Request $request, $id)
+    {
+        $user = Auth::user();
+
+        if (! Access::canAdministerAssets($user)) {
+            return response()->json(['status' => 'error', 'message' => 'Unauthorized'], 403);
+        }
+
+        $validator = Validator::make($request->all(), [
+            'action' => 'required|in:start,complete',
+            'condition' => 'nullable|in:new,good,fair,refurbished',
+            'notes' => 'nullable|string|max:1000',
+        ]);
+
+        if ($validator->fails()) {
+            return response()->json(['status' => 'error', 'message' => 'Validation failed', 'errors' => $validator->errors()], 422);
+        }
+
+        try {
+            $asset = $this->assetService->updateRepairStatus(Asset::findOrFail($id), $request->action, $request->only('condition', 'notes'), $user);
+        } catch (\RuntimeException $e) {
+            return response()->json(['status' => 'error', 'message' => $e->getMessage()], 422);
+        }
+
+        return response()->json([
+            'status' => 'success',
+            'message' => $request->action === 'start' ? 'Asset is now in maintenance' : 'Repair complete. The asset is available again.',
+            'data' => $asset,
         ], 200);
     }
 

@@ -427,10 +427,10 @@ class ContractManagement extends Component
         $data = $response['data'] ?? null;
 
         if ($data && ! empty($data['file_path'])) {
-            $data['download_url'] = asset('storage/' . $data['file_path']);
+            $data['download_url'] = route('portal.documents.stream', ['type' => 'contract', 'id' => $data['id']]);
         }
         if ($data && ! empty($data['signed_file_path'])) {
-            $data['signed_download_url'] = asset('storage/' . $data['signed_file_path']);
+            $data['signed_download_url'] = route('portal.documents.stream', ['type' => 'contract', 'id' => $data['id'], 'signed' => 1]);
         }
 
         $this->viewData = $data;
