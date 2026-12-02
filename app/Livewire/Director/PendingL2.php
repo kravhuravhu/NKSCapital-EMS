@@ -23,6 +23,8 @@ class PendingL2 extends Component
 
     public bool $showApprove = false;
     public ?int $approveId = null;
+    public string $twoFactorChallengeToken = '';
+    public string $twoFactorSentTo = '';
     public string $twoFactorCode = '';
     public string $approveComment = '';
 
@@ -90,16 +92,42 @@ class PendingL2 extends Component
             return;
         }
 
+        $otp = Api::post('/security/otp/send', ['context' => 'l2_approval']);
+
+        if (!$otp['ok']) {
+            $this->error = $otp['message'] ?? 'Unable to send verification code to your email.';
+            return;
+        }
+
         $this->approveId = $id;
+        $this->twoFactorChallengeToken = $otp['data']['challenge_token'] ?? '';
+        $this->twoFactorSentTo = $otp['data']['email'] ?? (auth()->user()->email ?? '');
         $this->twoFactorCode = '';
         $this->approveComment = '';
         $this->showApprove = true;
+    }
+
+    public function resendApproveCode(): void
+    {
+        $this->error = null;
+        $otp = Api::post('/security/otp/send', ['context' => 'l2_approval']);
+
+        if (!$otp['ok']) {
+            $this->error = $otp['message'] ?? 'Unable to resend verification code.';
+            return;
+        }
+
+        $this->twoFactorChallengeToken = $otp['data']['challenge_token'] ?? '';
+        $this->twoFactorCode = '';
+        $this->flash = 'A new 6-digit verification code was sent to your email.';
     }
 
     public function closeApprove(): void
     {
         $this->showApprove = false;
         $this->approveId = null;
+        $this->twoFactorChallengeToken = '';
+        $this->twoFactorSentTo = '';
         $this->twoFactorCode = '';
         $this->approveComment = '';
     }
@@ -125,6 +153,7 @@ class PendingL2 extends Component
 
         $response = Api::post('/timesheet/pr/approve/l2', [
             'timesheet_id' => $this->approveId,
+            'challenge_token' => $this->twoFactorChallengeToken,
             '2fa_code' => $this->twoFactorCode,
             'comment' => $this->approveComment ?: null,
         ]);

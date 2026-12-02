@@ -24,7 +24,7 @@
         @if ($step === 'password')
             <header class="nks-auth-heading">
                 <h1>Sign in</h1>
-                <p>Enter your email and password to receive a verification code</p>
+                <p>Enter your email and password to access the portal</p>
             </header>
 
             <form wire:submit="submitPassword" class="nks-auth-form" novalidate>
@@ -109,7 +109,7 @@
         <div x-data="nksPasskeyLogin">
             <header class="nks-auth-heading">
                 <h1>Sign in with your phone</h1>
-                <p>Click the button, scan the QR code your browser shows with your phone, then confirm with your fingerprint or face. No password or code needed.</p>
+                <p>Click the button, scan the QR code your browser shows with your phone, then confirm with your fingerprint or face. Requires 2FA and a passkey enrolled on your account.</p>
             </header>
 
             <div class="nks-auth-form">

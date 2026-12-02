@@ -20,7 +20,7 @@ class OtpService
      *
      * @return array{challenge_token: string, expires_at: \Carbon\Carbon}
      */
-    public function issue(User $user, string $purpose = 'login'): array
+    public function issue(User $user, string $purpose = 'login', ?string $context = null): array
     {
         LoginOtp::where('user_id', $user->id)
             ->where('purpose', $purpose)
@@ -43,7 +43,7 @@ class OtpService
             'user_agent' => request()->userAgent(),
         ]);
 
-        $this->sendByEmail($user, $code, $purpose);
+        $this->sendByEmail($user, $code, $purpose, $context);
 
         return ['challenge_token' => $challengeToken, 'expires_at' => $expiresAt];
     }
@@ -96,15 +96,26 @@ class OtpService
             ->update(['consumed_at' => now()]);
     }
 
-    protected function sendByEmail(User $user, string $code, string $purpose): void
+    protected function sendByEmail(User $user, string $code, string $purpose, ?string $context = null): void
     {
-        $subject = $purpose === 'login'
-            ? 'NKS Capital: your sign-in code'
-            : 'NKS Capital: your verification code';
+        [$subject, $intro] = match ($context) {
+            '2fa_enable' => [
+                'NKS Capital: verify your email to enable 2FA',
+                "Your verification code to enable two-factor authentication is: {$code}",
+            ],
+            'l2_approval' => [
+                'NKS Capital: your L2 approval verification code',
+                "Your verification code to confirm L2 timesheet approval is: {$code}",
+            ],
+            default => [
+                $purpose === 'login' ? 'NKS Capital: your sign-in code' : 'NKS Capital: your verification code',
+                "Your NKS Capital verification code is: {$code}",
+            ],
+        };
 
         try {
             Mail::raw(
-                "Your NKS Capital verification code is: {$code}\n\n"
+                "{$intro}\n\n"
                 . 'This code expires in ' . self::TTL_MINUTES . " minutes.\n"
                 . "If you did not request this code, change your password immediately.\n",
                 function ($mail) use ($user, $subject) {
@@ -112,8 +123,6 @@ class OtpService
                 }
             );
         } catch (\Throwable $e) {
-            // Do not fail the login request; the code lives in the DB and the
-            // admin can look at logs. But log loudly.
             Log::error('OTP email send failed', [
                 'user_id' => $user->id,
                 'email' => $user->email,

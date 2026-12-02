@@ -73,6 +73,10 @@ class FortifyServiceProvider extends ServiceProvider
             return null;
         });
 
+        Passkeys::authorizeLoginUsing(fn (Request $request, $user, $passkey) =>
+            (bool) ($user->is_active ?? false) && (bool) ($user->two_factor_enabled ?? false)
+        );
+
         Fortify::loginView(fn () => view('auth.login'));
 
         Event::listen(Login::class, IssueSanctumTokenOnLogin::class);

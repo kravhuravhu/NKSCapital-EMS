@@ -30,6 +30,8 @@ class OverrideApprovals extends Component
 
     public bool $showOverride = false;
     public ?int $overrideId = null;
+    public string $overrideChallengeToken = '';
+    public string $overrideSentTo = '';
     public string $overrideComment = '';
     public string $overrideCode = '';
 
@@ -140,16 +142,42 @@ class OverrideApprovals extends Component
             return;
         }
 
+        $otp = Api::post('/security/otp/send', ['context' => 'l2_approval']);
+
+        if (!$otp['ok']) {
+            $this->error = $otp['message'] ?? 'Unable to send verification code to your email.';
+            return;
+        }
+
         $this->overrideId = $id;
+        $this->overrideChallengeToken = $otp['data']['challenge_token'] ?? '';
+        $this->overrideSentTo = $otp['data']['email'] ?? (auth()->user()->email ?? '');
         $this->overrideComment = '';
         $this->overrideCode = '';
         $this->showOverride = true;
+    }
+
+    public function resendOverrideCode(): void
+    {
+        $this->error = null;
+        $otp = Api::post('/security/otp/send', ['context' => 'l2_approval']);
+
+        if (!$otp['ok']) {
+            $this->error = $otp['message'] ?? 'Unable to resend verification code.';
+            return;
+        }
+
+        $this->overrideChallengeToken = $otp['data']['challenge_token'] ?? '';
+        $this->overrideCode = '';
+        $this->flash = 'A new 6-digit verification code was sent to your email.';
     }
 
     public function closeOverride(): void
     {
         $this->showOverride = false;
         $this->overrideId = null;
+        $this->overrideChallengeToken = '';
+        $this->overrideSentTo = '';
         $this->overrideComment = '';
         $this->overrideCode = '';
     }
@@ -180,6 +208,7 @@ class OverrideApprovals extends Component
 
         $response = Api::post('/timesheet/pr/override/l2', [
             'timesheet_id' => $this->overrideId,
+            'challenge_token' => $this->overrideChallengeToken,
             '2fa_code' => $this->overrideCode,
             'comment' => $this->overrideComment,
         ]);

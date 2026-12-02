@@ -714,7 +714,7 @@ class User extends Authenticatable implements PasskeyUser
      */
     public function hasTwoFactorEnabled(): bool
     {
-        return (bool) $this->two_factor_enabled && !empty($this->two_factor_secret);
+        return (bool) $this->two_factor_enabled;
     }
 
     /**

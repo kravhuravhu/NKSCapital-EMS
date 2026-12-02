@@ -515,7 +515,11 @@ Route::prefix('v1')->middleware(['auth:sanctum'])->group(function () {
         Route::post('password/change', [SecurityController::class, 'changePassword']);
         Route::post('2fa/enable', [SecurityController::class, 'enableTwoFactor']);
         Route::post('2fa/verify', [SecurityController::class, 'verifyTwoFactor']);
-        Route::post('2 fa/disable', [SecurityController::class, 'disableTwoFactor']);
+        Route::post('2fa/disable', [SecurityController::class, 'disableTwoFactor']);
+        Route::post('otp/send', [SecurityController::class, 'sendOtp']);
+        Route::get('passkeys', [SecurityController::class, 'passkeys']);
+        Route::put('passkeys/{id}', [SecurityController::class, 'renamePasskey'])->whereNumber('id');
+        Route::delete('passkeys/{id}', [SecurityController::class, 'deletePasskey'])->whereNumber('id');
     });
 
     Route::prefix('leave/reasons')->group(function () {
