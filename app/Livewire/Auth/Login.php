@@ -71,9 +71,16 @@ class Login extends Component
             return;
         }
 
-        $this->challengeToken = $response['data']['challenge_token'];
-        $this->step = 'otp';
+        $data = $response['data'] ?? [];
         $this->password = '';
+
+        if (! empty($data['requires_otp'])) {
+            $this->challengeToken = $data['challenge_token'] ?? '';
+            $this->step = 'otp';
+            return;
+        }
+
+        $this->completeLogin($data);
     }
 
     public function submitOtp(): void
@@ -91,26 +98,7 @@ class Login extends Component
             return;
         }
 
-        $data = $response['data'] ?? [];
-
-        if (! empty($data['requires_enrollment'])) {
-            $user = User::find($data['user_id'] ?? null);
-
-            if (! $user) {
-                $this->error = 'Enrollment flow could not identify your account.';
-                return;
-            }
-
-            Auth::login($user);
-            Session::regenerate();
-            Session::save();
-
-            $target = $data['enrollment_url'] ?? route('portal.security', [], false);
-            $this->redirect($target);
-            return;
-        }
-
-        $this->completeLogin($data);
+        $this->completeLogin($response['data'] ?? []);
     }
 
     public function resendOtp(): void
@@ -156,14 +144,12 @@ class Login extends Component
 
         Session::put('api_token', $token);
         Auth::login($user);
-        Session::regenerate();
-        Session::save();
 
-        $intended = Session::pull('intended_url');
-        $redirect = (is_string($intended) && str_starts_with($intended, '/') && ! str_starts_with($intended, '//'))
-            ? $intended
-            : route('portal.dashboard', [], false);
+        if (! $user->two_factor_enabled) {
+            Session::flash('nks_prompt_2fa', true);
+        }
 
+        $redirect = Session::pull('intended_url') ?? route('portal.dashboard');
         $this->redirect($redirect);
     }
 

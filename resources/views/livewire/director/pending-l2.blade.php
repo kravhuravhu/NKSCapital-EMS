@@ -225,15 +225,15 @@
                 </header>
                 <div class="l2-modal-body">
                     <div class="l2-2fa-notice">
-                        <i class="fa-solid fa-shield-halved"></i>
+                        <i class="fa-solid fa-envelope"></i>
                         <span>
-                            Enter the 6-digit code from your authenticator app to complete this approval.
+                            Enter the 6-digit verification code sent to <strong>{{ $twoFactorSentTo ?: auth()->user()->email }}</strong> to complete this approval.
                         </span>
                     </div>
 
                     <div class="nks-field">
                         <label class="nks-label">
-                            Two-Factor Code <span class="nks-required">*</span>
+                            Email Verification Code <span class="nks-required">*</span>
                         </label>
                         <input type="text"
                                wire:model="twoFactorCode"
@@ -243,6 +243,11 @@
                                autocomplete="one-time-code"
                                placeholder="000000"
                                class="l2-2fa-input">
+                        <div style="margin-top: 6px; text-align: right;">
+                            <button type="button" wire:click="resendApproveCode" class="nks-btn nks-btn--ghost nks-btn--sm">
+                                Resend code
+                            </button>
+                        </div>
                     </div>
 
                     <div class="nks-field">

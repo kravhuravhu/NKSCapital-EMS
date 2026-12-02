@@ -4,6 +4,7 @@ namespace App\Http\Controllers\API;
 
 use App\Http\Controllers\Controller;
 use App\Models\LoginOtp;
+use App\Models\Passkey;
 use App\Models\QrLoginChallenge;
 use App\Models\User;
 use App\Services\AuditService;
@@ -14,8 +15,6 @@ use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Password;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Str;
-use PragmaRX\Google2FA\Google2FA;
-use App\Models\Passkey;
 use Laravel\Sanctum\PersonalAccessToken;
 
 class AuthController extends Controller
@@ -26,9 +25,9 @@ class AuthController extends Controller
     ) {}
 
     /**
-     * layer 1 of login. Validates password, issues an OTP, returns the
-     * challenge token the client must send with the code. Passwords alone
-     * never authenticate.
+     * Step 1 of login. Validates password. If 2FA (Email OTP) is enabled, issues an OTP
+     * challenge. If 2FA is not enabled yet, signs the user in directly and flags that 2FA
+     * should be enabled.
      */
     public function login(Request $request)
     {
@@ -66,6 +65,35 @@ class AuthController extends Controller
             return response()->json(['status' => 'error', 'message' => 'Invalid credentials'], 401);
         }
 
+        // Users who have not enabled 2FA yet can sign in with email & password,
+        // and will be prompted inside the app to turn on Email OTP 2FA.
+        if (!$user->two_factor_enabled) {
+            $token = $user->createToken('api-login', ['*'], now()->addDays(7))->plainTextToken;
+            $user->last_login_at = now();
+            $user->save();
+
+            AuditService::log(
+                action: 'LOGIN_SUCCESS_NO_2FA',
+                tableName: 'users',
+                recordId: $user->id,
+                logType: 'success'
+            );
+
+            return response()->json([
+                'status' => 'success',
+                'message' => 'Signed in successfully. Enable two-factor authentication to secure your account.',
+                'data' => [
+                    'requires_otp' => false,
+                    'two_factor_recommended' => true,
+                    'token' => $token,
+                    'token_type' => 'Bearer',
+                    'user' => $this->userPayload($user),
+                    'permissions' => $user->getAllPermissions()->pluck('name'),
+                    'roles' => $user->getRoleNames(),
+                ],
+            ], 200);
+        }
+
         $issued = $this->otp->issue($user, 'login');
 
         AuditService::log(
@@ -91,9 +119,9 @@ class AuthController extends Controller
     }
 
     /**
-     * Step 2 of login. Verifies the OTP and issues the Sanctum token.
+     * Step 2 of login. Verifies the Email OTP and issues the Sanctum token.
      */
-public function verifyOtp(Request $request)
+    public function verifyOtp(Request $request)
     {
         $validator = Validator::make($request->all(), [
             'challenge_token' => 'required|string',
@@ -109,53 +137,55 @@ public function verifyOtp(Request $request)
         }
 
         try {
-            $user = $this->otp->verify($request->challenge_token, $request->code);
+            $user = $this->otp->verify(
+                $request->challenge_token,
+                $request->code
+            );
         } catch (\RuntimeException $e) {
-            AuditService::logWarning('LOGIN_OTP_FAILED', 'users', 0, [
-                'challenge_token' => $request->challenge_token,
-                'error' => $e->getMessage(),
-                'ip' => $request->ip(),
-            ]);
+            AuditService::logWarning(
+                'LOGIN_OTP_FAILED',
+                'users',
+                0,
+                [
+                    'error' => $e->getMessage(),
+                    'ip' => $request->ip(),
+                ]
+            );
 
-            return response()->json(['status' => 'error', 'message' => $e->getMessage()], 422);
+            return response()->json([
+                'status' => 'error',
+                'message' => $e->getMessage(),
+            ], 422);
         }
 
         if (!$user->is_active) {
-            return response()->json(['status' => 'error', 'message' => 'Account is deactivated'], 401);
+            return response()->json([
+                'status' => 'error',
+                'message' => 'Account is deactivated',
+            ], 401);
         }
+
+        $token = $user->createToken(
+            'api-login',
+            ['*'],
+            now()->addDays(7)
+        )->plainTextToken;
 
         $user->last_login_at = now();
         $user->save();
 
-        if (!$this->userIsEnrolled($user)) {
-            AuditService::log(
-                action: 'LOGIN_REQUIRES_2FA_ENROLLMENT',
-                tableName: 'users',
-                recordId: $user->id,
-                newValues: ['email' => $user->email],
-                logType: 'warning',
-                severity: 'warning'
-            );
-
-            return response()->json([
-                'status' => 'success',
-                'message' => 'Sign in requires 2FA enrollment',
-                'data' => [
-                    'requires_enrollment' => true,
-                    'user_id' => $user->id,
-                    'enrollment_url' => route('portal.security', [], false),
-                    'user' => $this->userPayload($user),
-                    'roles' => $user->getRoleNames(),
-                ],
-            ], 200);
-        }
-
-        $token = $user->createToken('api-login', ['*'], now()->addDays(7))->plainTextToken;
+        AuditService::log(
+            action: 'LOGIN_SUCCESS_OTP',
+            tableName: 'users',
+            recordId: $user->id,
+            logType: 'success'
+        );
 
         return response()->json([
             'status' => 'success',
             'data' => [
                 'token' => $token,
+                'token_type' => 'Bearer',
                 'user' => $this->userPayload($user),
                 'permissions' => $user->getAllPermissions()->pluck('name'),
                 'roles' => $user->getRoleNames(),
@@ -210,9 +240,7 @@ public function verifyOtp(Request $request)
     }
 
     /**
-     * Initiate a cross-device QR handoff. The desktop shows the returned
-     * qr_url. A phone already signed in as the same user opens the URL and
-     * approves, and the desktop polls qrStatus for the token.
+     * Initiate a cross-device QR handoff. Requires 2FA to be enabled.
      */
     public function qrInitiate(Request $request)
     {
@@ -234,6 +262,13 @@ public function verifyOtp(Request $request)
             return response()->json(['status' => 'error', 'message' => 'Invalid or expired challenge'], 422);
         }
 
+        if (!$otp->user || !$otp->user->two_factor_enabled) {
+            return response()->json([
+                'status' => 'error',
+                'message' => 'Two-factor authentication must be enabled before using QR sign-in.',
+            ], 403);
+        }
+
         $challenge = $this->qr->initiate($otp->user, $otp->challenge_token);
 
         return response()->json([
@@ -247,7 +282,7 @@ public function verifyOtp(Request $request)
     }
 
     /**
-     * Approve a QR handoff from the phone. Requires auth.
+     * Approve a QR handoff from the phone. Requires auth and 2FA enabled.
      */
     public function qrApprove(Request $request)
     {
@@ -261,6 +296,13 @@ public function verifyOtp(Request $request)
                 'message' => 'Validation failed',
                 'errors' => $validator->errors(),
             ], 422);
+        }
+
+        if (!$request->user()->two_factor_enabled) {
+            return response()->json([
+                'status' => 'error',
+                'message' => 'Two-factor authentication must be enabled to approve QR sign-in.',
+            ], 403);
         }
 
         try {
@@ -311,10 +353,9 @@ public function verifyOtp(Request $request)
             return response()->json(['status' => 'success', 'data' => ['status' => 'consumed']], 200);
         }
 
-        // approved
         $user = $qr->user;
 
-        if (!$user || !$user->is_active) {
+        if (!$user || !$user->is_active || !$user->two_factor_enabled) {
             $qr->status = 'expired';
             $qr->save();
 
@@ -354,7 +395,6 @@ public function verifyOtp(Request $request)
 
     /**
      * POST /api/v1/auth/qr/cancel/{challenge}
-     * Public. The desktop can revoke a challenge it started.
      */
     public function qrCancel(Request $request, string $challenge)
     {
@@ -467,67 +507,39 @@ public function verifyOtp(Request $request)
     }
 
     /**
-     * Generate a TOTP secret and recovery codes. Does NOT enable 2FA yet,
-     * verification is required via verify2FA.
+     * Start enabling Email OTP 2FA. Sends a 6-digit verification code by email.
      */
     public function enable2FA(Request $request)
     {
         $user = $request->user();
 
-        $validator = Validator::make($request->all(), [
-            'password' => 'required|string',
-        ]);
-
-        if ($validator->fails()) {
-            return response()->json([
-                'status' => 'error',
-                'message' => 'Validation failed',
-                'errors' => $validator->errors(),
-            ], 422);
-        }
-
-        if (!Hash::check($request->password, $user->password)) {
-            return response()->json(['status' => 'error', 'message' => 'Password is incorrect'], 422);
-        }
-
         if ($user->two_factor_enabled) {
             return response()->json([
                 'status' => 'error',
-                'message' => 'Two factor is already enabled. Disable it first to regenerate.',
+                'message' => 'Two-factor authentication is already enabled.',
             ], 422);
         }
 
-        $google2fa = new Google2FA();
-        $secret = $google2fa->generateSecretKey();
-        $codes = collect(range(1, 8))->map(fn () => Str::random(10))->all();
-
-        $user->two_factor_secret = encrypt($secret);
-        $user->two_factor_recovery_codes = encrypt(json_encode($codes));
-        $user->two_factor_enabled = false;
-        $user->save();
-
-        $qrUrl = $google2fa->getQRCodeUrl(
-            config('app.name', 'NKS Capital'),
-            $user->email,
-            $secret
-        );
+        $issued = $this->otp->issue($user, 'login', '2fa_enable');
 
         return response()->json([
             'status' => 'success',
+            'message' => 'Verification code sent to ' . $user->email . '.',
             'data' => [
-                'secret' => $secret,
-                'qr_url' => $qrUrl,
-                'recovery_codes' => $codes,
+                'challenge_token' => $issued['challenge_token'],
+                'expires_at' => $issued['expires_at']->toIso8601String(),
+                'email' => $user->email,
             ],
         ], 200);
     }
 
     /**
-     * Confirm a TOTP secret. Enables 2FA on success.
+     * Confirm the Email OTP code and enable 2FA on the account.
      */
     public function verify2FA(Request $request)
     {
         $validator = Validator::make($request->all(), [
+            'challenge_token' => 'required|string',
             'code' => 'required|string|size:6',
         ]);
 
@@ -541,20 +553,18 @@ public function verifyOtp(Request $request)
 
         $user = $request->user();
 
-        if (!$user->two_factor_secret) {
-            return response()->json([
-                'status' => 'error',
-                'message' => 'Call enable2FA first to generate a secret.',
-            ], 422);
+        try {
+            $verifiedUser = $this->otp->verify($request->challenge_token, $request->code);
+        } catch (\RuntimeException $e) {
+            return response()->json(['status' => 'error', 'message' => $e->getMessage()], 422);
         }
 
-        $secret = decrypt($user->two_factor_secret);
-        $google2fa = new Google2FA();
-
-        if (!$google2fa->verifyKey($secret, $request->code)) {
-            return response()->json(['status' => 'error', 'message' => 'Invalid code'], 422);
+        if ((int) $verifiedUser->id !== (int) $user->id) {
+            return response()->json(['status' => 'error', 'message' => 'Invalid verification challenge.'], 403);
         }
 
+        $user->two_factor_secret = null;
+        $user->two_factor_recovery_codes = null;
         $user->two_factor_enabled = true;
         $user->two_factor_confirmed_at = now();
         $user->save();
@@ -563,10 +573,11 @@ public function verifyOtp(Request $request)
             action: 'TWO_FACTOR_ENABLED',
             tableName: 'users',
             recordId: $user->id,
+            newValues: ['method' => 'email_otp'],
             logType: 'success'
         );
 
-        return response()->json(['status' => 'success', 'message' => 'Two factor enabled'], 200);
+        return response()->json(['status' => 'success', 'message' => 'Two-factor authentication enabled'], 200);
     }
 
     public function disable2FA(Request $request)
@@ -586,7 +597,10 @@ public function verifyOtp(Request $request)
         $user = $request->user();
 
         if (!Hash::check($request->password, $user->password)) {
-            return response()->json(['status' => 'error', 'message' => 'Password is incorrect'], 422);
+            return response()->json([
+                'status' => 'error',
+                'message' => 'Password is incorrect',
+            ], 422);
         }
 
         $user->two_factor_secret = null;
@@ -595,6 +609,8 @@ public function verifyOtp(Request $request)
         $user->two_factor_confirmed_at = null;
         $user->save();
 
+        $this->otp->invalidateAll($user);
+
         AuditService::log(
             action: 'TWO_FACTOR_DISABLED',
             tableName: 'users',
@@ -602,7 +618,7 @@ public function verifyOtp(Request $request)
             logType: 'warning'
         );
 
-        return response()->json(['status' => 'success', 'message' => 'Two factor disabled'], 200);
+        return response()->json(['status' => 'success', 'message' => 'Two-factor authentication disabled'], 200);
     }
 
     protected function userHasPasskeys(User $user): bool
@@ -618,18 +634,9 @@ public function verifyOtp(Request $request)
         }
     }
 
-    protected function userIsEnrolled(User $user): bool
-    {
-        if (!empty($user->two_factor_enabled) && !empty($user->two_factor_secret)) {
-            return true;
-        }
-
-        return $this->userHasPasskeys($user);
-    }
-
     protected function userPayload(User $user): array
     {
-        $hasPasskeys = $this->userHasPasskeys($user);
+        $hasPasskeys = (bool) $user->two_factor_enabled && $this->userHasPasskeys($user);
 
         return [
             'id' => $user->id,

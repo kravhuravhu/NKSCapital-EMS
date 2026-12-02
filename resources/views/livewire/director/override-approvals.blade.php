@@ -263,15 +263,15 @@
                 </header>
                 <div class="ov-modal-body">
                     <div class="ov-2fa-notice">
-                        <i class="fa-solid fa-shield-halved"></i>
+                        <i class="fa-solid fa-envelope"></i>
                         <span>
-                            Overriding a rejection is a privileged action — enter your 6-digit 2FA code and provide a written justification.
+                            Overriding a rejection is a privileged action, enter the 6-digit code sent to <strong>{{ $overrideSentTo ?: auth()->user()->email }}</strong> and provide a written justification.
                         </span>
                     </div>
 
                     <div class="nks-field">
                         <label class="nks-label">
-                            Two-Factor Code <span class="nks-required">*</span>
+                            Email Verification Code <span class="nks-required">*</span>
                         </label>
                         <input type="text"
                                wire:model="overrideCode"
@@ -281,6 +281,11 @@
                                autocomplete="one-time-code"
                                placeholder="000000"
                                class="ov-2fa-input">
+                        <div style="margin-top: 6px; text-align: right;">
+                            <button type="button" wire:click="resendOverrideCode" class="nks-btn nks-btn--ghost nks-btn--sm">
+                                Resend code
+                            </button>
+                        </div>
                     </div>
 
                     <div class="nks-field">

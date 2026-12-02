@@ -22,6 +22,7 @@ use App\Support\Access;
 use App\Services\TimesheetLeaveService;
 use App\Services\TimesheetRulesService;
 use Illuminate\Support\Facades\DB;
+use App\Services\OtpService;
 
 class PRTimesheetController extends Controller
 {
@@ -771,6 +772,7 @@ class PRTimesheetController extends Controller
     {
         $validator = Validator::make($request->all(), [
             'timesheet_id' => 'required|exists:pr_timesheets,id',
+            'challenge_token' => 'required|string',
             '2fa_code' => 'required|string|size:6',
             'comment' => 'nullable|string|max:500',
         ]);
@@ -825,26 +827,31 @@ class PRTimesheetController extends Controller
         }
 
         // Verify that 2FA is enabled.
-        if (!$user->two_factor_enabled || !$user->two_factor_secret) {
+        if (!$user->two_factor_enabled) {
             return response()->json([
                 'status' => 'error',
-                'message' => '2FA is not enabled. Enable it on your security page first.',
+                'message' => '2FA is not enabled. Enable Email OTP on your security page first.',
                 'requires_2fa_setup' => true,
             ], 403);
         }
 
-        $secret = decrypt($user->two_factor_secret);
-
-        $google2fa = new \PragmaRX\Google2FA\Google2FA();
-
-        if (!$google2fa->verifyKey(
-            $secret,
-            $request->input('2fa_code')
-        )) {
+        try {
+            $verifiedUser = app(OtpService::class)->verify(
+                $request->input('challenge_token'),
+                $request->input('2fa_code')
+            );
+        } catch (\RuntimeException $e) {
             return response()->json([
                 'status' => 'error',
-                'message' => 'Invalid 2FA code',
+                'message' => $e->getMessage(),
             ], 422);
+        }
+
+        if ((int) $verifiedUser->id !== (int) $user->id) {
+            return response()->json([
+                'status' => 'error',
+                'message' => 'Verification code does not match your account.',
+            ], 403);
         }
 
         // Recheck leave conflicts before approval.
@@ -1269,8 +1276,9 @@ class PRTimesheetController extends Controller
     {
         $validator = Validator::make($request->all(), [
             'timesheet_id' => 'required|exists:pr_timesheets,id',
+            'challenge_token' => 'required|string',
             '2fa_code' => 'required|string|size:6',
-            'comment' => 'required|string|min:10|max:2000',
+            'comment' => 'nullable|string|max:500',
         ]);
 
         if ($validator->fails()) {
@@ -1307,26 +1315,31 @@ class PRTimesheetController extends Controller
         }
 
         // Require 2FA.
-        if (!$user->two_factor_enabled || !$user->two_factor_secret) {
+        if (!$user->two_factor_enabled) {
             return response()->json([
                 'status' => 'error',
-                'message' => '2FA is not enabled. Enable it on your security page first.',
+                'message' => '2FA is not enabled. Enable Email OTP on your security page first.',
                 'requires_2fa_setup' => true,
             ], 403);
         }
 
-        $secret = decrypt($user->two_factor_secret);
-
-        $google2fa = new \PragmaRX\Google2FA\Google2FA();
-
-        if (!$google2fa->verifyKey(
-            $secret,
-            $request->input('2fa_code')
-        )) {
+        try {
+            $verifiedUser = app(OtpService::class)->verify(
+                $request->input('challenge_token'),
+                $request->input('2fa_code')
+            );
+        } catch (\RuntimeException $e) {
             return response()->json([
                 'status' => 'error',
-                'message' => 'Invalid 2FA code',
+                'message' => $e->getMessage(),
             ], 422);
+        }
+
+        if ((int) $verifiedUser->id !== (int) $user->id) {
+            return response()->json([
+                'status' => 'error',
+                'message' => 'Verification code does not match your account.',
+            ], 403);
         }
 
         $timesheet = PRTimesheet::findOrFail($request->timesheet_id);
