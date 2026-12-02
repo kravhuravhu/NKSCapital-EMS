@@ -11,9 +11,6 @@ use Illuminate\Support\Facades\RateLimiter;
 
 class AppServiceProvider extends ServiceProvider
 {
-    /**
-     * Register any application services.
-     */
     public function register(): void
     {
         $this->app->singleton(AuditService::class, function ($app) {
@@ -21,24 +18,18 @@ class AppServiceProvider extends ServiceProvider
         });
     }
 
-    /**
-     * Bootstrap any application services.
-     */
     public function boot(): void
     {
-        // local: keep generated URLs on the current host + port
-        // URL::forceRootUrl() covers route() / redirect() / asset()
-        // the config line below covers Storage::url() which reads the disk config directly
-        if (!$this->app->runningInConsole() && $this->app->environment('local')) {
-            $host = request()->getSchemeAndHttpHost();
+        if (! $this->app->runningInConsole() && $this->app->environment('local')) {
+            $req = request();
+            $root = $req->getSchemeAndHttpHost() . $req->getBaseUrl();
 
-            if ($host) {
-                URL::forceRootUrl($host);
-                config(['filesystems.disks.public.url' => rtrim($host, '/') . '/storage']);
+            if ($root) {
+                URL::forceRootUrl($root);
+                config(['filesystems.disks.public.url' => rtrim($root, '/') . '/storage']);
             }
         }
 
-        // rate limiter
         RateLimiter::for('api-login', function (Request $request) {
             return Limit::perMinute(5)->by(strtolower((string) $request->input('email')) . '|' . $request->ip());
         });
@@ -59,7 +50,7 @@ class AppServiceProvider extends ServiceProvider
         RateLimiter::for('meeting-checkin', function (Request $request) {
             return Limit::perMinute(10)->by($request->user()?->id ?: $request->ip());
         });
-
+        
         if ($this->app->environment('testing') || $this->app->runningUnitTests()) {
             $database = config('database.connections.mysql.database');
             if ($database === 'nks_hrms') {

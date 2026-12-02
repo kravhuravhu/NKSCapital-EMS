@@ -93,7 +93,7 @@ class AuthController extends Controller
     /**
      * Step 2 of login. Verifies the OTP and issues the Sanctum token.
      */
-    public function verifyOtp(Request $request)
+public function verifyOtp(Request $request)
     {
         $validator = Validator::make($request->all(), [
             'challenge_token' => 'required|string',
@@ -109,44 +109,30 @@ class AuthController extends Controller
         }
 
         try {
-            $user = $this->otp->verify(
-                $request->challenge_token,
-                $request->code
-            );
+            $user = $this->otp->verify($request->challenge_token, $request->code);
         } catch (\RuntimeException $e) {
-            AuditService::logWarning(
-                'LOGIN_OTP_FAILED',
-                'users',
-                0,
-                [
-                    'error' => $e->getMessage(),
-                    'ip' => $request->ip(),
-                ]
-            );
+            AuditService::logWarning('LOGIN_OTP_FAILED', 'users', 0, [
+                'challenge_token' => $request->challenge_token,
+                'error' => $e->getMessage(),
+                'ip' => $request->ip(),
+            ]);
 
-            return response()->json([
-                'status' => 'error',
-                'message' => $e->getMessage(),
-            ], 422);
+            return response()->json(['status' => 'error', 'message' => $e->getMessage()], 422);
         }
 
         if (!$user->is_active) {
-            return response()->json([
-                'status' => 'error',
-                'message' => 'Account is deactivated',
-            ], 401);
+            return response()->json(['status' => 'error', 'message' => 'Account is deactivated'], 401);
         }
 
-        // Check 2FA enrollment BEFORE creating a Sanctum token.
-        if (!$this->userIsEnrolled($user)) {
+        $user->last_login_at = now();
+        $user->save();
 
+        if (!$this->userIsEnrolled($user)) {
             AuditService::log(
                 action: 'LOGIN_REQUIRES_2FA_ENROLLMENT',
                 tableName: 'users',
                 recordId: $user->id,
-                newValues: [
-                    'email' => $user->email,
-                ],
+                newValues: ['email' => $user->email],
                 logType: 'warning',
                 severity: 'warning'
             );
@@ -157,22 +143,14 @@ class AuthController extends Controller
                 'data' => [
                     'requires_enrollment' => true,
                     'user_id' => $user->id,
-                    'enrollment_url' => url('/portal/security'),
+                    'enrollment_url' => route('portal.security', [], false),
                     'user' => $this->userPayload($user),
                     'roles' => $user->getRoleNames(),
                 ],
             ], 200);
         }
 
-        // Only enrolled users receive an API token.
-        $token = $user->createToken(
-            'api-login',
-            ['*'],
-            now()->addDays(7)
-        )->plainTextToken;
-
-        $user->last_login_at = now();
-        $user->save();
+        $token = $user->createToken('api-login', ['*'], now()->addDays(7))->plainTextToken;
 
         return response()->json([
             'status' => 'success',
