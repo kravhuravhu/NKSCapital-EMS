@@ -12,6 +12,7 @@ use Laravel\Sanctum\PersonalAccessToken;
 use App\Models\AuditLog;
 use Illuminate\Support\Facades\Schema;
 use Laravel\Sanctum\TransientToken;
+use Illuminate\Support\Str;
 
 class SecurityController extends Controller
 {
@@ -137,55 +138,56 @@ class SecurityController extends Controller
     public function enableTwoFactor(Request $request)
     {
         $user = Auth::user();
-
-        // if the user already enabled it, just report status
         if ($user->two_factor_enabled) {
-            return response()->json([
-                'status'  => 'success',
-                'message' => 'Two-factor is already enabled.',
-                'data'    => [
-                    'enabled'         => true,
-                    'recovery_codes'  => null,
-                ],
-            ], 200);
+            return response()->json(['status' => 'success', 'message' => 'Two-factor is already enabled.', 'data' => ['enabled' => true]], 200);
         }
 
-        // generate secret using Google2FA
         $google2fa = new \PragmaRX\Google2FA\Google2FA();
-        $secret    = $google2fa->generateSecretKey();
+        $secret = $google2fa->generateSecretKey();
+        $codes = collect(range(1, 8))->map(fn () => Str::random(10))->all();
 
-        // generate 8 recovery codes
-        $codes = collect(range(1, 8))->map(fn () => \Illuminate\Support\Str::random(10))->all();
-
-        $user->two_factor_secret          = encrypt($secret);
-        $user->two_factor_recovery_codes  = encrypt(json_encode($codes));
-        $user->two_factor_enabled         = true;
-        $user->two_factor_confirmed_at    = now();
+        $user->two_factor_secret = encrypt($secret);
+        $user->two_factor_recovery_codes = encrypt(json_encode($codes));
+        $user->two_factor_enabled = false;
+        $user->two_factor_confirmed_at = null;
         $user->save();
 
-        $qrUrl = $google2fa->getQRCodeUrl(
-            config('app.name', 'NKS Capital'),
-            $user->email,
-            $secret
-        );
-
-        AuditService::log(
-            action: 'TWO_FACTOR_ENABLED',
-            tableName: 'users',
-            recordId: $user->id,
-            logType: 'success'
-        );
-
         return response()->json([
-            'status'  => 'success',
-            'message' => 'Two-factor enabled. Save your recovery codes.',
-            'data'    => [
-                'enabled'        => true,
-                'secret'         => $secret,
-                'qr_url'         => $qrUrl,
+            'status' => 'success',
+            'message' => 'Scan the QR code and verify a 6-digit code to enable 2FA.',
+            'data' => [
+                'enabled' => false,
+                'secret' => $secret,
+                'qr_url' => $google2fa->getQRCodeUrl(config('app.name', 'NKS Capital'), $user->email, $secret),
                 'recovery_codes' => $codes,
             ],
         ], 200);
+    }
+
+    public function verifyTwoFactor(Request $request)
+    {
+        $validator = Validator::make($request->all(), ['code' => 'required|string|size:6']);
+        if ($validator->fails()) {
+            return response()->json(['status' => 'error', 'errors' => $validator->errors()], 422);
+        }
+
+        $user = Auth::user();
+        if (!$user->two_factor_secret) {
+            return response()->json(['status' => 'error', 'message' => 'Generate a 2FA secret first.'], 422);
+        }
+
+        $google2fa = new \PragmaRX\Google2FA\Google2FA();
+        if (!$google2fa->verifyKey(decrypt($user->two_factor_secret), $request->code)) {
+            return response()->json(['status' => 'error', 'message' => 'Invalid 6-digit code.'], 422);
+        }
+
+        $user->two_factor_enabled = true;
+        $user->two_factor_confirmed_at = now();
+        $user->save();
+
+        AuditService::log(action: 'TWO_FACTOR_ENABLED', tableName: 'users', recordId: $user->id, logType: 'success');
+
+        return response()->json(['status' => 'success', 'message' => 'Two-factor authentication enabled.'], 200);
     }
 
     public function disableTwoFactor(Request $request)

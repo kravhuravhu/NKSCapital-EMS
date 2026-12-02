@@ -17,6 +17,7 @@ class LeaveCalendar extends Model
         'is_approved',
         'is_pending_proof',
         'is_unpaid_conversion',
+        'is_half_day',
     ];
 
     protected $casts = [
@@ -24,6 +25,7 @@ class LeaveCalendar extends Model
         'is_approved' => 'boolean',
         'is_pending_proof' => 'boolean',
         'is_unpaid_conversion' => 'boolean',
+        'is_half_day' => 'boolean',
     ];
 
     public function user(): BelongsTo

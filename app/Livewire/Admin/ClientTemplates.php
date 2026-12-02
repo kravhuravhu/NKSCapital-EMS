@@ -6,6 +6,7 @@ use App\Support\Api;
 use Livewire\Component;
 use Livewire\WithFileUploads;
 use App\Livewire\Concerns\HasFlashMessages;
+use Illuminate\Support\Facades\Auth;
 
 class ClientTemplates extends Component
 {
@@ -162,20 +163,9 @@ class ClientTemplates extends Component
             return;
         }
 
-        if (empty($this->updatePassword)) {
-            $this->error = 'Enter your password to confirm this upload.';
-            return;
-        }
-
-        if (!Auth::validate(['email' => auth()->user()->email, 'password' => $this->updatePassword,])) {
-            $this->error = 'Password is incorrect.';
-            return;
-        }
-
         $payload = [
             'client_id' => $this->uploadForm['client_id'],
             'template_name' => $this->uploadForm['template_name'],
-            'password' => $this->updatePassword,
         ];
 
         if (!empty($this->uploadForm['template_content'])) {
@@ -232,29 +222,60 @@ class ClientTemplates extends Component
     public function submitUpdate(): void
     {
         $this->error = null;
-        if (!$this->updateId) return;
+        $this->flash = null;
+
+        if (!$this->updateId) {
+            $this->error = 'Template not found.';
+            return;
+        }
+
+        if (trim($this->updatePassword) === '') {
+            $this->error = 'Admin password is required.';
+            return;
+        }
+
+        if (!Auth::validate([
+            'email' => auth()->user()->email,
+            'password' => $this->updatePassword,
+        ])) {
+            $this->error = 'Password is incorrect.';
+            return;
+        }
 
         $payload = array_filter(
             $this->updateForm,
             fn ($v) => $v !== '' && $v !== null
         );
 
-        $files = $this->updateFile ? ['template_file' => $this->updateFile] : [];
+        $payload['password'] = $this->updatePassword;
+
+        $files = $this->updateFile
+            ? ['template_file' => $this->updateFile]
+            : [];
 
         if (!empty($files)) {
-            $response = Api::upload('/client/template/update/' . $this->updateId, $payload, $files);
+            $response = Api::upload(
+                '/client/template/update/' . $this->updateId,
+                $payload,
+                $files
+            );
         } else {
-            $response = Api::put('/client/template/update/' . $this->updateId, $payload);
+            $response = Api::put(
+                '/client/template/update/' . $this->updateId,
+                $payload
+            );
         }
 
         if (!$response['ok']) {
             $errs = $response['errors'] ?? [];
             $first = collect($errs)->flatten()->first();
+
             $this->error = $first ?: ($response['message'] ?? 'Failed to update template.');
             return;
         }
 
         $this->flash = 'Template updated.';
+
         $this->closeUpdate();
         $this->load();
     }

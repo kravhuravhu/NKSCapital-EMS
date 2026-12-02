@@ -252,7 +252,7 @@
                                             $allocation = (float) ($row['allocation'] ?? 0);
                                             $fullName = trim(($user['first_name'] ?? '') . ' ' . ($user['last_name'] ?? ''));
                                         @endphp
-                                        <tr wire:key="mp-assign-{{ $user['id'] ?? loop.index }}">
+                                        <tr wire:key="mp-assign-{{ $user['id'] ?? $loop->index }}">
                                             <td>
                                                 <div class="mp-assign-name">{{ $fullName ?: '—' }}</div>
                                                 <div class="mp-assign-meta">

@@ -160,7 +160,7 @@
                                 </thead>
                                 <tbody>
                                     @foreach ($report['by_employee'] as $emp)
-                                        <tr wire:key="rp-emp-{{ $emp['employee']['id'] ?? loop.index }}">
+                                        <tr wire:key="rp-emp-{{ $emp['employee']['id'] ?? $loop->index }}">
                                             <td>
                                                 <div class="rp-emp-name">
                                                     {{ $emp['employee']['first_name'] ?? '' }}

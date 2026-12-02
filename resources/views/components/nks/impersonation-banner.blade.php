@@ -12,7 +12,7 @@
             <strong>Impersonating {{ $target->full_name }} ({{ ucfirst(str_replace('_', ' ', $target->role)) }})</strong>
             <span>Admin: {{ $admin->full_name }}. All actions are audited.</span>
         </div>
-        <form method="POST" action="{{ route('impersonation.stop') }}">
+        <form method="POST" action="{{ route('portal.impersonation.stop') }}">
             @csrf
             <button type="submit" class="nks-impersonation-stop">
                 <i class="fa-solid fa-xmark" aria-hidden="true"></i>

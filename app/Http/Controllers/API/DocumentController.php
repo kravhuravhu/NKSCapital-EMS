@@ -11,6 +11,7 @@ use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\Validator;
 use App\Support\RoleCheck;
+use App\Services\GeminiService;
 
 class DocumentController extends Controller
 {
@@ -69,6 +70,7 @@ class DocumentController extends Controller
             'category'   => 'required|in:HR,Compliance,Policy,Finance,Personal',
             'file'       => 'required|file|mimes:pdf,jpg,jpeg,png|max:10240',
             'is_shared'  => 'nullable|boolean',
+            'description' => 'nullable|string|max:2000',
         ]);
 
         if ($validator->fails()) {

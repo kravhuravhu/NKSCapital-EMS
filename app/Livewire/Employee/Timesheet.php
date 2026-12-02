@@ -70,20 +70,21 @@ class Timesheet extends Component
     protected function loadProjects(): void
     {
         $response = Api::get('/project/list/assigned');
+        $rows = $response['ok'] ? ($response['data']['assigned_projects'] ?? []) : [];
 
-        if ($response['ok']) {
-            // The endpoint returns flat rows (id, name, project_code, ...). Keep only projects that can take hours.
-            $this->projects = collect($response['data']['assigned_projects'] ?? [])
-                ->filter(fn ($p) => ! empty($p['id']) && ! in_array($p['status'] ?? 'active', ['on_hold', 'archived'], true))
-                ->map(fn ($p) => [
-                    'id' => $p['id'],
-                    'name' => $p['name'] ?? '',
-                    'project_code' => $p['project_code'] ?? '',
-                    'status' => $p['status'] ?? null,
-                ])
-                ->values()
-                ->all();
+        if (empty($rows) && auth()->user()->employee_type === 'ps' && auth()->user()->client_id) {
+            $clientProjects = Api::get('/project/list', ['client_id' => auth()->user()->client_id, 'per_page' => 100]);
+            $rows = $clientProjects['ok'] ? ($clientProjects['data']['data'] ?? []) : [];
         }
+
+        $this->projects = collect($rows)
+            ->filter(fn ($p) => ! empty($p['id']) && ! in_array($p['status'] ?? 'active', ['on_hold', 'archived'], true))
+            ->map(fn ($p) => [
+                'id' => $p['id'],
+                'name' => $p['name'] ?? '',
+                'project_code' => $p['project_code'] ?? '',
+                'status' => $p['status'] ?? null,
+            ])->values()->all();
     }
 
     protected function loadLeaveBalances(): void

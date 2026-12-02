@@ -29,6 +29,10 @@ class SystemConfigController extends Controller
         'timesheet.deadline_day' => 'integer',
         'timesheet.max_regular_hours' => 'decimal',
         'timesheet.max_overtime_hours' => 'decimal',
+        'timesheet.max_hours_per_day' => 'decimal',
+        'timesheet.allow_future_entries' => 'boolean',
+        'timesheet.submission_deadline_day' => 'integer',
+        'timesheet.close_after_days' => 'integer',
         // payroll
         'payroll.default_hourly_rate' => 'decimal',
         'payroll.overtime_multiplier' => 'decimal',

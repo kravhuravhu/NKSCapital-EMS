@@ -406,6 +406,20 @@ class PSTimesheetController extends Controller
 
         try {
             $name = e($user->full_name);
+
+            $allowedEmails = ClientManager::where('client_id', $user->client_id)->pluck('email')
+                ->push($user->client?->primary_contact_email)
+                ->filter()
+                ->map(fn ($e) => strtolower(trim($e)))
+                ->unique();
+
+            if ($allowedEmails->isNotEmpty() && !$allowedEmails->contains(strtolower(trim($request->client_manager_email)))) {
+                return response()->json([
+                    'status' => 'error',
+                    'message' => 'Select a registered client manager email for your assigned client.',
+                ], 422);
+            }
+
             Mail::html(
                 "<p>Hello,</p><p>Please find attached the signed timesheet for {$name} for {$month}.</p><p>Sent from the NKS Capital Employee Management System on behalf of {$name}.</p>",
                 function ($mail) use ($request, $user, $month, $signedPath) {

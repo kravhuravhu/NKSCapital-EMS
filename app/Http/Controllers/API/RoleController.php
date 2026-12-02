@@ -10,6 +10,7 @@ use Spatie\Permission\Models\Permission;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Facades\Hash;
 use App\Services\AuditService;
+use Illuminate\Support\Facades\Auth;
 
 class RoleController extends Controller
 {

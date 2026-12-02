@@ -137,7 +137,7 @@
                     </thead>
                     <tbody>
                         @foreach ($preview as $row)
-                            <tr wire:key="px-{{ $row['employee_number'] ?? loop.index }}">
+                            <tr wire:key="px-{{ $row['employee_number'] ?? $loop->index }}">
                                 <td>
                                     <div class="px-emp-name">{{ $row['employee_name'] ?? '—' }}</div>
                                     <div class="px-emp-number">{{ $row['employee_number'] ?? '' }}</div>

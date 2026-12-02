@@ -289,10 +289,6 @@
                         @endif
                     </div>
                 </div>
-                <div class="nks-field">
-                    <label class="nks-label">Admin password <span class="nks-required">*</span></label>
-                    <input type="password" wire:model="updatePassword" class="nks-input" autocomplete="current-password">
-                </div>
                 <footer class="nks-modal-foot">
                     <button type="button" wire:click="closeView" class="nks-btn nks-btn--outline">Close</button>
                     <button type="button" wire:click="openEdit({{ $viewClient['id'] }})" class="nks-btn nks-btn--primary">
@@ -500,6 +496,10 @@
                         <input type="checkbox" wire:model="managerForm.is_primary">
                         <span>Set as primary contact</span>
                     </label>
+                    <div class="nks-field">
+                        <label class="nks-label">Your password <span class="nks-required">*</span></label>
+                        <input type="password" wire:model="managerPassword" class="nks-input" autocomplete="current-password">
+                    </div>
                 </div>
                 <footer class="nks-modal-foot">
                     <button type="button" wire:click="closeAddManager" class="nks-btn nks-btn--outline">Cancel</button>

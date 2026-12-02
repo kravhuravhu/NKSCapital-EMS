@@ -58,29 +58,32 @@ class TimesheetLeaveService
     /** Entries that put hours on a leave day. */
     public function conflicts(User $user, array $entries): array
     {
-        $dates = collect($entries)
-            ->filter(fn ($e) => (float) ($e['hours_worked'] ?? 0) > 0)
-            ->pluck('work_date')
-            ->filter()
-            ->map(fn ($d) => Carbon::parse($d)->toDateString())
-            ->unique()
-            ->values();
+        $hoursByDate = collect($entries)
+            ->filter(fn ($e) => (float) ($e['hours_worked'] ?? 0) > 0 && !empty($e['work_date']))
+            ->groupBy(fn ($e) => Carbon::parse($e['work_date'])->toDateString())
+            ->map(fn ($rows) => $rows->sum(fn ($r) => (float) $r['hours_worked']));
 
-        if ($dates->isEmpty()) {
+        if ($hoursByDate->isEmpty()) {
             return [];
         }
 
         return LeaveCalendar::where('user_id', $user->id)
-            ->whereIn('leave_date', $dates->all())
+            ->whereIn('leave_date', $hoursByDate->keys()->all())
             ->blocking()
             ->orderBy('leave_date')
             ->get()
+            ->filter(function ($row) use ($hoursByDate) {
+                $logged = (float) ($hoursByDate[$row->leave_date->format('Y-m-d')] ?? 0);
+                return $row->is_half_day ? ($logged > 4.0) : ($logged > 0);
+            })
             ->map(fn ($row) => [
                 'date' => $row->leave_date->format('Y-m-d'),
                 'leave_type' => $row->leave_type,
+                'is_half_day' => (bool) $row->is_half_day,
                 'is_pending_proof' => (bool) $row->is_pending_proof,
                 'is_unpaid_conversion' => (bool) $row->is_unpaid_conversion,
             ])
+            ->values()
             ->all();
     }
 

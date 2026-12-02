@@ -10,6 +10,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Facades\Auth;
 use App\Support\RoleCheck;
+use App\Services\AuditService;
 
 class EmployeeTypeController extends Controller
 {

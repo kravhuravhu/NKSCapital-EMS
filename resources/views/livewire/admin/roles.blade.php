@@ -62,11 +62,6 @@
                             </div>
                         </div>
 
-                        <div class="nks-field">
-                            <label class="nks-label">Admin password <span class="nks-required">*</span></label>
-                            <input type="password" wire:model="updatePassword" class="nks-input" autocomplete="current-password">
-                        </div>
-
                         <footer class="rl-card-foot">
                             <button type="button" wire:click="openPermissions({{ $role['id'] }})"
                                     class="nks-btn nks-btn--outline nks-btn--sm">
@@ -177,6 +172,10 @@
                         Any users assigned to this role will lose its permissions immediately.
                     </p>
                 </div>
+                <div class="nks-field">
+                    <label class="nks-label">Your password <span class="nks-required">*</span></label>
+                    <input type="password" wire:model="deletePassword" class="nks-input" autocomplete="current-password">
+                </div>
                 <footer class="rl-modal-foot">
                     <button type="button" wire:click="closeDelete" class="nks-btn nks-btn--outline">
                         Cancel
@@ -229,6 +228,10 @@
                             @endforeach
                         </div>
                     @endif
+                    <div class="nks-field">
+                        <label class="nks-label">Your password <span class="nks-required">*</span></label>
+                        <input type="password" wire:model="permPassword" class="nks-input" autocomplete="current-password">
+                    </div>
                 </div>
                 <footer class="rl-modal-foot">
                     <button type="button" wire:click="closePermissions" class="nks-btn nks-btn--outline">

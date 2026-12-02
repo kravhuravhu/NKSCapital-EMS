@@ -5,6 +5,7 @@ use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Schedule;
 use App\Models\LoginOtp;
 use App\Services\QrLoginService;
+use App\Services\LeaveAccrualService;
 
 Artisan::command('inspire', function () {
     $this->comment(Inspiring::quote());
@@ -37,6 +38,10 @@ Schedule::command('deploy:check')->dailyAt('05:00');
 Schedule::command('launch:check')->dailyAt('04:00');
 
 Schedule::command('smoke:roles')->everySixHours();
+
+Schedule::call(function () {
+    app(LeaveAccrualService::class)->yearEnd(now()->subYear()->year, true);
+})->yearlyOn(1, 1, '02:00')->name('leave-year-end')->withoutOverlapping();
 
 // login OTP cleanup
 Schedule::call(fn () => app(QrLoginService::class)->expireStale())->everyMinute();

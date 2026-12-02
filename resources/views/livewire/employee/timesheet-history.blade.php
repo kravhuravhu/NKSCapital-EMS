@@ -98,7 +98,7 @@
                     <i class="fa-solid fa-inbox"></i>
                     <p>
                         @if ($statusFilter !== '')
-                            No {{ $statusLabel($statusFilter) }} timesheets found.
+                            No {{ $this->statusLabel($statusFilter) }} timesheets found.
                         @else
                             You have not submitted any timesheets yet.
                         @endif

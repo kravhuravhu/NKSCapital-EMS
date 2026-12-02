@@ -307,7 +307,7 @@ class ProjectController extends Controller
         // Update user's project_id if not set
         $user = User::find($request->user_id);
 
-        if ($user && !$user->project_id) {
+        if ($user && $user->employee_type !== 'ps' && !$user->project_id) {
             $user->project_id = $project->id;
             $user->employee_type = 'pr';
             $user->save();
@@ -708,18 +708,27 @@ class ProjectController extends Controller
     {
         $project = Project::findOrFail($id);
 
-        // Get hours by employee
-        $hoursByEmployee = TimesheetDetail::where('project_id', $id)
-            ->selectRaw('user_id, SUM(hours_worked) as total_hours')
-            ->groupBy('user_id')
-            ->with('user:id,first_name,last_name,employee_number')
+        $details = TimesheetDetail::where('project_id', $id)
+            ->where('entry_type', 'work')
+            ->with('timesheetParent.user:id,first_name,last_name,employee_number')
             ->get();
 
-        // Get total hours
-        $totalHours = TimesheetDetail::where('project_id', $id)->sum('hours_worked');
+        $hoursByEmployee = $details
+            ->filter(fn ($d) => $d->timesheetParent?->user)
+            ->groupBy(fn ($d) => $d->timesheetParent->user_id)
+            ->map(function ($rows) {
+                $u = $rows->first()->timesheetParent->user;
+                return [
+                    'user_id' => $u->id,
+                    'total_hours' => round((float) $rows->sum('hours_worked'), 2),
+                    'user' => $u,
+                ];
+            })->values();
 
-        // Get hours by month
+        $totalHours = (float) $details->sum('hours_worked');
+
         $hoursByMonth = TimesheetDetail::where('project_id', $id)
+            ->where('entry_type', 'work')
             ->selectRaw('DATE_FORMAT(work_date, "%Y-%m") as month, SUM(hours_worked) as total_hours')
             ->groupBy('month')
             ->orderBy('month', 'desc')
@@ -732,12 +741,12 @@ class ProjectController extends Controller
                 'project' => $project->only(['id', 'name', 'project_code', 'budgeted_hours']),
                 'total_hours_logged' => $totalHours,
                 'remaining_hours' => $project->budgeted_hours - $totalHours,
-                'utilization_percentage' => $project->budgeted_hours > 0 
-                    ? round(($totalHours / $project->budgeted_hours) * 100, 2) 
+                'utilization_percentage' => $project->budgeted_hours > 0
+                    ? round(($totalHours / $project->budgeted_hours) * 100, 2)
                     : 0,
                 'hours_by_employee' => $hoursByEmployee,
                 'hours_by_month' => $hoursByMonth,
-            ]
+            ],
         ], 200);
     }
 }

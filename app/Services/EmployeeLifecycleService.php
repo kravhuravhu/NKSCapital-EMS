@@ -133,11 +133,11 @@ class EmployeeLifecycleService
     /**
      * @return array{ok: bool, status: int, message: string, data?: array, needs?: array}
      */
-    public function offboard(User $employee, Carbon $lastDay, User $actor, ?int $replacementId = null, bool $assetsAcknowledged = false, ?string $reason = null): array
-    {
+    public function offboard(User $employee, Carbon $lastDay, User $actor, ?int $replacementId = null, bool $assetsAcknowledged = false, ?string $reason = null): array {
         $lastDay = $lastDay->copy()->startOfDay();
 
-        $fail = fn (string $message, int $status = 422, array $extra = []) => array_merge(['ok' => false, 'status' => $status, 'message' => $message], $extra);
+        $fail = fn (string $message, int $status = 422, array $extra = []) =>
+            array_merge(['ok' => false, 'status' => $status, 'message' => $message], $extra);
 
         if ($employee->id === $actor->id) {
             return $fail('You cannot deactivate your own account.');
@@ -151,7 +151,11 @@ class EmployeeLifecycleService
             return $fail('Only a super admin can deactivate an administrator.', 403);
         }
 
-        if (RoleCheck::has($employee, ['super_admin']) && User::role('super_admin')->where('is_active', true)->where('id', '!=', $employee->id)->count() === 0) {
+        if (
+            RoleCheck::has($employee, ['super_admin']) &&
+            User::role('super_admin')->where('is_active', true)
+                ->where('id', '!=', $employee->id)->count() === 0
+        ) {
             return $fail('This is the only active super admin. Appoint another before deactivating them.');
         }
 
@@ -171,12 +175,19 @@ class EmployeeLifecycleService
         }
 
         if ($needs && ! $replacementId) {
-            return $fail('Choose a replacement manager first: ' . implode(' and ', $needs) . '.', 422, ['needs' => $needs]);
+            return $fail(
+                'Choose a replacement manager first: ' . implode(' and ', $needs) . '.',
+                422,
+                ['needs' => $needs]
+            );
         }
 
         if ($replacementId) {
             $replacement = User::find($replacementId);
-            $problem = $replacement && $replacement->id === $employee->id ? 'The replacement cannot be the person leaving.' : $this->managerProblem($replacementId, $employee);
+
+            $problem = $replacement && $replacement->id === $employee->id
+                ? 'The replacement cannot be the person leaving.'
+                : $this->managerProblem($replacementId, $employee);
 
             if ($problem) {
                 return $fail($problem);
@@ -184,47 +195,94 @@ class EmployeeLifecycleService
         }
 
         if ($preview['assets_outstanding'] && ! $assetsAcknowledged) {
-            $names = collect($preview['assets_outstanding'])->pluck('name')->take(5)->implode(', ');
+            $names = collect($preview['assets_outstanding'])
+                ->pluck('name')->take(5)->implode(', ');
 
-            return $fail("Assets are still assigned ({$names}). Recover them first, or confirm you will follow up.", 422, ['needs' => ['assets']]);
+            return $fail(
+                "Assets are still assigned ({$names}). Recover them first, or confirm you will follow up.",
+                422,
+                ['needs' => ['assets']]
+            );
         }
 
-        $summary = DB::transaction(function () use ($employee, $lastDay, $actor, $replacementId, $reason, $preview) {
-            $moved = ['reports' => 0, 'projects' => 0, 'approvals' => 0, 'leave_cancelled' => 0, 'delegations' => 0, 'assignments_ended' => 0];
+        // Determine whether the employee is leaving immediately.
+        $finalisedNow = $lastDay->lte(now()->startOfDay());
 
-            if ($replacementId) {
-                $moved['reports'] = User::where('manager_id', $employee->id)->update(['manager_id' => $replacementId]);
-                $moved['projects'] = Project::where('project_manager_id', $employee->id)->whereIn('status', ['planning', 'active', 'on_hold'])->update(['project_manager_id' => $replacementId]);
-                $moved['approvals'] += PRTimesheet::where('status', 'pending_l1')->where('level1_approver_id', $employee->id)->update(['level1_approver_id' => $replacementId]);
-            }
+        $summary = DB::transaction(function () use (
+            $employee,
+            $lastDay,
+            $actor,
+            $replacementId,
+            $reason,
+            $finalisedNow
+        ) {
+            $moved = [
+                'reports' => 0,
+                'projects' => 0,
+                'approvals' => 0,
+                'leave_cancelled' => 0,
+                'delegations' => 0,
+                'assignments_ended' => 0,
+            ];
 
-            // Level 2 goes to the next director-level person, never the one leaving
-            $l2 = User::whereIn('role', ['operational_manager', 'director'])->where('is_active', true)->where('id', '!=', $employee->id)
-                ->orderByRaw("role = 'operational_manager' desc")->first();
+            // Save replacement manager for the eventual handover.
+            $employee->replacement_manager_id = $replacementId;
 
-            if ($l2) {
-                $moved['approvals'] += PRTimesheet::where('status', 'pending_l2')->where('level2_approver_id', $employee->id)->update(['level2_approver_id' => $l2->id]);
-            }
-
-            $moved['delegations'] = ApprovalDelegation::where('is_active', true)
-                ->where(fn ($q) => $q->where('original_approver_id', $employee->id)->orWhere('delegate_id', $employee->id))
-                ->update(['is_active' => false]);
-
+            // Cancel future leave.
             $moved['leave_cancelled'] = $this->cancelFutureLeave($employee, $lastDay);
 
+            // End project assignments on the last working day.
             $moved['assignments_ended'] = ProjectAssignment::where('user_id', $employee->id)
-                ->where(fn ($q) => $q->whereNull('end_date')->orWhereDate('end_date', '>', $lastDay->toDateString()))
+                ->where(fn ($q) => $q->whereNull('end_date')
+                    ->orWhereDate('end_date', '>', $lastDay->toDateString()))
                 ->update(['end_date' => $lastDay->toDateString()]);
 
             $employee->termination_date = $lastDay->toDateString();
             $employee->save();
+
+            // Only perform handover immediately when the employee is leaving now.
+            if ($finalisedNow) {
+
+                if ($replacementId) {
+                    // Transfer direct reports.
+                    $moved['reports'] = User::where('manager_id', $employee->id)
+                        ->update(['manager_id' => $replacementId]);
+
+                    // Transfer managed projects.
+                    $moved['projects'] = Project::where('project_manager_id', $employee->id)
+                        ->whereIn('status', ['planning', 'active', 'on_hold'])
+                        ->update(['project_manager_id' => $replacementId]);
+
+                    // Transfer L1 approvals, excluding replacement's own timesheets.
+                    $moved['approvals'] += PRTimesheet::where('status', 'pending_l1')
+                        ->where('level1_approver_id', $employee->id)
+                        ->where('user_id', '!=', $replacementId)
+                        ->update(['level1_approver_id' => $replacementId]);
+                }
+
+                // Release L2 approvals to the shared approval pool.
+                $moved['approvals'] += PRTimesheet::where('status', 'pending_l2')
+                    ->where('level2_approver_id', $employee->id)
+                    ->update(['level2_approver_id' => null]);
+
+                // Disable delegations involving the departing employee.
+                $moved['delegations'] = ApprovalDelegation::where('is_active', true)
+                    ->where(fn ($q) => $q->where('original_approver_id', $employee->id)
+                        ->orWhere('delegate_id', $employee->id))
+                    ->update(['is_active' => false]);
+            }
 
             AuditService::log(
                 action: 'EMPLOYEE_OFFBOARDED',
                 tableName: 'users',
                 recordId: $employee->id,
                 oldValues: ['is_active' => true],
-                newValues: ['last_day' => $lastDay->toDateString(), 'replacement_id' => $replacementId, 'reason' => $reason, 'moved' => $moved],
+                newValues: [
+                    'last_day' => $lastDay->toDateString(),
+                    'replacement_id' => $replacementId,
+                    'reason' => $reason,
+                    'moved' => $moved,
+                ],
                 userId: $actor->id,
                 logType: 'success'
             );
@@ -239,7 +297,10 @@ class EmployeeLifecycleService
                 'user_id' => $replacementId,
                 'type' => 'EMPLOYEE_HANDOVER',
                 'title' => 'Team handover',
-                'message' => "{$name} is leaving on {$lastDay->format('d M Y')}. {$summary['reports']} direct report(s), {$summary['projects']} project(s) and {$summary['approvals']} pending approval(s) were moved to you.",
+                'message' => "{$name} is leaving on {$lastDay->format('d M Y')}. "
+                    . "{$summary['reports']} direct report(s), "
+                    . "{$summary['projects']} project(s) and "
+                    . "{$summary['approvals']} pending approval(s) were moved to you.",
             ]);
         }
 
@@ -252,8 +313,7 @@ class EmployeeLifecycleService
             ]);
         }
 
-        $finalisedNow = $lastDay->lte(now()->startOfDay());
-
+        // Finalise immediately if the last working day has arrived.
         if ($finalisedNow) {
             $this->finalize($employee->fresh());
         }
@@ -261,8 +321,16 @@ class EmployeeLifecycleService
         return [
             'ok' => true,
             'status' => 200,
-            'message' => $finalisedNow ? 'Employee deactivated.' : 'Offboarding scheduled. The account is switched off after ' . $lastDay->format('d M Y') . '.',
-            'data' => ['id' => $employee->id, 'name' => $name, 'last_day' => $lastDay->toDateString(), 'deactivated' => $finalisedNow, 'moved' => $summary],
+            'message' => $finalisedNow
+                ? 'Employee deactivated.'
+                : 'Offboarding scheduled. The account is switched off after ' . $lastDay->format('d M Y') . '.',
+            'data' => [
+                'id' => $employee->id,
+                'name' => $name,
+                'last_day' => $lastDay->toDateString(),
+                'deactivated' => $finalisedNow,
+                'moved' => $summary,
+            ],
         ];
     }
 
@@ -308,26 +376,68 @@ class EmployeeLifecycleService
     /** Switch the account off: no sign-in, no live sessions or tokens, contracts closed. */
     public function finalize(User $employee, ?string $reason = null): void
     {
-        $employee->is_active = false;
-        $employee->save();
+        DB::transaction(function () use ($employee, $reason) {
 
-        $employee->tokens()->delete();
+            $replacementId = $employee->replacement_manager_id;
 
-        try {
-            DB::table('sessions')->where('user_id', $employee->id)->delete();
-        } catch (\Throwable $e) {
-            // sessions are not stored in the database on this install
-        }
+            // Complete the delayed handover.
+            if ($replacementId) {
+                User::where('manager_id', $employee->id)
+                    ->update(['manager_id' => $replacementId]);
 
-        Contract::where('user_id', $employee->id)->whereIn('status', ['active', 'pending_signature', 'draft'])->update([
-            'status' => 'terminated',
-            'terminated_at' => now(),
-            'termination_reason' => $reason ?: 'Employment ended',
-        ]);
+                Project::where('project_manager_id', $employee->id)
+                    ->whereIn('status', ['planning', 'active', 'on_hold'])
+                    ->update(['project_manager_id' => $replacementId]);
 
-        ProjectAssignment::where('user_id', $employee->id)->where('is_active', true)->update(['is_active' => false]);
+                PRTimesheet::where('status', 'pending_l1')
+                    ->where('level1_approver_id', $employee->id)
+                    ->where('user_id', '!=', $replacementId)
+                    ->update(['level1_approver_id' => $replacementId]);
+            }
 
-        app(AssetService::class)->flagFormerEmployeeAssets($employee);
+            // Release L2 approvals to shared pool.
+            PRTimesheet::where('status', 'pending_l2')
+                ->where('level2_approver_id', $employee->id)
+                ->update(['level2_approver_id' => null]);
+
+            // Disable delegations.
+            ApprovalDelegation::where('is_active', true)
+                ->where(fn ($q) => $q->where('original_approver_id', $employee->id)
+                    ->orWhere('delegate_id', $employee->id))
+                ->update(['is_active' => false]);
+
+            // Deactivate employee.
+            $employee->is_active = false;
+            $employee->save();
+
+            // Revoke API tokens.
+            $employee->tokens()->delete();
+
+            try {
+                DB::table('sessions')
+                    ->where('user_id', $employee->id)
+                    ->delete();
+            } catch (\Throwable $e) {
+                // Sessions are not stored in the database on this install.
+            }
+
+            // Terminate contracts.
+            Contract::where('user_id', $employee->id)
+                ->whereIn('status', ['active', 'pending_signature', 'draft'])
+                ->update([
+                    'status' => 'terminated',
+                    'terminated_at' => now(),
+                    'termination_reason' => $reason ?: 'Employment ended',
+                ]);
+
+            // Deactivate project assignments.
+            ProjectAssignment::where('user_id', $employee->id)
+                ->where('is_active', true)
+                ->update(['is_active' => false]);
+
+            // Flag former employee assets.
+            app(AssetService::class)->flagFormerEmployeeAssets($employee);
+        });
     }
 
     /** Daily: finalise everyone whose last working day has passed. */

@@ -116,7 +116,7 @@ class Contract extends Model
     {
         return $this->isActive()
             && $this->expiry_date
-            && $this->expiry_date->isPast();
+            && $this->expiry_date->copy()->endOfDay()->isPast();
     }
 
     public function daysUntilExpiry(): ?int

@@ -141,7 +141,9 @@ Route::prefix('v1')->middleware(['auth:sanctum'])->group(function () {
         Route::get('manager/list/{clientId}', [ClientController::class, 'listClientManagers'])->whereNumber('clientId');
         Route::get('template/list', [ClientController::class, 'listTemplates']);
         Route::post('template/upload', [ClientController::class, 'uploadClientTemplate']);
+        // Template update: PUT for normal updates, POST for multipart file uploads
         Route::put('template/update/{id}', [ClientController::class, 'updateClientTemplate'])->whereNumber('id');
+        Route::post('template/update/{id}', [ClientController::class, 'updateClientTemplate'])->whereNumber('id');
         Route::get('template/{clientId}', [ClientController::class, 'getClientTemplate'])->whereNumber('clientId');
     });
 
@@ -149,16 +151,16 @@ Route::prefix('v1')->middleware(['auth:sanctum'])->group(function () {
     Route::prefix('project')->group(function () {
         Route::get('list', [ProjectController::class, 'listProjects']);
         Route::get('list/assigned', [ProjectController::class, 'listAssignedProjects']);
-        Route::get('{id}', [ProjectController::class, 'getProject']);
-        Route::get('hours/{id}', [ProjectController::class, 'getProjectHours']);
+        Route::get('requests', [ProjectController::class, 'listRequests']);
+        Route::post('request-change', [ProjectController::class, 'requestChange']);
+        Route::get('hours/{id}', [ProjectController::class, 'getProjectHours'])->whereNumber('id');
+        Route::get('{id}', [ProjectController::class, 'getProject'])->whereNumber('id');
         Route::post('create', [ProjectController::class, 'createProject']);
-        Route::put('update/{id}', [ProjectController::class, 'updateProject']);
-        Route::post('archive/{id}', [ProjectController::class, 'archiveProject']);
+        Route::put('update/{id}', [ProjectController::class, 'updateProject'])->whereNumber('id');
+        Route::post('archive/{id}', [ProjectController::class, 'archiveProject'])->whereNumber('id');
         Route::post('assign-employee', [ProjectController::class, 'assignEmployee']);
         Route::post('remove-employee', [ProjectController::class, 'removeEmployee']);
         Route::post('assign-manager', [ProjectController::class, 'assignProjectManager']);
-        Route::post('request-change', [ProjectController::class, 'requestChange']);
-        Route::get('requests', [ProjectController::class, 'listRequests']);
     });
 
     // ========================================
@@ -211,9 +213,9 @@ Route::prefix('v1')->middleware(['auth:sanctum'])->group(function () {
         Route::get('pr/export/payroll', [TimesheetReportController::class, 'exportPayroll']);
         Route::get('pr/report/monthly', [TimesheetReportController::class, 'monthlyReport']);
         
-        // History (Admin/Director view)
-        Route::get('ps/history', [TimesheetReportController::class, 'psHistory']);
-        Route::get('pr/history', [TimesheetReportController::class, 'prHistory']);
+        // History (Manager/Director/Admin)
+        Route::get('report/ps-history', [TimesheetReportController::class, 'psHistory']);
+        Route::get('report/pr-history', [TimesheetReportController::class, 'prHistory']);
         
         // Reports
         Route::get('report/compliance', [TimesheetReportController::class, 'complianceReport']);
@@ -274,15 +276,13 @@ Route::prefix('v1')->middleware(['auth:sanctum'])->group(function () {
     });
 
     // Leave Configuration (Super Admin & Director ONLY)
-    Route::prefix('admin/leave-config')
-        ->middleware(['role:super_admin,director'])
-        ->group(function () {
-            Route::get('', [LeaveConfigController::class, 'index']);
-            Route::put('update', [LeaveConfigController::class, 'update']);
-            Route::post('accrual-rate', [LeaveConfigController::class, 'updateAccrualRate']);
-            Route::put('entitlements', [LeaveConfigController::class, 'updateEntitlements']);
-            Route::post('reset-employee/{userId}', [LeaveConfigController::class, 'resetEmployee']);
-        });
+    Route::prefix('admin/leave-config')->group(function () {
+        Route::get('', [LeaveConfigController::class, 'index'])->middleware('role:super_admin,director,admin,manager');
+        Route::put('update', [LeaveConfigController::class, 'update'])->middleware('role:super_admin,director,admin');
+        Route::post('reset-employee/{userId}', [LeaveConfigController::class, 'resetEmployee'])->middleware('role:super_admin,director,admin,manager');
+        Route::post('accrual-rate', [LeaveConfigController::class, 'updateAccrualRate'])->middleware('role:super_admin,director');
+        Route::put('entitlements', [LeaveConfigController::class, 'updateEntitlements'])->middleware('role:super_admin,director');
+    });
 
     // ========================================
     // M7: Asset Tracking
@@ -514,11 +514,9 @@ Route::prefix('v1')->middleware(['auth:sanctum'])->group(function () {
         Route::get('activity', [SecurityController::class, 'activity']);
         Route::post('password/change', [SecurityController::class, 'changePassword']);
         Route::post('2fa/enable', [SecurityController::class, 'enableTwoFactor']);
-        Route::post('2fa/disable', [SecurityController::class, 'disableTwoFactor']);
+        Route::post('2fa/verify', [SecurityController::class, 'verifyTwoFactor']);
+        Route::post('2 fa/disable', [SecurityController::class, 'disableTwoFactor']);
     });
-
-    // Payroll webhook (external system) - no auth, separate group
-    Route::middleware('throttle:api-payroll-webhook')->post('/v1/integrations/payroll/webhook', [IntegrationController::class, 'payrollWebhook']);
 
     Route::prefix('leave/reasons')->group(function () {
         Route::get('{type}', [LeaveReasonsController::class, 'forType']);
@@ -583,3 +581,9 @@ Route::prefix('v1')->middleware(['auth:sanctum'])->group(function () {
             Route::post('permissions/assign', [RoleController::class, 'assignPermission']);
         });
 });
+
+// Payroll webhook (external system) - no auth, separate group
+Route::prefix('v1')->group(function () {
+    Route::middleware('throttle:api-payroll-webhook')
+        ->post('integrations/payroll/webhook', [IntegrationController::class, 'payrollWebhook']);
+}); 

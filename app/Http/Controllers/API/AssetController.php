@@ -211,9 +211,8 @@ class AssetController extends Controller
 
     /**
      * GET /api/v1/asset/track
-     * Returns assets with optional status filter and custody history.
-     * The default status is "all" so callers that want loaned only pass
-     * status=loaned explicitly.
+     * Returns assets with optional status filter, personal asset filter
+     * and custody history.
      */
     public function track(Request $request)
     {
@@ -223,6 +222,7 @@ class AssetController extends Controller
             'status' => 'nullable|string|max:255',
             'search' => 'nullable|string|max:255',
             'with_history' => 'nullable|boolean',
+            'mine' => 'nullable|boolean',
         ]);
 
         if ($validator->fails()) {
@@ -234,11 +234,18 @@ class AssetController extends Controller
         }
 
         $allowedStatuses = [
-            'loaned', 'available', 'maintenance', 'retired',
-            'lost', 'damaged', 'pending_return', 'repair_requested',
+            'loaned',
+            'available',
+            'maintenance',
+            'retired',
+            'lost',
+            'damaged',
+            'pending_return',
+            'repair_requested',
         ];
 
         $statusInput = (string) $request->input('status', 'all');
+
         $requestedStatuses = array_values(array_filter(
             array_map('trim', explode(',', $statusInput)),
             fn ($s) => $s !== ''
@@ -248,7 +255,10 @@ class AssetController extends Controller
             $requestedStatuses = ['all'];
         }
 
-        $invalid = array_diff($requestedStatuses, array_merge(['all'], $allowedStatuses));
+        $invalid = array_diff(
+            $requestedStatuses,
+            array_merge(['all'], $allowedStatuses)
+        );
 
         if (!empty($invalid)) {
             return response()->json([
@@ -259,6 +269,7 @@ class AssetController extends Controller
 
         $isAll = in_array('all', $requestedStatuses, true);
         $withHistory = $request->boolean('with_history');
+        $mine = $request->boolean('mine');
 
         $query = Asset::with([
             'currentAssignee:id,first_name,last_name,employee_number,email,department',
@@ -271,82 +282,107 @@ class AssetController extends Controller
             ]);
         }
 
+        // Apply status filtering.
         if (!$isAll) {
             $query->whereIn('status', $requestedStatuses);
         }
 
-        $isPrivileged = \App\Support\RoleCheck::has($user, ['admin', 'super_admin', 'manager', 'director', 'operational_manager']);
-
-        if (!$isPrivileged) {
-            // Employees see assets they currently hold, plus assets they have
-            // ever held. A pure "current_assignee_id = me" clause would hide
-            // their history tab.
+        // Personal asset filtering takes priority over privileged roles.
+        if ($mine) {
             $query->where(function ($q) use ($user) {
                 $q->where('current_assignee_id', $user->id)
-                  ->orWhereHas('custodyHistory', function ($qq) use ($user) {
-                      $qq->where('assigned_to_id', $user->id);
-                  });
+                ->orWhereHas('custodyHistory', function ($qq) use ($user) {
+                    $qq->where('assigned_to_id', $user->id);
+                });
             });
+        } else {
+            // Normal access permissions.
+            $isPrivileged = \App\Support\RoleCheck::has($user, [
+                'admin',
+                'super_admin',
+                'manager',
+                'director',
+                'operational_manager',
+            ]);
+
+            if (!$isPrivileged) {
+                $query->where(function ($q) use ($user) {
+                    $q->where('current_assignee_id', $user->id)
+                    ->orWhereHas('custodyHistory', function ($qq) use ($user) {
+                        $qq->where('assigned_to_id', $user->id);
+                    });
+                });
+            }
         }
 
+        // Search filtering.
         if ($request->filled('search')) {
             $s = $request->search;
+
             $query->where(function ($q) use ($s) {
                 $q->where('asset_tag', 'like', "%{$s}%")
-                  ->orWhere('serial_number', 'like', "%{$s}%")
-                  ->orWhere('model', 'like', "%{$s}%")
-                  ->orWhereHas('currentAssignee', function ($qq) use ($s) {
-                      $qq->where('first_name', 'like', "%{$s}%")
-                         ->orWhere('last_name', 'like', "%{$s}%")
-                         ->orWhere('employee_number', 'like', "%{$s}%");
-                  });
+                ->orWhere('serial_number', 'like', "%{$s}%")
+                ->orWhere('model', 'like', "%{$s}%")
+                ->orWhereHas('currentAssignee', function ($qq) use ($s) {
+                    $qq->where('first_name', 'like', "%{$s}%")
+                        ->orWhere('last_name', 'like', "%{$s}%")
+                        ->orWhere('employee_number', 'like', "%{$s}%");
+                });
             });
         }
 
-        $rows = $query->orderByDesc('created_at')->get()->map(function ($asset) use ($withHistory) {
-            $days = $asset->daysOverdue();
+        $rows = $query->orderByDesc('created_at')
+            ->get()
+            ->map(function ($asset) use ($withHistory) {
+                $days = $asset->daysOverdue();
 
-            $row = [
-                'id' => $asset->id,
-                'asset_tag' => $asset->asset_tag,
-                'model' => $asset->model,
-                'serial_number' => $asset->serial_number,
-                'manufacturer' => $asset->manufacturer,
-                'condition' => $asset->condition,
-                'status' => $asset->status,
-                'current_assignee' => $asset->currentAssignee,
-                'expected_return_date' => $asset->activeLoan->first()?->expected_return_date?->toDateString(),
-                'days_overdue' => $days > 0 ? $days : 0,
-                'is_overdue' => $days > 0,
-                'overdue_notification_level' => $asset->overdue_notification_level,
-            ];
+                $row = [
+                    'id' => $asset->id,
+                    'asset_tag' => $asset->asset_tag,
+                    'model' => $asset->model,
+                    'serial_number' => $asset->serial_number,
+                    'manufacturer' => $asset->manufacturer,
+                    'condition' => $asset->condition,
+                    'status' => $asset->status,
+                    'current_assignee' => $asset->currentAssignee,
+                    'expected_return_date' => $asset->activeLoan
+                        ->first()?->expected_return_date?->toDateString(),
+                    'days_overdue' => $days > 0 ? $days : 0,
+                    'is_overdue' => $days > 0,
+                    'overdue_notification_level' => $asset->overdue_notification_level,
+                ];
 
-            if ($withHistory) {
-                $row['custody_history'] = $asset->custodyHistory->map(function ($h) {
-                    return [
-                        'id' => $h->id,
-                        'checkout_date' => $h->checkout_date?->toDateString(),
-                        'expected_return_date' => $h->expected_return_date?->toDateString(),
-                        'actual_return_date' => $h->actual_return_date?->toDateString(),
-                        'checkout_condition' => $h->checkout_condition,
-                        'return_condition' => $h->return_condition,
-                        'assigned_to' => $h->assignedTo?->only([
-                            'id', 'first_name', 'last_name', 'employee_number',
-                        ]),
-                    ];
-                })->toArray();
-            }
+                if ($withHistory) {
+                    $row['custody_history'] = $asset->custodyHistory
+                        ->map(function ($h) {
+                            return [
+                                'id' => $h->id,
+                                'checkout_date' => $h->checkout_date?->toDateString(),
+                                'expected_return_date' => $h->expected_return_date?->toDateString(),
+                                'actual_return_date' => $h->actual_return_date?->toDateString(),
+                                'checkout_condition' => $h->checkout_condition,
+                                'return_condition' => $h->return_condition,
+                                'assigned_to' => $h->assignedTo?->only([
+                                    'id',
+                                    'first_name',
+                                    'last_name',
+                                    'employee_number',
+                                ]),
+                            ];
+                        })
+                        ->toArray();
+                }
 
-            return $row;
-        });
+                return $row;
+            });
 
         return response()->json([
             'status' => 'success',
             'data' => [
                 'count' => $rows->count(),
                 'status_filter' => $requestedStatuses,
+                'mine' => $mine,
                 'assets' => $rows,
-                // Backwards compatible key for callers still reading loaned_assets.
                 'loaned_assets' => $rows,
             ],
         ], 200);

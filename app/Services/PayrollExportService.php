@@ -7,6 +7,7 @@ use App\Models\PRTimesheet;
 use App\Models\User;
 use Illuminate\Support\Facades\Storage;
 use Carbon\Carbon;
+use App\Models\SystemConfig;
 
 class PayrollExportService
 {
@@ -16,51 +17,51 @@ class PayrollExportService
     public function generatePayrollData(?string $monthYear = null, ?int $userId = null, bool $includeExported = false): array
     {
         $monthYear = $this->normalizeMonth($monthYear);
+        $otMultiplier = (float) SystemConfig::get('payroll.overtime_multiplier', 1.5);
 
         $query = PRTimesheet::with([
-            'user:id,employee_number,first_name,last_name,email,department,position',
-            'user.contracts' => function ($q) {
-                $q->where('status', 'active')->latest('effective_date');
-            },
+            'user:id,employee_number,first_name,last_name,email,department,position,service_type',
+            'user.contracts' => fn ($q) => $q->where('status', 'active')->latest('effective_date'),
             'level1Approver:id,first_name,last_name',
             'level2Approver:id,first_name,last_name',
             'details',
-        ])
-            ->where('status', 'approved');
+        ])->where('status', 'approved');
 
-        if (! $includeExported) {
+        if (!$includeExported) {
             $query->where('exported_to_payroll', false);
         }
-
         if ($monthYear) {
             $query->where('month_year', $monthYear);
         }
-
         if ($userId) {
             $query->where('user_id', $userId);
         }
 
         $timesheets = $query->get();
-
         $payrollData = [];
         $totalAmount = 0;
 
         foreach ($timesheets as $timesheet) {
-            // Get hourly rate from active contract or default
             $hourlyRate = $this->getHourlyRate($timesheet->user);
-
-            // Hours come from the rows themselves, the same rows the approved PDF prints
             $work = $timesheet->details->where('entry_type', 'work');
             $regularHours = (float) $work->where('is_overtime', false)->sum('hours_worked');
             $overtimeHours = (float) $work->where('is_overtime', true)->sum('hours_worked');
-            $leaveDays = $timesheet->details->where('entry_type', 'leave')->count();
+
+            $leaveRows = $timesheet->details->where('entry_type', 'leave');
+            $leaveDays = $leaveRows->count();
+            $halfLeaveDays = $this->halfLeaveDays($timesheet);
             $unpaidLeaveDays = $this->unpaidLeaveDays($timesheet);
+            $paidLeaveDays = max(0.0, ($leaveDays - ($halfLeaveDays * 0.5)) - $unpaidLeaveDays);
+            $holidayDays = $timesheet->details->where('entry_type', 'holiday')->count();
 
-            $regularAmount = $regularHours * $hourlyRate;
-            $overtimeRate = $hourlyRate * 1.5;
-            $overtimeAmount = $overtimeHours * $overtimeRate;
+            // Permanent/salaried employees do not lose pay for paid leave or statutory holidays
+            $isSalaried = $timesheet->user->service_type === 'permanent';
+            $payableRegularHours = $regularHours + ($isSalaried ? (($paidLeaveDays + $holidayDays) * 8.0) : 0.0);
 
-            $totalAmount += $regularAmount + $overtimeAmount;
+            $regularAmount = $payableRegularHours * $hourlyRate;
+            $overtimeAmount = $overtimeHours * ($hourlyRate * $otMultiplier);
+            $lineTotal = $regularAmount + $overtimeAmount;
+            $totalAmount += $lineTotal;
 
             $payrollData[] = [
                 'employee_number' => $timesheet->user->employee_number,
@@ -70,13 +71,16 @@ class PayrollExportService
                 'month' => $timesheet->month_year->format('F Y'),
                 'timesheet_id' => $timesheet->id,
                 'regular_hours' => $regularHours,
+                'payable_regular_hours' => $payableRegularHours,
                 'overtime_hours' => $overtimeHours,
                 'leave_days' => $leaveDays,
+                'paid_leave_days' => $paidLeaveDays,
                 'unpaid_leave_days' => $unpaidLeaveDays,
+                'holiday_days' => $holidayDays,
                 'hourly_rate' => $hourlyRate,
                 'regular_amount' => round($regularAmount, 2),
                 'overtime_amount' => round($overtimeAmount, 2),
-                'total_amount' => round($regularAmount + $overtimeAmount, 2),
+                'total_amount' => round($lineTotal, 2),
                 'l1_approver' => $timesheet->level1Approver?->full_name,
                 'l2_approver' => $timesheet->level2Approver?->full_name,
                 'approved_date' => $timesheet->level2_approved_at?->format('Y-m-d H:i'),
@@ -100,20 +104,25 @@ class PayrollExportService
         ];
     }
 
+    private function halfLeaveDays(PRTimesheet $timesheet): int
+    {
+        $month = Carbon::parse($timesheet->month_year);
+        return LeaveCalendar::where('user_id', $timesheet->user_id)
+            ->whereBetween('leave_date', [$month->copy()->startOfMonth()->toDateString(), $month->copy()->endOfMonth()->toDateString()])
+            ->where('is_half_day', true)
+            ->count();
+    }
+
     /**
      * Get hourly rate for a user
      */
     private function getHourlyRate(User $user): float
     {
         $contract = $user->contracts()->where('status', 'active')->latest('effective_date')->first();
-
         if ($contract && $contract->salary_annual) {
-            // Assuming 2080 working hours per year (40 hrs/week * 52 weeks)
-            return round($contract->salary_annual / 2080, 2);
+            return round((float) $contract->salary_annual / 2080, 2);
         }
-
-        // Default rate if no contract
-        return 500.00;
+        return (float) SystemConfig::get('payroll.default_hourly_rate', 500.00);
     }
 
     private function normalizeMonth(?string $monthYear): ?string

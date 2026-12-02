@@ -396,4 +396,51 @@
             </div>
         </div>
     @endif
+
+    @if ($showDelete)
+        <div class="et-modal-backdrop" wire:click.self="closeDelete">
+            <div class="et-modal">
+                <header class="et-modal-head">
+                    <h3>Delete Employee Type</h3>
+                    <button type="button" wire:click="closeDelete" class="et-modal-close">
+                        <i class="fa-solid fa-xmark"></i>
+                    </button>
+                </header>
+
+                <div class="et-modal-body">
+                    <p>
+                        Are you sure you want to delete
+                        <strong>{{ $deleteName }}</strong>?
+                    </p>
+
+                    <div class="nks-field">
+                        <label class="nks-label">
+                            Your password <span class="nks-required">*</span>
+                        </label>
+                        <input type="password"
+                            wire:model="deletePassword"
+                            class="nks-input"
+                            autocomplete="current-password">
+                    </div>
+                </div>
+
+                <footer class="et-modal-foot">
+                    <button type="button"
+                            wire:click="closeDelete"
+                            class="nks-btn nks-btn--outline">
+                        Cancel
+                    </button>
+
+                    <button type="button"
+                            wire:click="submitDelete"
+                            wire:loading.attr="disabled"
+                            wire:target="submitDelete"
+                            class="nks-btn nks-btn--danger">
+                        <i class="fa-solid fa-trash-can"></i>
+                        Delete
+                    </button>
+                </footer>
+            </div>
+        </div>
+    @endif
 </div>

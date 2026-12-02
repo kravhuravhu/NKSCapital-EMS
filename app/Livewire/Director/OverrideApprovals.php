@@ -56,7 +56,7 @@ class OverrideApprovals extends Component
             $params['month_year'] = $this->month . '-01';
         }
 
-        $response = Api::get('/timesheet/pr/history', $params);
+        $response = Api::get('/timesheet/report/pr-history', $params);
 
         if (!$response['ok']) {
             $this->error = $response['message'] ?? 'Unable to load rejected timesheets.';

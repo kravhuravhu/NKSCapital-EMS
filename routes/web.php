@@ -54,10 +54,12 @@ use App\Livewire\Admin\LeaveReasons;
 use App\Livewire\Employee\TimesheetHistory;
 use App\Support\RouteRole;
 use App\Http\Middleware\EnsureTwoFactorEnrolled;
-use App\Http\Controllers\API\ImpersonationController;
+use App\Http\Controllers\ImpersonationController;
 use App\Http\Controllers\QrLandingController;
 use App\Livewire\Admin\SupportConsole;
 use App\Livewire\Admin\ImportEmployees;
+use App\Models\Meeting;
+use App\Services\MeetingService;
 
 Route::get('/', function () {
     return auth()->check()
@@ -76,6 +78,18 @@ Route::middleware(['auth'])->prefix('portal/documents')->name('portal.documents.
         ->where('type', 'document|contract')
         ->name('stream');
 });
+
+Route::middleware(['auth', 'api.token', '2fa.enrolled'])->get('/meetings/checkin/{secret}', function (string $secret) {
+    $meeting = Meeting::where('qr_code_secret', $secret)->firstOrFail();
+    $service = app(MeetingService::class);
+
+    try {
+        $service->checkIn($meeting, auth()->user(), 'qr_code_scan');
+        return redirect()->route('portal.employee.dashboard')->with('flash', "Checked in to {$meeting->title}.");
+    } catch (\RuntimeException $e) {
+        return redirect()->route('portal.employee.dashboard')->with('error', $e->getMessage());
+    }
+})->name('meeting.checkin.perform');
 
 Route::middleware(['auth', 'api.token', '2fa.enrolled'])->prefix('portal')->name('portal.')->group(function () {
 

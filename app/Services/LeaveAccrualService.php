@@ -314,7 +314,7 @@ class LeaveAccrualService
 
         foreach ($this->accruableConfigs() as $config) {
             $type = $config->leave_type;
-            $limit = (float) $config->max_carryover;
+            $keep = $config->is_carryover_allowed ? (float) $config->max_carryover : 0.0;
 
             if ($config->is_carryover_allowed && $limit <= 0) {
                 continue;

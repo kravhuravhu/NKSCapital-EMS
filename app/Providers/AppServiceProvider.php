@@ -59,5 +59,12 @@ class AppServiceProvider extends ServiceProvider
         RateLimiter::for('meeting-checkin', function (Request $request) {
             return Limit::perMinute(10)->by($request->user()?->id ?: $request->ip());
         });
+
+        if ($this->app->environment('testing') || $this->app->runningUnitTests()) {
+            $database = config('database.connections.mysql.database');
+            if ($database === 'nks_hrms') {
+                throw new \RuntimeException('CRITICAL SAFETY STOP: Tests are configured to run against production/development database (nks_hrms)! Execution aborted to prevent data loss.');
+            }
+        } 
     }
 }

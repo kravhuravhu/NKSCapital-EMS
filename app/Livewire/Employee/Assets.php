@@ -37,15 +37,14 @@ class Assets extends Component
         $this->loading = true;
         $this->error = null;
 
-        $response = Api::get('/asset/track', ['status' => 'all']);
-
+        $response = Api::get('/asset/track', ['status' => 'all', 'mine' => 1]);
         if (! $response['ok']) {
             $this->error = $response['message'] ?? 'Unable to load assets.';
             $this->loading = false;
             return;
         }
 
-        $this->assets = $response['data']['loaned_assets'] ?? [];
+        $this->assets = $response['data']['assets'] ?? $response['data']['loaned_assets'] ?? [];
         $this->loading = false;
     }
 
@@ -136,16 +135,18 @@ class Assets extends Component
 
     public function getFilteredAssetsProperty(): array
     {
+        $uid = (int) auth()->id();
+
         if ($this->tab === 'current') {
             return array_values(array_filter(
                 $this->assets,
-                fn ($a) => ($a['status'] ?? '') === 'loaned'
+                fn ($a) => ($a['status'] ?? '') === 'loaned' && (int) ($a['current_assignee']['id'] ?? 0) === $uid
             ));
         }
 
         return array_values(array_filter(
             $this->assets,
-            fn ($a) => ($a['status'] ?? '') !== 'loaned'
+            fn ($a) => ($a['status'] ?? '') !== 'loaned' || (int) ($a['current_assignee']['id'] ?? 0) !== $uid
         ));
     }
 

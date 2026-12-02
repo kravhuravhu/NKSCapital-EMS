@@ -124,19 +124,43 @@ class DashboardService
     public function managerDashboard(User $manager): array
     {
         return DashboardCache::remember($manager, 'dashboard.manager', $this->shortTtl, function () use ($manager) {
-            $teamIds = User::where('manager_id', $manager->id)->where('is_active', true)->pluck('id');
 
-            $pendingL1 = PRTimesheet::whereIn('user_id', $teamIds)
-                ->where('status', 'pending_l1')->count();
+            // Get all approver IDs, including delegated approval access.
+            $approverIds = Access::approverIds($manager, 'timesheet');
 
-            $pendingLeave = LeaveRequest::whereIn('user_id', $teamIds)
-                ->whereIn('status', ['pending', 'hold'])->count();
+            // Get employees reporting to the manager or belonging to
+            // projects managed by the manager/authorized approvers.
+            $teamIds = User::where('is_active', true)
+                ->where('id', '!=', $manager->id)
+                ->where(function ($q) use ($approverIds) {
+                    $q->whereIn('manager_id', $approverIds)
+                        ->orWhereHas('project', fn ($p) =>
+                            $p->whereIn('projects.project_manager_id', $approverIds)
+                        );
+                })
+                ->pluck('id');
 
-            $teamToday = Meeting::today()->where('department', $manager->department)->count();
+            // Pending L1 approvals assigned to this manager or delegates.
+            $pendingL1 = PRTimesheet::where('status', 'pending_l1')
+                ->whereIn('level1_approver_id', $approverIds)
+                ->count();
+
+            // Pending team leave requests using centralized access rules.
+            $pendingLeave = Access::scopeToTeam(
+                LeaveRequest::query()->whereIn('status', ['pending', 'hold']),
+                $manager,
+                'leave'
+            )->count();
+
+            $teamToday = Meeting::today()
+                ->where('department', $manager->department)
+                ->count();
 
             $overdueAssets = Asset::whereIn('current_assignee_id', $teamIds)
                 ->loaned()
-                ->whereHas('activeLoan', fn ($q) => $q->whereDate('expected_return_date', '<', now()))
+                ->whereHas('activeLoan', fn ($q) =>
+                    $q->whereDate('expected_return_date', '<', now())
+                )
                 ->count();
 
             return [
@@ -146,8 +170,7 @@ class DashboardService
                     'pending_leave_requests' => $pendingLeave,
                     'meetings_today' => $teamToday,
                     'overdue_assets' => $overdueAssets,
-                    'team_timesheet_summary' => [
-                        'draft' => PRTimesheet::whereIn('user_id', $teamIds)->where('status', 'draft')->count(),
+                    'team_timesheet_summary' => ['draft' => PRTimesheet::whereIn('user_id', $teamIds)->where('status', 'draft')->count(),
                         'pending_l1' => $pendingL1,
                         'pending_l2' => PRTimesheet::whereIn('user_id', $teamIds)->where('status', 'pending_l2')->count(),
                         'approved' => PRTimesheet::whereIn('user_id', $teamIds)->where('status', 'approved')->count(),
@@ -158,19 +181,37 @@ class DashboardService
                         ->where('start_date', '<=', now()->toDateString())
                         ->where('end_date', '>=', now()->toDateString())
                         ->with('user:id,first_name,last_name')
-                        ->get(['id', 'user_id', 'leave_type', 'start_date', 'end_date']),
+                        ->get(['id', 'user_id', 'leave_type', 'start_date', 'end_date',]),
+
                     'upcoming_meetings' => Meeting::upcoming()
-                        ->where('department', $manager->department)->limit(5)
+                        ->where('department', $manager->department)
+                        ->limit(5)
                         ->get(['id', 'title', 'start_time', 'location']),
-                    'recent_pending_approvals' => PRTimesheet::whereIn('user_id', $teamIds)
+
+                    'recent_pending_approvals' => PRTimesheet::whereIn(
+                        'level1_approver_id',
+                        $approverIds
+                    )
                         ->where('status', 'pending_l1')
                         ->with('user:id,first_name,last_name')
                         ->orderBy('created_at')
                         ->limit(5)
-                        ->get(['id', 'user_id', 'month_year', 'total_regular_hours']),
+                        ->get([
+                            'id',
+                            'user_id',
+                            'month_year',
+                            'total_regular_hours',
+                        ]),
+
                     'team_history' => $this->managerTeamHistory($manager),
-                    'unread_notifications' => Notification::where('user_id', $manager->id)->unread()->count(),
-                    'active_delegations' => $manager->activeDelegationsGiven()->with('delegate:id,first_name,last_name')->get(),
+
+                    'unread_notifications' => Notification::where('user_id', $manager->id)
+                        ->unread()
+                        ->count(),
+
+                    'active_delegations' => $manager->activeDelegationsGiven()
+                        ->with('delegate:id,first_name,last_name')
+                        ->get(),
                 ],
             ];
         });
