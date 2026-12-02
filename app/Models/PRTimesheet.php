@@ -32,6 +32,10 @@ class PRTimesheet extends Model
         'template_generated_at' => 'datetime',
         'client_emailed_at' => 'datetime',
         'submitted_at' => 'datetime',
+        'level1_approved_at' => 'datetime',
+        'level2_approved_at' => 'datetime',
+        'exported_at' => 'datetime',
+        'escalated_at' => 'datetime',
         'total_regular_hours' => 'decimal:2',
         'total_overtime_hours' => 'decimal:2',
     ];

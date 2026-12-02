@@ -16,6 +16,7 @@ use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Storage;
 use Carbon\Carbon;
 use App\Support\RoleCheck;
+use Illuminate\Validation\Rule;
 
 class RecruitmentController extends Controller
 {
@@ -277,13 +278,29 @@ class RecruitmentController extends Controller
      */
     public function addCandidate(Request $request)
     {
-        $user = $this->requireRole(['admin', 'super_admin', 'manager', 'director', 'operational_manager','recruiter']);
+        $user = $this->requireRole([
+            'admin',
+            'super_admin',
+            'manager',
+            'director',
+            'operational_manager',
+            'recruiter'
+        ]);
 
         $validator = Validator::make($request->all(), [
             'requisition_id' => 'required|exists:requisitions,id',
             'first_name' => 'required|string|max:255',
             'last_name' => 'required|string|max:255',
-            'email' => 'required|email|unique:candidates,email',
+
+            // Email must be unique within the same requisition,
+            // but can exist under another requisition.
+            'email' => [
+                'required',
+                'email',
+                Rule::unique('candidates', 'email')
+                    ->where('requisition_id', $request->requisition_id),
+            ],
+
             'phone' => 'nullable|string|max:50',
             'years_experience' => 'nullable|integer|min:0|max:60',
             'expected_salary' => 'nullable|numeric|min:0',
@@ -296,21 +313,39 @@ class RecruitmentController extends Controller
         ]);
 
         if ($validator->fails()) {
-            return response()->json(['status' => 'error', 'message' => 'Validation failed', 'errors' => $validator->errors()], 422);
+            return response()->json([
+                'status' => 'error',
+                'message' => 'Validation failed',
+                'errors' => $validator->errors()
+            ], 422);
         }
 
         $requisition = Requisition::findOrFail($request->requisition_id);
 
-        if (!$requisition->isOpenForApplications() && !RoleCheck::has($user, ['admin', 'super_admin', 'director'])) {
-            return response()->json(['status' => 'error', 'message' => 'Requisition is not open for applications'], 422);
+        if (
+            !$requisition->isOpenForApplications()
+            && !RoleCheck::has($user, ['admin', 'super_admin', 'director'])
+        ) {
+            return response()->json([
+                'status' => 'error',
+                'message' => 'Requisition is not open for applications'
+            ], 422);
         }
 
         $resumePath = null;
         $resumeHash = null;
+
         if ($request->hasFile('resume')) {
             $file = $request->file('resume');
+
             $filename = 'candidate-resume-' . time() . '-' . $file->getClientOriginalName();
-            $resumePath = $file->storeAs('candidate-resumes', $filename, 'public');
+
+            $resumePath = $file->storeAs(
+                'candidate-resumes',
+                $filename,
+                'public'
+            );
+
             $resumeHash = hash_file('sha256', $file->getRealPath());
         }
 
@@ -371,27 +406,54 @@ class RecruitmentController extends Controller
      */
     public function advanceStage(Request $request)
     {
-        $user = $this->requireRole(['admin', 'super_admin', 'manager', 'director', 'operational_manager','recruiter']);
+        $user = $this->requireRole([
+            'admin',
+            'super_admin',
+            'manager',
+            'director',
+            'operational_manager',
+            'recruiter'
+        ]);
 
         $validator = Validator::make($request->all(), [
             'candidate_id' => 'required|exists:candidates,id',
-            'stage' => 'required|in:applied,screening,interview,offer,hired,rejected,offer_declined,withdrawn,on_hold',
+
+            // Hired is deliberately excluded.
+            // Hiring must happen through the dedicated hiring process.
+            'stage' => 'required|in:applied,screening,interview,offer,offer_declined,withdrawn,on_hold',
+
             'notes' => 'nullable|string|max:2000',
         ]);
 
         if ($validator->fails()) {
-            return response()->json(['status' => 'error', 'message' => 'Validation failed', 'errors' => $validator->errors()], 422);
+            return response()->json([
+                'status' => 'error',
+                'message' => 'Validation failed',
+                'errors' => $validator->errors()
+            ], 422);
         }
 
         $candidate = Candidate::findOrFail($request->candidate_id);
 
         if (!$candidate->canAdvanceStage()) {
-            return response()->json(['status' => 'error', 'message' => "Cannot advance candidate in stage {$candidate->current_stage}"], 422);
+            return response()->json([
+                'status' => 'error',
+                'message' => "Cannot advance candidate in stage {$candidate->current_stage}"
+            ], 422);
         }
 
-        $candidate = $this->recruitment->advanceStage($candidate, $request->stage, $user, $request->notes);
+        $candidate = $this->recruitment->advanceStage(
+            $candidate,
+            $request->stage,
+            $user,
+            $request->notes
+        );
 
-        return response()->json(['status' => 'success', 'message' => 'Candidate stage updated', 'data' => $candidate], 200);
+        return response()->json([
+            'status' => 'success',
+            'message' => 'Candidate stage updated',
+            'data' => $candidate
+        ], 200);
     }
 
     /**

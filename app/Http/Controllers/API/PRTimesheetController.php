@@ -292,21 +292,29 @@ class PRTimesheetController extends Controller
         ]);
 
         if ($validator->fails()) {
-            return $this->fail('Validation failed', 422, ['errors' => $validator->errors()]);
+            return $this->fail('Validation failed', 422, [
+                'errors' => $validator->errors()
+            ]);
         }
 
         $user = Auth::user();
 
-        $timesheet = PRTimesheet::where('user_id', $user->id)->findOrFail($request->timesheet_id);
+        $timesheet = PRTimesheet::where('user_id', $user->id)
+            ->findOrFail($request->timesheet_id);
 
-        if (! in_array($timesheet->status, ['draft', 'rejected'], true)) {
-            return $this->fail('Only draft or rejected timesheets can be edited', 422, [
-                'current_status' => $timesheet->status,
-            ]);
+        if (!in_array($timesheet->status, ['draft', 'rejected'], true)) {
+            return $this->fail(
+                'Only draft or rejected timesheets can be edited',
+                422,
+                ['current_status' => $timesheet->status]
+            );
         }
 
         $month = Carbon::parse($timesheet->month_year)->startOfMonth();
-        $entries = $this->normalizeEntries((array) $request->input('entries', []));
+
+        $entries = $this->normalizeEntries(
+            (array) $request->input('entries', [])
+        );
 
         if ($error = $this->checkEntries($user, $entries, $month)) {
             return $error;
@@ -314,15 +322,48 @@ class PRTimesheetController extends Controller
 
         $leaveDays = 0;
 
-        DB::transaction(function () use ($timesheet, $user, $request, $entries, &$leaveDays) {
-            $timesheet->details()->where('entry_type', 'work')->delete();
+        DB::transaction(function () use (
+            $timesheet,
+            $user,
+            $request,
+            $entries,
+            &$leaveDays
+        ) {
+            // Reset rejected timesheets to draft.
+            $timesheet->status = 'draft';
+
+            // Clear previous rejection information.
+            $timesheet->level1_rejection_reason = null;
+            $timesheet->level2_rejection_reason = null;
+
+            $timesheet->level1_approver_id = null;
+            $timesheet->level2_approver_id = null;
+
+            $timesheet->level1_approved_at = null;
+            $timesheet->level2_approved_at = null;
+
+            $timesheet->level1_approval_comment = null;
+            $timesheet->level2_approval_comment = null;
+
+            $timesheet->save();
+
+            // Replace existing work entries.
+            $timesheet->details()
+                ->where('entry_type', 'work')
+                ->delete();
+
             $this->saveEntries($timesheet, $entries);
 
             if ($request->has('notes')) {
                 $timesheet->notes = $request->notes;
+                $timesheet->save();
             }
 
-            $leaveDays = $this->leaveService()->syncLeaveRows($timesheet, $user);
+            $leaveDays = $this->leaveService()->syncLeaveRows(
+                $timesheet,
+                $user
+            );
+
             $this->refreshTotals($timesheet);
         });
 
@@ -330,7 +371,11 @@ class PRTimesheetController extends Controller
             action: 'PR_DRAFT_SAVED',
             tableName: 'pr_timesheets',
             recordId: $timesheet->id,
-            newValues: ['entries_count' => count($entries), 'leave_days' => $leaveDays],
+            newValues: [
+                'entries_count' => count($entries),
+                'leave_days' => $leaveDays,
+                'status' => 'draft',
+            ],
             logType: 'success'
         );
 
@@ -342,6 +387,7 @@ class PRTimesheetController extends Controller
                 'total_hours' => $timesheet->total_hours,
                 'entries_count' => count($entries),
                 'leave_days' => $leaveDays,
+                'status' => $timesheet->status,
             ],
         ], 200);
     }
@@ -353,11 +399,23 @@ class PRTimesheetController extends Controller
     private function hourLimits(Carbon $month, int $leaveDays): array
     {
         $configured = SystemConfig::get('timesheet.max_regular_hours');
-        $workingDays = max(0, $this->leaveService()->workingDaysInMonth($month) - $leaveDays);
+
+        $workingDays = max(
+            0,
+            $this->leaveService()->workingDaysInMonth($month) - $leaveDays
+        );
+
+        $leaveAdjustedMax = (float) ($workingDays * 8);
 
         return [
-            'regular' => $configured !== null ? (float) $configured : (float) ($workingDays * 8),
-            'overtime' => (float) SystemConfig::get('timesheet.max_overtime_hours', 15),
+            'regular' => $configured !== null
+                ? min((float) $configured, $leaveAdjustedMax)
+                : $leaveAdjustedMax,
+
+            'overtime' => (float) SystemConfig::get(
+                'timesheet.max_overtime_hours',
+                15
+            ),
         ];
     }
 
@@ -431,10 +489,16 @@ class PRTimesheetController extends Controller
                 'overtime_hours' => $totalOvertime,
             ]);
         }
+ 
+        $loggedPmIds = $timesheet->details()->where('entry_type', 'work')
+            ->with('project:id,project_manager_id')->get()
+            ->pluck('project.project_manager_id')->filter()->unique();
 
-        $project = $user->project;
-        $l1ApproverId = collect([$project?->project_manager_id, $user->manager_id])
-            ->first(fn ($id) => $id && (int) $id !== (int) $user->id);
+        $l1ApproverId = collect([
+            $loggedPmIds->count() === 1 ? $loggedPmIds->first() : null,
+            $user->project?->project_manager_id,
+            $user->manager_id,
+        ])->first(fn ($id) => $id && (int) $id !== (int) $user->id);
 
         if (! $l1ApproverId) {
             return $this->fail('No approver is assigned to you (project manager or line manager). Ask an administrator to assign one, then submit again.');
@@ -530,9 +594,17 @@ class PRTimesheetController extends Controller
         }
 
         $user = Auth::user();
+
         $timesheet = PRTimesheet::findOrFail($request->timesheet_id);
 
-        if (! Access::actsAs($user, $timesheet->level1_approver_id, 'timesheet') || $timesheet->user_id === $user->id) {
+        if (
+            !Access::actsAs(
+                $user,
+                $timesheet->level1_approver_id,
+                'timesheet'
+            )
+            || (int) $timesheet->user_id === (int) $user->id
+        ) {
             return response()->json([
                 'status' => 'error',
                 'message' => 'You are not authorized to approve this timesheet as L1',
@@ -551,22 +623,24 @@ class PRTimesheetController extends Controller
             return $error;
         }
 
-        $l2Approver = User::where('role', 'operational_manager')
-                ->where('is_active', true)
-                ->where('id', '!=', $timesheet->user_id)
-                ->first()
-            ?? User::where('role', 'director')
-                ->where('is_active', true)
-                ->where('id', '!=', $timesheet->user_id)
-                ->first();
+        // Find all active L2 approvers.
+        $l2Approvers = User::whereIn('role', [
+            'operational_manager',
+            'director'
+        ])
+            ->where('is_active', true)
+            ->where('id', '!=', $timesheet->user_id)
+            ->get();
 
-        if (!$l2Approver) {
+        if ($l2Approvers->isEmpty()) {
             AuditService::logError(
                 action: 'PR_L1_APPROVE_NO_L2',
                 tableName: 'pr_timesheets',
                 recordId: $timesheet->id,
-                errorMessage: 'No active L2 approver (operational_manager or director) exists.',
-                context: ['l1_approver_id' => $user->id]
+                errorMessage: 'No active L2 approver exists.',
+                context: [
+                    'l1_approver_id' => $user->id
+                ]
             );
 
             return response()->json([
@@ -575,39 +649,38 @@ class PRTimesheetController extends Controller
             ], 422);
         }
 
+        // Move to L2 without assigning one specific approver.
         $timesheet->status = 'pending_l2';
         $timesheet->level1_approved_at = now();
-        $timesheet->level2_approver_id = $l2Approver->id;
+        $timesheet->level2_approver_id = null;
         $timesheet->level1_approval_comment = $request->comment;
+
         $timesheet->save();
 
-        Notification::create([
-            'user_id' => $l2Approver->id,
-            'type' => 'TIMESHEET_PENDING_L2',
-            'title' => 'Timesheet Pending L2 Approval',
-            'message' => "Timesheet for {$timesheet->user->full_name} ({$timesheet->month_year->format('F Y')}) is awaiting your final approval.",
-            'reference_id' => $timesheet->id,
-            'reference_type' => PRTimesheet::class,
-        ]);
-
-        Notification::create([
-            'user_id' => $timesheet->user_id,
-            'type' => 'TIMESHEET_L1_APPROVED',
-            'title' => 'Timesheet Approved by L1',
-            'message' => "Your timesheet for {$timesheet->month_year->format('F Y')} has been approved by L1 and is now awaiting L2 approval." . ($request->comment ? " Note: {$request->comment}" : ''),
-            'reference_id' => $timesheet->id,
-            'reference_type' => PRTimesheet::class,
-        ]);
+        // Notify every active L2 approver.
+        foreach ($l2Approvers as $l2) {
+            Notification::create([
+                'user_id' => $l2->id,
+                'type' => 'TIMESHEET_PENDING_L2',
+                'title' => 'Timesheet Pending L2 Approval',
+                'message' => "Timesheet for {$timesheet->user->full_name} ({$timesheet->month_year->format('F Y')}) is awaiting final approval.",
+                'reference_id' => $timesheet->id,
+                'reference_type' => PRTimesheet::class,
+            ]);
+        }
 
         AuditService::log(
             action: 'PR_L1_APPROVED',
             tableName: 'pr_timesheets',
             recordId: $timesheet->id,
-            oldValues: ['status' => 'pending_l1'],
+            oldValues: [
+                'status' => 'pending_l1'
+            ],
             newValues: [
                 'status' => 'pending_l2',
                 'comment' => $request->comment,
-                'level2_approver_id' => $l2Approver->id,
+                'level2_approver_id' => null,
+                'l2_notified_users' => $l2Approvers->pluck('id')->all(),
             ]
         );
 
@@ -618,7 +691,8 @@ class PRTimesheetController extends Controller
                 'timesheet_id' => $timesheet->id,
                 'status' => $timesheet->status,
                 'level1_approved_at' => $timesheet->level1_approved_at,
-                'l2_approver_id' => $l2Approver->id,
+                'l2_approver_id' => null,
+                'l2_notified_users' => $l2Approvers->pluck('id')->all(),
             ],
         ], 200);
     }
@@ -711,6 +785,46 @@ class PRTimesheetController extends Controller
 
         $user = Auth::user();
 
+        // Load the timesheet before performing authorization.
+        $timesheet = PRTimesheet::findOrFail($request->timesheet_id);
+
+        if (!$timesheet->canApproveL2()) {
+            return response()->json([
+                'status' => 'error',
+                'message' => 'Timesheet is not pending L2 approval',
+                'current_status' => $timesheet->status,
+            ], 422);
+        }
+
+        // Determine whether this user can approve L2.
+        $canActL2 = (
+            $timesheet->level2_approver_id === null
+            && RoleCheck::has($user, [
+                'director',
+                'operational_manager',
+                'admin',
+                'super_admin'
+            ])
+        ) || (
+            $timesheet->level2_approver_id !== null
+            && Access::actsAs(
+                $user,
+                $timesheet->level2_approver_id,
+                'timesheet'
+            )
+        );
+
+        if (
+            !$canActL2
+            || (int) $timesheet->user_id === (int) $user->id
+        ) {
+            return response()->json([
+                'status' => 'error',
+                'message' => 'You are not authorized for L2 approval',
+            ], 403);
+        }
+
+        // Verify that 2FA is enabled.
         if (!$user->two_factor_enabled || !$user->two_factor_secret) {
             return response()->json([
                 'status' => 'error',
@@ -720,62 +834,62 @@ class PRTimesheetController extends Controller
         }
 
         $secret = decrypt($user->two_factor_secret);
+
         $google2fa = new \PragmaRX\Google2FA\Google2FA();
 
-        if (!$google2fa->verifyKey($secret, $request->input('2fa_code'))) {
+        if (!$google2fa->verifyKey(
+            $secret,
+            $request->input('2fa_code')
+        )) {
             return response()->json([
                 'status' => 'error',
                 'message' => 'Invalid 2FA code',
             ], 422);
         }
 
-        $timesheet = PRTimesheet::findOrFail($request->timesheet_id);
-
-        if (! Access::actsAs($user, $timesheet->level2_approver_id, 'timesheet') || $timesheet->user_id === $user->id) {
-            return response()->json([
-                'status' => 'error',
-                'message' => 'You are not the assigned L2 approver',
-            ], 403);
-        }
-
-        if (!$timesheet->canApproveL2()) {
-            return response()->json([
-                'status' => 'error',
-                'message' => 'Timesheet is not pending L2 approval',
-            ], 422);
-        }
-
+        // Recheck leave conflicts before approval.
         if ($error = $this->leaveGuard($timesheet)) {
             return $error;
         }
 
+        // Generate the approved PDF.
         [$path, $pdfHash] = $this->storeApprovedPdf($timesheet);
 
+        // Record the actual L2 approver.
+        $timesheet->level2_approver_id = $user->id;
         $timesheet->status = 'approved';
         $timesheet->level2_approved_at = now();
         $timesheet->pdf_path = $path;
         $timesheet->pdf_hash = $pdfHash;
         $timesheet->level2_approval_comment = $request->comment;
+
         $timesheet->save();
 
+        // Notify employee.
         Notification::create([
             'user_id' => $timesheet->user_id,
             'type' => 'TIMESHEET_APPROVED',
             'title' => 'Timesheet Fully Approved',
-            'message' => "Your timesheet for {$timesheet->month_year->format('F Y')} has been fully approved and is ready for payroll processing." . ($request->comment ? " Note: {$request->comment}" : ''),
+            'message' => "Your timesheet for {$timesheet->month_year->format('F Y')} has been fully approved and is ready for payroll processing."
+                . ($request->comment ? " Note: {$request->comment}" : ''),
             'reference_id' => $timesheet->id,
             'reference_type' => PRTimesheet::class,
         ]);
 
+        // Notify payroll team.
         $this->notifyPayrollTeam($timesheet);
 
         AuditService::log(
             action: 'PR_L2_APPROVED',
             tableName: 'pr_timesheets',
             recordId: $timesheet->id,
-            oldValues: ['status' => 'pending_l2'],
+            oldValues: [
+                'status' => 'pending_l2',
+                'level2_approver_id' => null,
+            ],
             newValues: [
                 'status' => 'approved',
+                'level2_approver_id' => $user->id,
                 'pdf_hash' => $pdfHash,
                 'comment' => $request->comment,
             ]
@@ -787,10 +901,11 @@ class PRTimesheetController extends Controller
             'data' => [
                 'timesheet_id' => $timesheet->id,
                 'status' => $timesheet->status,
+                'level2_approver_id' => $timesheet->level2_approver_id,
                 'level2_approved_at' => $timesheet->level2_approved_at,
                 'pdf_url' => Storage::url($path),
                 'pdf_hash' => $pdfHash,
-            ]
+            ],
         ], 200);
     }
 
@@ -808,35 +923,61 @@ class PRTimesheetController extends Controller
             return response()->json([
                 'status' => 'error',
                 'message' => 'Validation failed',
-                'errors' => $validator->errors()
+                'errors' => $validator->errors(),
             ], 422);
         }
 
         $user = Auth::user();
-        $timesheet = PRTimesheet::findOrFail($request->timesheet_id);
 
-        if (! Access::actsAs($user, $timesheet->level2_approver_id, 'timesheet') || $timesheet->user_id === $user->id) {
-            return response()->json([
-                'status' => 'error',
-                'message' => 'You are not the assigned L2 approver'
-            ], 403);
-        }
+        $timesheet = PRTimesheet::findOrFail($request->timesheet_id);
 
         if (!$timesheet->canApproveL2()) {
             return response()->json([
                 'status' => 'error',
-                'message' => 'Timesheet is not pending L2 approval'
+                'message' => 'Timesheet is not pending L2 approval',
+                'current_status' => $timesheet->status,
             ], 422);
         }
 
+        // Allow unassigned L2 pool approval or delegated approval.
+        $canActL2 = (
+            $timesheet->level2_approver_id === null
+            && RoleCheck::has($user, [
+                'director',
+                'operational_manager',
+                'admin',
+                'super_admin'
+            ])
+        ) || (
+            $timesheet->level2_approver_id !== null
+            && Access::actsAs(
+                $user,
+                $timesheet->level2_approver_id,
+                'timesheet'
+            )
+        );
+
+        if (
+            !$canActL2
+            || (int) $timesheet->user_id === (int) $user->id
+        ) {
+            return response()->json([
+                'status' => 'error',
+                'message' => 'You are not authorized for L2 rejection',
+            ], 403);
+        }
+
+        // Record the person who actually rejected the timesheet.
+        $timesheet->level2_approver_id = $user->id;
         $timesheet->status = 'rejected';
         $timesheet->level2_rejection_reason = $request->reason;
+
         $timesheet->save();
 
         Notification::create([
             'user_id' => $timesheet->user_id,
             'type' => 'TIMESHEET_L2_REJECTED',
-            'title' => 'Timesheet Rejected by Director',
+            'title' => 'Timesheet Rejected by L2',
             'message' => "Your timesheet for {$timesheet->month_year->format('F Y')} was rejected. Reason: {$request->reason}",
             'reference_id' => $timesheet->id,
             'reference_type' => PRTimesheet::class,
@@ -846,8 +987,14 @@ class PRTimesheetController extends Controller
             action: 'PR_L2_REJECTED',
             tableName: 'pr_timesheets',
             recordId: $timesheet->id,
-            oldValues: ['status' => 'pending_l2'],
-            newValues: ['status' => 'rejected', 'reason' => $request->reason]
+            oldValues: [
+                'status' => 'pending_l2',
+            ],
+            newValues: [
+                'status' => 'rejected',
+                'level2_approver_id' => $user->id,
+                'reason' => $request->reason,
+            ]
         );
 
         return response()->json([
@@ -856,8 +1003,9 @@ class PRTimesheetController extends Controller
             'data' => [
                 'timesheet_id' => $timesheet->id,
                 'status' => $timesheet->status,
+                'level2_approver_id' => $timesheet->level2_approver_id,
                 'reason' => $timesheet->level2_rejection_reason,
-            ]
+            ],
         ], 200);
     }
 
@@ -1046,26 +1194,48 @@ class PRTimesheetController extends Controller
 
         $approverIds = Access::approverIds($user, 'timesheet');
 
-        if (!RoleCheck::has($user, ['director', 'operational_manager', 'admin', 'super_admin']) && count($approverIds) === 1) {
+        $canAccessL2Pool = RoleCheck::has($user, [
+            'director',
+            'operational_manager',
+            'admin',
+            'super_admin'
+        ]);
+
+        if (!$canAccessL2Pool && empty($approverIds)) {
             return response()->json([
                 'status' => 'error',
-                'message' => 'Unauthorized'
+                'message' => 'Unauthorized',
             ], 403);
         }
 
         $timesheets = PRTimesheet::with([
             'details.project',
             'user:id,first_name,last_name,employee_number',
-            'level1Approver:id,first_name,last_name'
+            'level1Approver:id,first_name,last_name',
         ])
             ->where('status', 'pending_l2')
-            ->whereIn('level2_approver_id', $approverIds)
+            ->where('user_id', '!=', $user->id)
+            ->where(function ($query) use (
+                $canAccessL2Pool,
+                $approverIds
+            ) {
+                if ($canAccessL2Pool) {
+                    $query->whereNull('level2_approver_id');
+                }
+
+                if (!empty($approverIds)) {
+                    $query->orWhereIn(
+                        'level2_approver_id',
+                        $approverIds
+                    );
+                }
+            })
             ->orderBy('level1_approved_at', 'asc')
             ->get();
 
         return response()->json([
             'status' => 'success',
-            'data' => $timesheets
+            'data' => $timesheets,
         ], 200);
     }
 
@@ -1113,18 +1283,30 @@ class PRTimesheetController extends Controller
 
         $user = Auth::user();
 
-        if (!\App\Support\RoleCheck::has($user, ['director', 'operational_manager', 'super_admin'])) {
-            AuditService::logWarning('PR_OVERRIDE_UNAUTHORIZED', 'pr_timesheets', 0, [
-                'actor_id' => $user->id,
-                'actor_role' => $user->role,
-                'timesheet_id' => $request->timesheet_id,
-            ]);
+        // Only authorized senior management can override.
+        if (!RoleCheck::has($user, [
+            'director',
+            'operational_manager',
+            'super_admin'
+        ])) {
+            AuditService::logWarning(
+                'PR_OVERRIDE_UNAUTHORIZED',
+                'pr_timesheets',
+                0,
+                [
+                    'actor_id' => $user->id,
+                    'actor_role' => $user->role,
+                    'timesheet_id' => $request->timesheet_id,
+                ]
+            );
+
             return response()->json([
                 'status' => 'error',
                 'message' => 'Only a Director or Operational Manager may override a rejection.',
             ], 403);
         }
 
+        // Require 2FA.
         if (!$user->two_factor_enabled || !$user->two_factor_secret) {
             return response()->json([
                 'status' => 'error',
@@ -1134,9 +1316,13 @@ class PRTimesheetController extends Controller
         }
 
         $secret = decrypt($user->two_factor_secret);
+
         $google2fa = new \PragmaRX\Google2FA\Google2FA();
 
-        if (!$google2fa->verifyKey($secret, $request->input('2fa_code'))) {
+        if (!$google2fa->verifyKey(
+            $secret,
+            $request->input('2fa_code')
+        )) {
             return response()->json([
                 'status' => 'error',
                 'message' => 'Invalid 2FA code',
@@ -1153,19 +1339,27 @@ class PRTimesheetController extends Controller
             ], 422);
         }
 
-        // Conflict of interest: the person who rejected at L1 or L2 cannot
-        // also override.
-        $rejectedAtL2ByUser = (int) $timesheet->level2_approver_id === (int) $user->id
+        // Prevent the original rejecting approver from overriding their own rejection.
+        $rejectedAtL2ByUser =
+            (int) $timesheet->level2_approver_id === (int) $user->id
             && !empty($timesheet->level2_rejection_reason);
-        $rejectedAtL1ByUser = (int) $timesheet->level1_approver_id === (int) $user->id
+
+        $rejectedAtL1ByUser =
+            (int) $timesheet->level1_approver_id === (int) $user->id
             && !empty($timesheet->level1_rejection_reason);
 
         if ($rejectedAtL2ByUser || $rejectedAtL1ByUser) {
-            AuditService::logWarning('PR_OVERRIDE_CONFLICT_OF_INTEREST', 'pr_timesheets', $timesheet->id, [
-                'actor_id' => $user->id,
-                'rejected_at_l1' => $rejectedAtL1ByUser,
-                'rejected_at_l2' => $rejectedAtL2ByUser,
-            ]);
+            AuditService::logWarning(
+                'PR_OVERRIDE_CONFLICT_OF_INTEREST',
+                'pr_timesheets',
+                $timesheet->id,
+                [
+                    'actor_id' => $user->id,
+                    'rejected_at_l1' => $rejectedAtL1ByUser,
+                    'rejected_at_l2' => $rejectedAtL2ByUser,
+                ]
+            );
+
             return response()->json([
                 'status' => 'error',
                 'message' => 'You cannot override your own rejection. Another director must review this timesheet.',
@@ -1176,16 +1370,25 @@ class PRTimesheetController extends Controller
             ?? $timesheet->level1_rejection_reason
             ?? null;
 
-        $this->leaveService()->syncLeaveRows($timesheet, $timesheet->user);
+        // IMPORTANT: Check leave conflicts BEFORE generating the PDF.
+        if ($error = $this->leaveGuard($timesheet)) {
+            return $error;
+        }
+
+        // Generate the approved PDF only after validation passes.
         [$path, $pdfHash] = $this->storeApprovedPdf($timesheet);
 
+        // Record override approval.
         $timesheet->status = 'approved';
         $timesheet->level2_approver_id = $user->id;
         $timesheet->level2_approved_at = now();
+
         $timesheet->level2_rejection_reason = null;
         $timesheet->level2_approval_comment = $request->comment;
+
         $timesheet->pdf_path = $path;
         $timesheet->pdf_hash = $pdfHash;
+
         $timesheet->save();
 
         AuditService::log(
@@ -1223,6 +1426,7 @@ class PRTimesheetController extends Controller
             'data' => [
                 'timesheet_id' => $timesheet->id,
                 'status' => $timesheet->status,
+                'level2_approver_id' => $timesheet->level2_approver_id,
                 'level2_approved_at' => $timesheet->level2_approved_at,
                 'pdf_url' => Storage::url($path),
                 'pdf_hash' => $pdfHash,

@@ -78,8 +78,9 @@ class ApprovalDelegation extends Model
     public function isCurrentlyActive(): bool
     {
         return $this->is_active
-            && $this->start_date->isPast()
-            && $this->end_date->isFuture();
+            && !$this->revoked_at
+            && !$this->start_date->copy()->startOfDay()->isFuture()
+            && !$this->end_date->copy()->endOfDay()->isPast();
     }
 
     public function coversModule(string $module): bool

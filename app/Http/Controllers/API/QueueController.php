@@ -228,7 +228,8 @@ class QueueController extends Controller
             tableName: 'failed_jobs',
             recordId: 0,
             oldValues: ['count' => $count],
-            logType: 'critical'
+            logType: 'error',
+            severity: 'critical'
         );
 
         return response()->json([
@@ -260,7 +261,8 @@ class QueueController extends Controller
             tableName: 'jobs',
             recordId: 0,
             oldValues: ['count' => $count],
-            logType: 'critical'
+            logType: 'error',
+            severity: 'critical'
         );
 
         return response()->json([

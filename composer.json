@@ -22,7 +22,7 @@
         "predis/predis": "^3.7",
         "ramsey/uuid": "^4.9",
         "smalot/pdfparser": "^2.12",
-        "spatie/laravel-permission": "^8.3"
+        "spatie/laravel-permission": "^8.5"
     },
     "require-dev": {
         "barryvdh/laravel-debugbar": "^4.4",

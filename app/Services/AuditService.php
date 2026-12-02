@@ -37,22 +37,22 @@ class AuditService
         ?string $sessionId = null,
         ?int $impersonatedByUserId = null
     ): AuditLog {
+        $impersonatedByUserId = $impersonatedByUserId ?? self::resolveImpersonatedBy();
+        $allowedLogTypes = ['success', 'error', 'warning', 'info'];
+        if (!in_array($logType, $allowedLogTypes, true)) {
+            $severity = $severity ?? ($logType === 'critical' ? 'critical' : 'info');
+            $logType = 'error';
+        }
+
         return DB::transaction(function () use (
             $action, $tableName, $recordId, $oldValues, $newValues, $userId,
             $ipAddress, $userAgent, $logType, $httpStatus, $requestMethod,
             $requestPath, $requestId, $durationMs, $errorMessage, $errorTrace,
-            $responseStatus, $responseSize, $memoryPeakKb, $isSlow, $severity, $sessionId
+            $responseStatus, $responseSize, $memoryPeakKb, $isSlow, $severity,
+            $sessionId, $impersonatedByUserId
         ) {
-            // Serialize chain appends. The lock is released when the
-            // outermost transaction commits or rolls back.
-            DB::table('audit_chain_locks')
-                ->where('id', self::LOCK_ROW_ID)
-                ->lockForUpdate()
-                ->first();
+            DB::table('audit_chain_locks')->where('id', self::LOCK_ROW_ID)->lockForUpdate()->first();
 
-            // Safe to read: any concurrent writer is blocked on the lock row
-            // above, so no other insert can land between this read and the
-            // create below.
             $lastLog = AuditLog::orderBy('id', 'desc')->first();
             $previousHash = $lastLog ? $lastLog->chain_hash : '0';
 
@@ -62,8 +62,6 @@ class AuditService
             $timestamp = now();
             $severity = $severity ?? self::severityFromLogType($logType);
             $environment = app()->environment();
-
-            $impersonatedByUserId = $impersonatedByUserId ?? self::resolveImpersonatedBy();
 
             $payload = self::buildPayload([
                 'previous_hash' => $previousHash,
@@ -84,6 +82,7 @@ class AuditService
             $payloadHash = hash('sha256', $payload);
             $chainHash = hash('sha256', $previousHash . $payloadHash);
 
+            // Pass arrays directly — AuditLog::$casts handles JSON encoding once
             return AuditLog::create([
                 'previous_hash' => $previousHash,
                 'payload_hash' => $payloadHash,
@@ -103,8 +102,8 @@ class AuditService
                 'environment' => $environment,
                 'table_name' => $tableName,
                 'record_id' => $recordId,
-                'old_values' => $oldValues ? json_encode($oldValues) : null,
-                'new_values' => $newValues ? json_encode($newValues) : null,
+                'old_values' => $oldValues,
+                'new_values' => $newValues,
                 'user_agent' => $userAgent,
                 'request_method' => $requestMethod,
                 'request_path' => $requestPath,
@@ -117,67 +116,21 @@ class AuditService
         });
     }
 
-    public static function logWarning(
-        string $action,
-        string $tableName,
-        int $recordId = 0,
-        ?array $context = null
-    ): AuditLog {
-        return self::log(
-            action: $action,
-            tableName: $tableName,
-            recordId: $recordId,
-            newValues: $context,
-            logType: 'warning',
-            severity: 'warning'
-        );
+    public static function logWarning(string $action, string $tableName, int $recordId = 0, ?array $context = null): AuditLog
+    {
+        return self::log(action: $action, tableName: $tableName, recordId: $recordId, newValues: $context, logType: 'warning', severity: 'warning');
     }
 
-    public static function logError(
-        string $action,
-        string $tableName,
-        int $recordId = 0,
-        ?string $errorMessage = null,
-        ?string $errorTrace = null,
-        ?array $context = null,
-        ?int $httpStatus = null
-    ): AuditLog {
-        return self::log(
-            action: $action,
-            tableName: $tableName,
-            recordId: $recordId,
-            newValues: $context,
-            logType: 'error',
-            httpStatus: $httpStatus ?? 500,
-            errorMessage: $errorMessage,
-            errorTrace: $errorTrace,
-            severity: 'error'
-        );
+    public static function logError(string $action, string $tableName, int $recordId = 0, ?string $errorMessage = null, ?string $errorTrace = null, ?array $context = null, ?int $httpStatus = null): AuditLog
+    {
+        return self::log(action: $action, tableName: $tableName, recordId: $recordId, newValues: $context, logType: 'error', httpStatus: $httpStatus ?? 500, errorMessage: $errorMessage, errorTrace: $errorTrace, severity: 'error');
     }
 
-    public static function logCritical(
-        string $action,
-        string $tableName,
-        int $recordId = 0,
-        ?array $context = null,
-        ?string $errorMessage = null
-    ): AuditLog {
-        return self::log(
-            action: $action,
-            tableName: $tableName,
-            recordId: $recordId,
-            newValues: $context,
-            logType: 'error',
-            httpStatus: 500,
-            errorMessage: $errorMessage,
-            severity: 'critical'
-        );
+    public static function logCritical(string $action, string $tableName, int $recordId = 0, ?array $context = null, ?string $errorMessage = null): AuditLog
+    {
+        return self::log(action: $action, tableName: $tableName, recordId: $recordId, newValues: $context, logType: 'error', httpStatus: 500, errorMessage: $errorMessage, severity: 'critical');
     }
 
-    /**
-     * Verify the integrity of the audit chain. Uses the same payload format
-     * as log() so hashes are reproducible.
-     */
     public static function verifyChain(): array
     {
         $logs = AuditLog::orderBy('id', 'asc')->get();
@@ -186,6 +139,9 @@ class AuditService
         $brokenAt = null;
 
         foreach ($logs as $log) {
+            $oldValues = is_string($log->old_values) ? json_decode($log->old_values, true) : $log->old_values;
+            $newValues = is_string($log->new_values) ? json_decode($log->new_values, true) : $log->new_values;
+
             $payload = self::buildPayload([
                 'previous_hash' => $log->previous_hash,
                 'user_id' => $log->user_id,
@@ -196,8 +152,8 @@ class AuditService
                 'http_status' => $log->http_status,
                 'table_name' => $log->table_name,
                 'record_id' => $log->record_id,
-                'old_values' => $log->old_values,
-                'new_values' => $log->new_values,
+                'old_values' => $oldValues,
+                'new_values' => $newValues,
                 'user_agent' => $log->user_agent,
                 'timestamp' => $log->timestamp,
             ]);
@@ -222,15 +178,9 @@ class AuditService
         ];
     }
 
-    /**
-     * Canonical JSON of the fields that enter the hash. Microsecond
-     * timestamp so two identical events in the same second do not collide
-     * on payload_hash.
-     */
     protected static function buildPayload(array $fields): string
     {
         $fields['timestamp'] = self::formatTimestamp($fields['timestamp']);
-
         return json_encode($fields);
     }
 
@@ -249,19 +199,12 @@ class AuditService
         };
     }
 
-    /**
-     * When the request carries X-Impersonated-By (set by Api::dispatch from
-     * session during an admin impersonation session), tag the entry so it is
-     * obvious the action was performed on behalf of, not by, the target user.
-     */
     protected static function resolveImpersonatedBy(): ?int
     {
         if (app()->runningInConsole()) {
             return null;
         }
-
         $header = request()->header('X-Impersonated-By');
-
         return $header !== null && $header !== '' ? (int) $header : null;
     }
 }

@@ -75,7 +75,7 @@ class PSTimesheet extends Model
     // Helper methods
     public function canRecall(): bool
     {
-        return in_array($this->status, ['draft', 'template_generated', 'external_pending']);
+        return in_array($this->status, ['draft', 'template_generated', 'external_pending', 'external_signed'], true);
     }
 
     public function getTotalHoursAttribute(): float

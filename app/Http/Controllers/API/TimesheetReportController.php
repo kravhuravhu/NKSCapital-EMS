@@ -16,6 +16,7 @@ use Illuminate\Support\Facades\Storage;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Carbon\Carbon;
 use App\Support\RoleCheck;
+use App\Support\Access;
 
 class TimesheetReportController extends Controller
 {
@@ -290,11 +291,7 @@ class TimesheetReportController extends Controller
             'level2Approver:id,first_name,last_name',
         ]);
 
-        if ($user->role === 'manager') {
-            $query->whereHas('user', function ($q) use ($user) {
-                $q->where('manager_id', $user->id);
-            });
-        }
+        Access::scopeToTeam($query, $user, 'timesheet');
 
         if ($request->has('user_id')) {
             $query->where('user_id', $request->user_id);

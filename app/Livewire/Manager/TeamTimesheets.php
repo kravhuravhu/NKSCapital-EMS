@@ -44,7 +44,7 @@ class TeamTimesheets extends Component
         }
 
         // managers get all timesheets via history endpoint
-        $response = Api::get('/timesheet/pr/history', $query);
+        $response = Api::get('/timesheet/report/pr-history', $query);
 
         if (!$response['ok']) {
             $this->error = $response['message'] ?? 'Unable to load team timesheets.';

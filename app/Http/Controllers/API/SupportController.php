@@ -233,6 +233,11 @@ class SupportController extends Controller
         $actor = $this->requireAdmin();
         $target = User::findOrFail($id);
 
+        $restricted = RoleCheck::has($target, ['admin', 'super_admin', 'director', 'operational_manager']);
+        if ($restricted && !RoleCheck::has($actor, ['super_admin'])) {
+            return response()->json(['status' => 'error', 'message' => 'Only a super admin can impersonate privileged roles.'], 403);
+        }
+
         if (RoleCheck::has($target, ['admin', 'super_admin'])) {
             return response()->json(['status' => 'error', 'message' => 'Cannot impersonate another administrator.'], 403);
         }

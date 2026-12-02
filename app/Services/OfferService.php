@@ -336,7 +336,7 @@ class OfferService
                 ?? $this->mapEmploymentTypeToServiceType($requisition->employment_type);
 
             // Generate employee number
-            $employeeNumber = EmployeeNumberService::generate();
+            $employeeNumber = app(EmployeeNumberService::class)->generate();
 
             // Generate a temporary password
             $tempPassword = Str::random(12);
@@ -364,10 +364,9 @@ class OfferService
                 'hire_date' => $offer->start_date?->toDateString() ?? now()->toDateString(),
                 'is_active' => true,
                 'pending_company_email' => true,
-                'leave_balance_annual' => (float) ($annualConfig?->default_entitlement ?? 0),
-                'leave_balance_sick' => (float) ($sickConfig?->default_entitlement ?? 0),
-                'leave_balance_family' => (float) ($familyConfig?->default_entitlement ?? 0),
             ]);
+
+            app(LeaveAccrualService::class)->initialBalances($employee);
 
             $employee->assignRole($data['role'] ?? 'employee');
 

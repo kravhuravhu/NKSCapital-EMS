@@ -8,6 +8,7 @@ use Carbon\Carbon;
 use Livewire\Component;
 use Livewire\WithFileUploads;
 use App\Livewire\Concerns\HasFlashMessages;
+use Illuminate\Support\Str;
 
 class Leave extends Component
 {
@@ -286,11 +287,6 @@ class Leave extends Component
             return;
         }
 
-        if (! empty($this->conflicts)) {
-            $this->error = 'A teammate in your department is already on leave on some of these dates.';
-            return;
-        }
-
         $reason = $this->isOtherReason ? $this->reasonCustom : $this->reasonOption;
 
         if (! empty($this->handover)) {
@@ -323,7 +319,7 @@ class Leave extends Component
         $this->load();
 
         $this->flash = $autoApproved
-            ? "Leave approved automatically. {$days} " . \Illuminate\Support\Str::plural('day', $days) . ' will show on your timesheet.'
+            ? "Leave approved automatically. {$days} " . Str::plural('day', $days) . ' will show on your timesheet.'
             : 'Leave request submitted. Your manager has been notified.' . ($needsProof ? ' You will need to upload proof once it is approved.' : '');
 
         if ($noApprover) {
@@ -355,7 +351,7 @@ class Leave extends Component
         $returned = (float) ($response['data']['days_returned'] ?? 0);
 
         $this->load();
-        $this->flash = 'Leave request cancelled.' . ($returned > 0 ? " {$returned} " . \Illuminate\Support\Str::plural('day', $returned) . ' returned to your balance.' : '');
+        $this->flash = 'Leave request cancelled.' . ($returned > 0 ? " {$returned} " . Str::plural('day', $returned) . ' returned to your balance.' : '');
     }
 
     public function openProof(int $id): void

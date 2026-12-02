@@ -15,6 +15,7 @@ use App\Models\Requisition;
 use App\Models\User;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
+use App\Models\SystemConfig;
 
 class ReportingService
 {
@@ -232,19 +233,42 @@ class ReportingService
             ->with('user:id,first_name,last_name,employee_number')
             ->get();
 
-        // Hourly rate assumption — can be refined with contract rates
-        $defaultRate = 500.00;
-        $overtimeMultiplier = 1.5;
+        // Financial configuration
+        $defaultRate = (float) SystemConfig::get('payroll.default_hourly_rate', 500.00);
+        $overtimeMultiplier = (float) SystemConfig::get('payroll.overtime_multiplier', 1.5);
+        $psMultiplier = (float) SystemConfig::get('payroll.ps_billing_multiplier', 1.6);
 
-        $prCost = $prTimesheets->sum(fn ($t) =>
-            ($t->total_regular_hours * $defaultRate) +
-            ($t->total_overtime_hours * $defaultRate * $overtimeMultiplier)
-        );
+        // Get hourly rate from employee's active contract
+        $rateFor = function ($user) use ($defaultRate) {
+            $contract = $user?->contracts()
+                ->where('status', 'active')
+                ->latest('effective_date')
+                ->first();
 
-        $psBilling = $psTimesheets->sum(fn ($t) => $t->total_hours * ($defaultRate * 1.6));
+            return ($contract && $contract->salary_annual)
+                ? round((float) $contract->salary_annual / 2080, 2)
+                : $defaultRate;
+        };
+
+        // Calculate PR employee costs
+        $prCost = $prTimesheets->sum(function ($t) use ($rateFor, $overtimeMultiplier) {
+            $rate = $rateFor($t->user);
+
+            return ($t->total_regular_hours * $rate)
+                + ($t->total_overtime_hours * $rate * $overtimeMultiplier);
+        });
+
+        // Calculate PS client billing
+        $psBilling = $psTimesheets->sum(function ($t) use ($rateFor, $psMultiplier) {
+            return $t->total_hours * ($rateFor($t->user) * $psMultiplier);
+        });
 
         return [
-            'period' => ['from' => $from->toDateString(), 'to' => $to->toDateString()],
+            'period' => [
+                'from' => $from->toDateString(),
+                'to' => $to->toDateString(),
+            ],
+
             'summary' => [
                 'pr_timesheets_approved' => $prTimesheets->count(),
                 'pr_cost_estimate' => round($prCost, 2),
@@ -252,24 +276,52 @@ class ReportingService
                 'ps_billing_estimate' => round($psBilling, 2),
                 'gross_margin' => round($psBilling - $prCost, 2),
             ],
+
             'default_hourly_rate' => $defaultRate,
-            'by_employee' => $prTimesheets->groupBy('user_id')->map(function ($group) use ($defaultRate, $overtimeMultiplier) {
-                $user = $group->first()->user;
-                $reg = $group->sum('total_regular_hours');
-                $ot = $group->sum('total_overtime_hours');
-                return [
-                    'employee' => $user->only(['id', 'first_name', 'last_name', 'employee_number', 'position']),
-                    'regular_hours' => round($reg, 2),
-                    'overtime_hours' => round($ot, 2),
-                    'estimated_cost' => round(($reg * $defaultRate) + ($ot * $defaultRate * $overtimeMultiplier), 2),
-                ];
-            })->values(),
-            'ps_by_client' => $psTimesheets->groupBy(fn ($t) => $t->user->client?->company_name ?? 'Unassigned')
-                ->map(fn ($group, $client) => [
-                    'client' => $client,
-                    'total_hours' => round($group->sum(fn ($t) => $t->total_hours), 2),
-                    'estimated_billing' => round($group->sum(fn ($t) => $t->total_hours) * ($defaultRate * 1.6), 2),
-                ])->values(),
+
+            // PR employee breakdown
+            'by_employee' => $prTimesheets->groupBy('user_id')
+                ->map(function ($group) use ($rateFor, $overtimeMultiplier) {
+                    $user = $group->first()->user;
+
+                    $reg = $group->sum('total_regular_hours');
+                    $ot = $group->sum('total_overtime_hours');
+
+                    $rate = $rateFor($user);
+
+                    return [
+                        'employee' => $user->only([
+                            'id',
+                            'first_name',
+                            'last_name',
+                            'employee_number',
+                            'position',
+                        ]),
+                        'regular_hours' => round($reg, 2),
+                        'overtime_hours' => round($ot, 2),
+                        'hourly_rate' => $rate,
+                        'estimated_cost' => round(
+                            ($reg * $rate) + ($ot * $rate * $overtimeMultiplier),
+                            2
+                        ),
+                    ];
+                })->values(),
+
+            // PS client breakdown
+            'ps_by_client' => $psTimesheets
+                ->groupBy(fn ($t) => $t->user->client?->company_name ?? 'Unassigned')
+                ->map(function ($group, $client) use ($rateFor, $psMultiplier) {
+
+                    $totalBilling = $group->sum(function ($t) use ($rateFor, $psMultiplier) {
+                        return $t->total_hours * ($rateFor($t->user) * $psMultiplier);
+                    });
+
+                    return [
+                        'client' => $client,
+                        'total_hours' => round($group->sum('total_hours'), 2),
+                        'estimated_billing' => round($totalBilling, 2),
+                    ];
+                })->values(),
         ];
     }
 

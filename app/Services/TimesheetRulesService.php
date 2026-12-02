@@ -24,12 +24,34 @@ class TimesheetRulesService
 {
     public function config(): array
     {
+        $deadline = SystemConfig::get('timesheet.submission_deadline_day')
+            ?? SystemConfig::get('timesheet.deadline_day', 29);
+
         return [
             'max_hours_per_day' => (float) SystemConfig::get('timesheet.max_hours_per_day', 12),
             'allow_future_entries' => filter_var(SystemConfig::get('timesheet.allow_future_entries', false), FILTER_VALIDATE_BOOLEAN),
-            'deadline_day' => max(1, (int) SystemConfig::get('timesheet.submission_deadline_day', 29)),
+            'deadline_day' => max(1, (int) $deadline),
             'close_after_days' => max(0, (int) SystemConfig::get('timesheet.close_after_days', 0)),
         ];
+    }
+
+    private function assignedOn(User $user, Project $project, Collection $assignments, Carbon $date): bool
+    {
+        if ((int) $user->project_id === (int) $project->id) {
+            return true;
+        }
+
+        // PS employees assigned to a client may log against that client's projects
+        if ($user->employee_type === 'ps' && $user->client_id && (int) $project->client_id === (int) $user->client_id) {
+            return true;
+        }
+
+        return $assignments->contains(function ($a) use ($date) {
+            if ($a->assigned_date && $date->lt($a->assigned_date->copy()->startOfDay())) {
+                return false;
+            }
+            return $a->end_date ? $date->lte($a->end_date->copy()->startOfDay()) : (bool) $a->is_active;
+        });
     }
 
     /** The latest date an entry may carry: today, unless future entries are allowed. */
@@ -134,24 +156,6 @@ class TimesheetRulesService
         }
 
         return array_values($problems);
-    }
-
-    private function assignedOn(User $user, Project $project, Collection $assignments, Carbon $date): bool
-    {
-        // The user's primary project always counts, as it does on the assigned-projects list
-        if ((int) $user->project_id === (int) $project->id) {
-            return true;
-        }
-
-        return $assignments->contains(function ($a) use ($date) {
-            if ($a->assigned_date && $date->lt($a->assigned_date->copy()->startOfDay())) {
-                return false;
-            }
-
-            return $a->end_date
-                ? $date->lte($a->end_date->copy()->startOfDay())
-                : (bool) $a->is_active;   // an open-ended assignment that was switched off has no known end
-        });
     }
 
     /** End of the day the timesheet for this month is due. */

@@ -106,7 +106,14 @@ class Offer extends Model
     public function canAccept(): bool
     {
         return $this->status === 'extended'
-            && (!$this->expiry_date || $this->expiry_date->isFuture());
+            && (!$this->expiry_date || !$this->expiry_date->copy()->endOfDay()->isPast());
+    }
+
+    public function isExpired(): bool
+    {
+        return $this->status === 'extended'
+            && $this->expiry_date
+            && $this->expiry_date->copy()->endOfDay()->isPast();
     }
 
     public function canDecline(): bool
@@ -117,13 +124,6 @@ class Offer extends Model
     public function canWithdraw(): bool
     {
         return in_array($this->status, ['extended']);
-    }
-
-    public function isExpired(): bool
-    {
-        return $this->status === 'extended'
-            && $this->expiry_date
-            && $this->expiry_date->isPast();
     }
 
     public function daysUntilExpiry(): ?int

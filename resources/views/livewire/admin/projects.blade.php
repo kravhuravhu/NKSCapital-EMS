@@ -164,10 +164,6 @@
                                 </div>
                             </dl>
 
-                            <div class="nks-field">
-                                <label class="nks-label">Admin password <span class="nks-required">*</span></label>
-                                <input type="password" wire:model="updatePassword" class="nks-input" autocomplete="current-password">
-                            </div>
                             <footer class="ap-card-foot">
                                 <button type="button" wire:click="openView({{ $p['id'] }})" class="nks-btn nks-btn--outline nks-btn--sm">
                                     <i class="fa-solid fa-eye"></i>
@@ -606,6 +602,10 @@
                             @endforeach
                         </select>
                         <span class="nks-help">The assigned manager becomes the L1 approver for PR timesheets on this project.</span>
+                    </div>
+                    <div class="nks-field">
+                        <label class="nks-label">Your password <span class="nks-required">*</span></label>
+                        <input type="password" wire:model="assignManagerPassword" class="nks-input" autocomplete="current-password">
                     </div>
                 </div>
                 <footer class="nks-modal-foot">

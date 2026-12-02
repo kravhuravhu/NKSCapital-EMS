@@ -5,6 +5,7 @@ namespace App\Livewire\Admin;
 use App\Support\Api;
 use Livewire\Component;
 use App\Livewire\Concerns\HasFlashMessages;
+use Illuminate\Support\Facades\Auth;
 
 class EmployeeTypes extends Component
 {
@@ -196,6 +197,7 @@ class EmployeeTypes extends Component
         $this->showDelete = false;
         $this->deleteId = null;
         $this->deleteName = '';
+        $this->deletePassword = '';
     }
 
     public function submitDelete(): void

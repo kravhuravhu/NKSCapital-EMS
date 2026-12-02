@@ -21,14 +21,9 @@ class LeaveApprovalService
      *     'errors' => array
      *   ]
      */
-    public function evaluateApplication(
-        User $user,
-        string $leaveType,
-        float $daysTaken,
-        bool $hasAttachment = false
-    ): array {
+    public function evaluateApplication(User $user, string $leaveType, float $daysTaken, bool $hasAttachment = false): array
+    {
         $config = LeaveConfig::where('leave_type', $leaveType)->first();
-
         if (!$config) {
             return [
                 'status' => 'rejected',
@@ -38,7 +33,6 @@ class LeaveApprovalService
             ];
         }
 
-        // 1. Service-month requirement
         $minMonths = (float) $config->min_service_months;
         if ($minMonths > 0 && !$user->meetsMinService($minMonths)) {
             $months = $user->getMonthsOfService();
@@ -46,34 +40,25 @@ class LeaveApprovalService
                 'status' => 'rejected',
                 'reason' => "You must have at least {$minMonths} months of service for {$leaveType} leave. You currently have {$months} months.",
                 'requires_proof' => false,
-                'errors' => [
-                    'service_months' => [
-                        'required' => $minMonths,
-                        'current' => $months,
-                        'suggestion' => 'You may apply for unpaid leave instead.',
-                    ],
-                ],
+                'errors' => ['service_months' => ['required' => $minMonths, 'current' => $months]],
             ];
         }
 
-        // 2. Determine approval path
-        $isAutoApprovable = $config->isAutoApprovable($daysTaken);
-        $requiresProof = $config->requiresProofFor($daysTaken);
-
-        // Auto-approve path (sick leave 1-2 days only)
-        if ($isAutoApprovable) {
+        if ($config->requires_attachment && !$hasAttachment && ($config->min_days_attachment <= 0 || $daysTaken >= $config->min_days_attachment)) {
             return [
-                'status' => 'auto_approved',
-                'reason' => 'Auto-approved',
+                'status' => 'rejected',
+                'reason' => "A supporting attachment is required when applying for {$leaveType} leave.",
                 'requires_proof' => false,
-                'errors' => [],
+                'errors' => ['attachment' => ['Supporting document is required.']],
             ];
         }
 
-        // Manual path
+        $requiresProof = $config->requiresProofFor($daysTaken) && !$hasAttachment;
+        $isAutoApprovable = $config->isAutoApprovable($daysTaken) && !$requiresProof;
+
         return [
-            'status' => 'pending',
-            'reason' => 'Awaiting approval',
+            'status' => $isAutoApprovable ? 'auto_approved' : 'pending',
+            'reason' => $isAutoApprovable ? 'Auto-approved' : 'Awaiting approval',
             'requires_proof' => $requiresProof,
             'errors' => [],
         ];

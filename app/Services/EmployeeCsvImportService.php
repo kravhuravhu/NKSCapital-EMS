@@ -113,7 +113,7 @@ class EmployeeCsvImportService
                     $data, $clients, $projects, $managers, $actor, $onboarding,
                     $annualDefault, $sickDefault, $familyDefault
                 ) {
-                    $employeeNumber = EmployeeNumberService::generate();
+                    $employeeNumber = app(EmployeeNumberService::class)->generate();
                     $tempPassword = Str::random(12);
 
                     $user = User::create([
@@ -135,10 +135,9 @@ class EmployeeCsvImportService
                         'hire_date' => $data['hire_date'] ?? now()->toDateString(),
                         'is_active' => true,
                         'pending_company_email' => true,
-                        'leave_balance_annual' => $annualDefault,
-                        'leave_balance_sick' => $sickDefault,
-                        'leave_balance_family' => $familyDefault,
                     ]);
+
+                    app(LeaveAccrualService::class)->initialBalances($employee);
 
                     $user->assignRole($data['role']);
 

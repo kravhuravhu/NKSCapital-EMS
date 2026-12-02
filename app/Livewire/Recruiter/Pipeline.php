@@ -41,7 +41,7 @@ class Pipeline extends Component
         'rejected' => 'Rejected',
     ];
 
-    public array $linearFlow = ['applied', 'screening', 'interview', 'offer', 'hired'];
+    public array $linearFlow = ['applied', 'screening', 'interview', 'offer'];
 
     public array $stats = [
         'total' => 0,
@@ -167,6 +167,11 @@ class Pipeline extends Component
 
         if ($newStage === 'rejected') {
             $this->openReject($candidateId);
+            return;
+        }
+
+        if ($newStage === 'hired') {
+            $this->error = 'To hire a candidate, accept their offer and use Convert to Employee.';
             return;
         }
 

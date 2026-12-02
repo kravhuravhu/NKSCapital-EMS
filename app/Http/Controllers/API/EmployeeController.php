@@ -18,6 +18,7 @@ use App\Support\Access;
 use App\Services\EmployeeLifecycleService;
 use App\Services\LeaveAccrualService;
 use Carbon\Carbon;
+use Illuminate\Support\Facades\Storage;
 
 class EmployeeController extends Controller
 {
@@ -189,6 +190,9 @@ class EmployeeController extends Controller
                 'full_name' => $user->full_name,
                 'email' => $user->email,
                 'phone' => $user->phone,
+                'address' => $user->address,
+                'emergency_contact_name' => $user->emergency_contact_name,
+                'emergency_contact_phone' => $user->emergency_contact_phone,
                 'department' => $user->department,
                 'position' => $user->position,
                 'role' => $user->role,

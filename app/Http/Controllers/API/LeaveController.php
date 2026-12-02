@@ -45,9 +45,13 @@ class LeaveController extends Controller
     {
         $user = Auth::user();
 
+        $startRule = in_array($request->leave_type, ['sick', 'family'], true)
+            ? 'required|date|after_or_equal:' . now()->subDays(30)->toDateString()
+            : 'required|date|after_or_equal:today';
+
         $validator = Validator::make($request->all(), [
             'leave_type' => 'required|in:annual,sick,family,unpaid,study,maternity,paternity',
-            'start_date' => 'required|date|after_or_equal:today',
+            'start_date' => $startRule,
             'end_date' => 'required|date|after_or_equal:start_date',
             'reason' => 'nullable|string|max:1000',
             'attachment' => 'nullable|file|mimes:pdf,jpg,jpeg,png,zip|max:10240',
@@ -666,7 +670,7 @@ class LeaveController extends Controller
         $user = Auth::user();
         $leaveRequest = LeaveRequest::findOrFail($request->leave_request_id);
 
-        if (!\App\Support\RoleCheck::has($user, ['manager', 'director', 'operational_manager', 'admin', 'super_admin'])) {
+        if (!RoleCheck::has($user, ['manager', 'director', 'operational_manager', 'admin', 'super_admin'])) {
             return response()->json(['status' => 'error', 'message' => 'Unauthorized'], 403);
         }
 
@@ -705,14 +709,17 @@ class LeaveController extends Controller
         // Weekends and public holidays do not count as approved days
         $approvedEndDate = app(WorkingDayService::class)->nthWorkingDayFrom($leaveRequest->start_date, $workingDayCount);
 
+        $hasHalfDay = abs(($approvedDays - floor($approvedDays)) - 0.5) < 0.01;
+
         $requiresProof = $config->requiresProofFor($approvedDays) && !$leaveRequest->hasProof();
         $isPendingProof = $requiresProof;
         $newStatus = $isPendingProof ? 'approved_pending_proof' : 'partially_approved';
 
         DB::transaction(function () use (
             $employee, $leaveRequest, $user, $config, $approvedDays,
-            $approvedEndDate, $isPendingProof, $requiresProof, $request, $newStatus
-        ) {
+            $approvedEndDate, $isPendingProof, $requiresProof,
+            $request, $newStatus, $hasHalfDay
+        ) { 
             $this->deductBalance($employee, $leaveRequest->leave_type, $approvedDays, $leaveRequest);
 
             $this->blockCalendar(
@@ -723,7 +730,8 @@ class LeaveController extends Controller
                 $leaveRequest,
                 !$isPendingProof,
                 $isPendingProof,
-                false
+                false,
+                hasHalfDay: $hasHalfDay
             );
 
             $leaveRequest->status = $newStatus;
@@ -1420,9 +1428,11 @@ class LeaveController extends Controller
     }
 
     /**
-     * Block calendar days for approved leave
+     * Block calendar days for approved leave.
+     * Supports half-day leave on the final working day.
      */
-    private function blockCalendar(User $user, Carbon $start, Carbon $end, string $leaveType, LeaveRequest $leaveRequest, bool $isApproved, bool $isPendingProof, bool $isUnpaidConversion): void {
+    private function blockCalendar(User $user, Carbon $start, Carbon $end, string $leaveType, LeaveRequest $leaveRequest, bool $isApproved, bool $isPendingProof, bool $isUnpaidConversion, bool $hasHalfDay = false): void {
+        
         $current = $start->copy();
         while ($current->lte($end)) {
             if (app(WorkingDayService::class)->isWorkingDay($current)) {
@@ -1437,9 +1447,13 @@ class LeaveController extends Controller
                         'is_approved' => $isApproved,
                         'is_pending_proof' => $isPendingProof,
                         'is_unpaid_conversion' => $isUnpaidConversion,
+                        'is_half_day' => (
+                            $hasHalfDay && $current->isSameDay($end)
+                        ),
                     ]
                 );
             }
+
             $current->addDay();
         }
     }
@@ -1454,5 +1468,15 @@ class LeaveController extends Controller
             ->whereYear('start_date', now()->year)
             ->whereIn('status', ['approved', 'auto_approved', 'partially_approved', 'approved_pending_proof', 'converted_to_unpaid'])
             ->sum('days_taken');
+    }
+
+    /**
+     * Refresh timesheets for the employee for the given date range
+     */
+    private function refreshTimesheets(User $employee, Carbon $start, Carbon $end): void
+    {
+        $service = app(TimesheetLeaveService::class);
+        $impact = $service->refreshForLeaveChange($employee, $start, $end);
+        $service->notifyImpact($employee, $impact);
     }
 }

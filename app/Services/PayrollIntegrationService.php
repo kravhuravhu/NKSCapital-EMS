@@ -17,69 +17,31 @@ class PayrollIntegrationService
      */
     public function export(User $actor, ?string $monthYear = null): PayrollSyncLog
     {
-        $month = $monthYear
-            ? Carbon::parse($monthYear)->startOfMonth()
-            : now()->startOfMonth();
+        $month = $monthYear ? Carbon::parse($monthYear)->startOfMonth() : now()->startOfMonth();
+        $exportService = app(PayrollExportService::class);
+        $payrollData = $exportService->generatePayrollData($month->format('Y-m-d'), null, false);
 
-        $timesheets = PRTimesheet::with('user:id,employee_number,first_name,last_name,department,position')
-            ->where('status', 'approved')
-            ->where('exported_to_payroll', false)
-            ->where('month_year', $month->format('Y-m-d'))
-            ->get();
-
-        if ($timesheets->isEmpty()) {
+        if (empty($payrollData['timesheets'])) {
             throw new \RuntimeException('No approved timesheets available for payroll export this period.');
         }
 
-        // Build CSV
-        $csv = "Employee Number,Employee Name,Department,Position,Month,Regular Hours,Overtime Hours,Total Hours,Approved Date,PDF Hash\n";
-        $totalAmount = 0;
-        $defaultRate = 500.00;
-
-        foreach ($timesheets as $t) {
-            $totalHours = (float) $t->total_regular_hours + (float) $t->total_overtime_hours;
-            $amount = ($t->total_regular_hours * $defaultRate)
-                    + ($t->total_overtime_hours * $defaultRate * 1.5);
-            $totalAmount += $amount;
-
-            $csv .= sprintf(
-                "%s,\"%s\",%s,\"%s\",%s,%.2f,%.2f,%.2f,%s,%s\n",
-                $t->user->employee_number,
-                $t->user->full_name,
-                $t->user->department ?? '',
-                $t->user->position ?? '',
-                $t->month_year->format('F Y'),
-                $t->total_regular_hours,
-                $t->total_overtime_hours,
-                $totalHours,
-                $t->level2_approved_at?->toDateTimeString() ?? '',
-                $t->pdf_hash ?? ''
-            );
-        }
-
         $filename = 'payroll-' . $month->format('Y-m') . '-' . time() . '.csv';
-        $path = 'payroll-exports/' . $filename;
-        Storage::disk('public')->put($path, $csv);
+        $path = $exportService->exportToCsv($payrollData, $filename);
 
-        // Create sync log
         $log = PayrollSyncLog::create([
             'month_year' => $month->format('Y-m-d'),
-            'records_count' => $timesheets->count(),
-            'total_amount' => round($totalAmount, 2),
+            'records_count' => $payrollData['summary']['total_employees'],
+            'total_amount' => $payrollData['summary']['total_amount'],
             'status' => 'pending',
             'payload' => [
                 'csv_path' => $path,
-                'employee_ids' => $timesheets->pluck('user_id')->toArray(),
+                'timesheet_ids' => $payrollData['summary']['timesheet_ids'],
             ],
             'initiated_by' => $actor->id,
         ]);
 
-        // Attempt webhook to external payroll system (best-effort)
         $this->pushToExternal($log);
-
-        // Mark timesheets as exported
-        PRTimesheet::whereIn('id', $timesheets->pluck('id'))
-            ->update(['exported_to_payroll' => true, 'exported_at' => now()]);
+        $exportService->markAsExported($payrollData['summary']['timesheet_ids']);
 
         AuditService::log(
             action: 'PAYROLL_EXPORTED',

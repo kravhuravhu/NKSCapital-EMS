@@ -77,17 +77,10 @@ class LeaveProofService
     public function convertToUnpaid(LeaveRequest $request, LeaveConfig $config): void
     {
         DB::transaction(function () use ($request, $config) {
-            $user = $request->user;
-            $days = (float) $request->days_taken;
-
-            // Restore original balance (sick) — we didn't deduct yet? Actually we did deduct on approval.
-            // The original approval already deducted from the original leave type. So we need to:
-            // 1. Refund original balance
-            // 2. Deduct from unpaid
-
+            $user = User::lockForUpdate()->findOrFail($request->user_id);
+            $days = (float) ($request->partial_approved_days ?? $request->days_taken);
             $originalType = $request->original_leave_type ?? $request->leave_type;
 
-            // Refund original
             $beforeRefund = $user->getLeaveBalance($originalType);
             $user->addLeaveBalance($originalType, $days);
             LeaveBalance::create([
@@ -95,86 +88,80 @@ class LeaveProofService
                 'leave_type' => $originalType,
                 'balance_before' => $beforeRefund,
                 'balance_after' => $beforeRefund + $days,
-                'adjustment_reason' => 'Refund — sick leave converted to unpaid (no proof)',
+                'adjustment_reason' => 'Refund — leave converted to unpaid (no proof)',
                 'reference_id' => $request->id,
                 'reference_type' => 'unpaid_conversion',
                 'related_leave_request_id' => $request->id,
-                'adjusted_by' => null,
                 'adjusted_at' => now(),
             ]);
 
-            // Deduct from unpaid (or fallback)
             $unpaidConfig = LeaveConfig::where('leave_type', 'unpaid')->first();
             $isInfiniteUnpaid = $unpaidConfig && $unpaidConfig->isInfinite();
 
             if ($isInfiniteUnpaid) {
-                // Just log; do not reduce balance
                 LeaveBalance::create([
                     'user_id' => $user->id,
                     'leave_type' => 'unpaid',
                     'balance_before' => $user->getLeaveBalance('unpaid'),
                     'balance_after' => $user->getLeaveBalance('unpaid'),
-                    'adjustment_reason' => 'Unpaid leave — infinite balance (no proof uploaded for sick leave)',
+                    'adjustment_reason' => 'Unpaid leave — infinite balance (no proof uploaded)',
                     'reference_id' => $request->id,
                     'reference_type' => 'unpaid_conversion',
                     'related_leave_request_id' => $request->id,
-                    'adjusted_by' => null,
                     'adjusted_at' => now(),
                 ]);
             } else {
                 $unpaidBefore = $user->getLeaveBalance('unpaid');
-                if ($unpaidBefore >= $days) {
-                    $user->deductLeaveBalance('unpaid', $days);
+                $fromUnpaid = min($unpaidBefore, $days);
+                if ($fromUnpaid > 0) {
+                    $user->deductLeaveBalance('unpaid', $fromUnpaid);
                     LeaveBalance::create([
                         'user_id' => $user->id,
                         'leave_type' => 'unpaid',
                         'balance_before' => $unpaidBefore,
-                        'balance_after' => $unpaidBefore - $days,
+                        'balance_after' => $unpaidBefore - $fromUnpaid,
                         'adjustment_reason' => 'Unpaid leave deducted (no proof uploaded)',
                         'reference_id' => $request->id,
                         'reference_type' => 'unpaid_conversion',
                         'related_leave_request_id' => $request->id,
-                        'adjusted_by' => null,
-                        'adjusted_at' => now(),
-                    ]);
-                } else {
-                    // Fallback to annual
-                    $shortfall = $days - $unpaidBefore;
-                    $user->deductLeaveBalance('unpaid', $unpaidBefore);
-                    $user->deductLeaveBalance('annual', $shortfall);
-
-                    LeaveBalance::create([
-                        'user_id' => $user->id,
-                        'leave_type' => 'annual',
-                        'balance_before' => $user->getLeaveBalance('annual') + $shortfall,
-                        'balance_after' => $user->getLeaveBalance('annual'),
-                        'adjustment_reason' => 'Fallback from unpaid (no proof uploaded for sick leave)',
-                        'reference_id' => $request->id,
-                        'reference_type' => 'annual_fallback',
-                        'is_fallback' => true,
-                        'related_leave_request_id' => $request->id,
-                        'adjusted_by' => null,
                         'adjusted_at' => now(),
                     ]);
                 }
+
+                $shortfall = round($days - $fromUnpaid, 2);
+                if ($shortfall > 0) {
+                    $annualBefore = $user->getLeaveBalance('annual');
+                    $deductAnnual = min($annualBefore, $shortfall);
+                    if ($deductAnnual > 0) {
+                        $user->deductLeaveBalance('annual', $deductAnnual);
+                        LeaveBalance::create([
+                            'user_id' => $user->id,
+                            'leave_type' => 'annual',
+                            'balance_before' => $annualBefore,
+                            'balance_after' => $annualBefore - $deductAnnual,
+                            'adjustment_reason' => 'Fallback from unpaid (no proof uploaded)',
+                            'reference_id' => $request->id,
+                            'reference_type' => 'annual_fallback',
+                            'is_fallback' => true,
+                            'related_leave_request_id' => $request->id,
+                            'adjusted_at' => now(),
+                        ]);
+                    }
+                }
             }
 
-            // Update leave request
             $request->original_leave_type = $originalType;
             $request->leave_type = 'unpaid';
             $request->status = 'converted_to_unpaid';
             $request->converted_to_unpaid_at = now();
             $request->save();
 
-            // Update calendar entries
-            LeaveCalendar::where('leave_request_id', $request->id)
-                ->update([
-                    'leave_type' => 'unpaid',
-                    'is_unpaid_conversion' => true,
-                    'is_pending_proof' => false,
-                ]);
+            LeaveCalendar::where('leave_request_id', $request->id)->update([
+                'leave_type' => 'unpaid',
+                'is_unpaid_conversion' => true,
+                'is_pending_proof' => false,
+            ]);
 
-            // Notify employee + manager
             $this->notifyConversion($request, $user, $days);
         });
     }

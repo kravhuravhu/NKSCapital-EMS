@@ -182,10 +182,6 @@
                                   placeholder="Any additional template notes or headers."></textarea>
                     </div>
                 </div>
-                <div class="nks-field">
-                    <label class="nks-label">Admin password <span class="nks-required">*</span></label>
-                    <input type="password" wire:model="updatePassword" class="nks-input" autocomplete="current-password">
-                </div>
                 <footer class="ct-modal-foot">
                     <button type="button" wire:click="closeUpload" class="nks-btn nks-btn--outline">Cancel</button>
                     <button type="button" wire:click="submitUpload" wire:loading.attr="disabled" wire:target="submitUpload"
@@ -215,13 +211,21 @@
                     <div class="nks-field">
                         <label class="nks-label">Replace File (optional)</label>
                         <input type="file" wire:model="updateFile"
-                               accept=".pdf,.doc,.docx"
-                               class="nks-input" style="height: auto; padding: 8px;">
+                            accept=".pdf,.doc,.docx"
+                            class="nks-input" style="height: auto; padding: 8px;">
                         <span class="nks-help">Leave blank to keep the existing file.</span>
                     </div>
                     <div class="nks-field">
                         <label class="nks-label">Template Content (optional)</label>
                         <textarea wire:model="updateForm.template_content" class="nks-textarea"></textarea>
+                    </div>
+
+                    <div class="nks-field">
+                        <label class="nks-label">Admin password <span class="nks-required">*</span></label>
+                        <input type="password"
+                            wire:model="updatePassword"
+                            class="nks-input"
+                            autocomplete="current-password">
                     </div>
                 </div>
                 <footer class="ct-modal-foot">

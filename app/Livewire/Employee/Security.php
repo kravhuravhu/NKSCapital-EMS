@@ -157,10 +157,7 @@ class Security extends Component
 
         $this->verifying2fa = true;
 
-        $response = Api::post('/auth/2fa/verify', [
-            'code' => $this->twoFactorCode,
-            'secret' => $this->twoFactorSetup['secret'] ?? '',
-        ]);
+        $response = Api::post('/security/2fa/verify', ['code' => $this->twoFactorCode]);
 
         if (! $response['ok']) {
             $this->error = $response['message'] ?? 'Code did not verify.';
