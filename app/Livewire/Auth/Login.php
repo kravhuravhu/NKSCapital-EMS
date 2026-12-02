@@ -29,8 +29,10 @@ class Login extends Component
     public function mount(): void
     {
         if ($redirect = request('redirect')) {
-            $this->intendedRedirect = $redirect;
-            Session::put('intended_url', $redirect);
+            if (is_string($redirect) && str_starts_with($redirect, '/') && ! str_starts_with($redirect, '//')) {
+                $this->intendedRedirect = $redirect;
+                Session::put('intended_url', $redirect);
+            }
         }
     }
 
@@ -91,16 +93,20 @@ class Login extends Component
 
         $data = $response['data'] ?? [];
 
-        if (!empty($data['requires_enrollment'])) {
+        if (! empty($data['requires_enrollment'])) {
             $user = User::find($data['user_id'] ?? null);
 
-            if (!$user) {
+            if (! $user) {
                 $this->error = 'Enrollment flow could not identify your account.';
                 return;
             }
 
             Auth::login($user);
-            $this->redirect($data['enrollment_url'] ?? route('portal.security'));
+            Session::regenerate();
+            Session::save();
+
+            $target = $data['enrollment_url'] ?? route('portal.security', [], false);
+            $this->redirect($target);
             return;
         }
 
@@ -150,8 +156,14 @@ class Login extends Component
 
         Session::put('api_token', $token);
         Auth::login($user);
+        Session::regenerate();
+        Session::save();
 
-        $redirect = Session::pull('intended_url') ?? route('portal.dashboard');
+        $intended = Session::pull('intended_url');
+        $redirect = (is_string($intended) && str_starts_with($intended, '/') && ! str_starts_with($intended, '//'))
+            ? $intended
+            : route('portal.dashboard', [], false);
+
         $this->redirect($redirect);
     }
 

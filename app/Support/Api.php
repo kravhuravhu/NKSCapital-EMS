@@ -3,6 +3,7 @@
 namespace App\Support;
 
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Facade;
 use Illuminate\Support\Facades\Session;
 
 class Api
@@ -51,48 +52,28 @@ class Api
 
     protected static function dispatch(string $method, string $path, array $payload): array
     {
-        $uri = self::API_PREFIX . '/' . ltrim($path, '/');
-
-        // create() routes GET payloads into the query string and non-GET payloads into
-        // the request body — no manual setContent() call needed, which is what fails
-        // on this Laravel build
-        $request = Request::create($uri, $method, $payload);
-
-        $request->headers->set('Accept', 'application/json');
-
-        if ($token = self::token()) {
-            $request->headers->set('Authorization', 'Bearer ' . $token);
-        }
-
-        if ($impersonatedBy = Session::get('impersonated_by_user_id')) {
-            $request->headers->set('X-Impersonated-By', (string) $impersonatedBy);
-        }
-
-        $request->headers->set('X-Requested-With', 'XMLHttpRequest');
-        $request->headers->set('X-Internal-Request', '1');
-
-        $response = app()->handle($request);
-        $status   = $response->getStatusCode();
-        $json     = json_decode($response->getContent(), true) ?? [];
-
-        return [
-            'ok'      => $status >= 200 && $status < 300,
-            'status'  => $status,
-            'data'    => $json['data']    ?? null,
-            'errors'  => $json['errors']  ?? null,
-            'message' => $json['message'] ?? null,
-            'raw'     => $json,
-        ];
+        return self::handleSubRequest($method, $path, $payload);
     }
 
     public static function upload(string $path, array $body = [], array $files = []): array
     {
-        $uri = self::API_PREFIX . '/' . ltrim($path, '/');
+        return self::handleSubRequest('POST', $path, $body, $files);
+    }
 
-        $request = Request::create($uri, 'POST', $body);
+    protected static function handleSubRequest(string $method, string $path, array $payload, array $files = []): array
+    {
+        $outerRequest = app()->bound('request') ? app('request') : null;
+        $router = app('router');
+        $outerRoute = $router->current();
 
+        $server = $outerRequest ? $outerRequest->server->all() : [];
+        unset($server['CONTENT_LENGTH'], $server['CONTENT_TYPE'], $server['HTTP_X_LIVEWIRE']);
+
+        $baseUrl = $outerRequest ? rtrim($outerRequest->getBaseUrl(), '/') : '';
+        $uri = $baseUrl . self::API_PREFIX . '/' . ltrim($path, '/');
+
+        $request = Request::create($uri, $method, $payload, [], $files, $server);
         $request->headers->set('Accept', 'application/json');
-
         $request->headers->set('X-Requested-With', 'XMLHttpRequest');
         $request->headers->set('X-Internal-Request', '1');
 
@@ -104,19 +85,48 @@ class Api
             $request->headers->set('X-Impersonated-By', (string) $impersonatedBy);
         }
 
-        $request->files->replace($files);
+        if (! empty($files)) {
+            $request->files->replace($files);
+        }
 
-        $response = app()->handle($request);
-        $status   = $response->getStatusCode();
-        $json     = json_decode($response->getContent(), true) ?? [];
+        try {
+            $response = app()->handle($request);
+        } finally {
+            if ($outerRequest) {
+                app()->instance('request', $outerRequest);
+                Facade::clearResolvedInstance('request');
+            }
+
+            if ($outerRoute && $outerRequest) {
+                // Restore router's current request/route references if possible
+                try {
+                    $ref = new \ReflectionObject($router);
+                    if ($ref->hasProperty('current')) {
+                        $prop = $ref->getProperty('current');
+                        $prop->setAccessible(true);
+                        $prop->setValue($router, $outerRoute);
+                    }
+                    if ($ref->hasProperty('currentRequest')) {
+                        $prop = $ref->getProperty('currentRequest');
+                        $prop->setAccessible(true);
+                        $prop->setValue($router, $outerRequest);
+                    }
+                } catch (\Throwable) {
+                    // Safe fallback: outer request is already restored in container
+                }
+            }
+        }
+
+        $status = $response->getStatusCode();
+        $json = json_decode($response->getContent(), true) ?? [];
 
         return [
-            'ok'      => $status >= 200 && $status < 300,
-            'status'  => $status,
-            'data'    => $json['data']    ?? null,
-            'errors'  => $json['errors']  ?? null,
+            'ok' => $status >= 200 && $status < 300,
+            'status' => $status,
+            'data' => $json['data'] ?? null,
+            'errors' => $json['errors'] ?? null,
             'message' => $json['message'] ?? null,
-            'raw'     => $json,
+            'raw' => $json,
         ];
     }
 }

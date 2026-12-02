@@ -10,7 +10,7 @@ use App\Livewire\Concerns\HandlesOnboarding;
 
 class EmployeeManagement extends Component
 {
-    use HasFlashMessages;
+    use HasFlashMessages, HandlesOnboarding;
 
     public bool $loading = true;
     public ?string $error = null;
