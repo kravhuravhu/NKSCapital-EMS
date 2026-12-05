@@ -43,7 +43,7 @@ class AuditController extends Controller
             return response()->json(['status' => 'error', 'message' => 'Validation failed', 'errors' => $validator->errors()], 422);
         }
 
-        $query = AuditLog::with('user:id,first_name,last_name,email');
+        $query = AuditLog::with('user:id,first_name,last_name,email,profile_photo');
 
         if ($request->filled('user_id'))      $query->where('user_id', $request->user_id);
         if ($request->filled('action'))       $query->where('action', 'like', "%{$request->action}%");
@@ -102,7 +102,7 @@ class AuditController extends Controller
         $to = Carbon::parse($request->to)->endOfDay();
         $format = $request->format ?? 'json';
 
-        $logs = AuditLog::with('user:id,first_name,last_name,email')
+        $logs = AuditLog::with('user:id,first_name,last_name,email,profile_photo')
             ->whereBetween('timestamp', [$from, $to])
             ->orderBy('timestamp')
             ->get();

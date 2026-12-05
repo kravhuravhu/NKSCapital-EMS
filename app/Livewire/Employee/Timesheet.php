@@ -138,7 +138,7 @@ class Timesheet extends Component
 
         $this->closeOvertimeRequest();
         $this->loadOvertimeAndPolicy();
-        $this->flash = 'Overtime pre-approval request sent to your manager.';
+        $this->flash = 'Pre-approval request sent to your manager.';
     }
 
     protected function loadProjects(): void
@@ -243,21 +243,29 @@ class Timesheet extends Component
                         ]])
                         ->all();
 
-                    // Regular and overtime rows of the same day/project/task become one UI row
+                    // Regular, overtime and weekend/holiday rows of the same day/project/task become one UI row
                     $loaded = $rows
                         ->filter(fn ($d) => ($d['entry_type'] ?? 'work') === 'work')
                         ->groupBy(fn ($d) => substr($d['work_date'], 0, 10) . '|' . ($d['project_id'] ?? '') . '|' . ($d['task_description'] ?? ''))
                         ->map(function ($group) {
                             $first = $group->first();
-                            $regular = $group->filter(fn ($d) => ! (bool) ($d['is_overtime'] ?? false))->sum(fn ($d) => (float) $d['hours_worked']);
-                            $overtime = $group->filter(fn ($d) => (bool) ($d['is_overtime'] ?? false))->sum(fn ($d) => (float) $d['hours_worked']);
+                            $cat = fn ($d) => $d['hour_category'] ?? ((bool) ($d['is_overtime'] ?? false) ? 'overtime' : 'standard');
+
+                            $standard = $group->filter(fn ($d) => $cat($d) === 'standard')
+                                ->sum(fn ($d) => (float) $d['hours_worked']);
+                            $overtime = $group->filter(fn ($d) => $cat($d) === 'overtime')
+                                ->sum(fn ($d) => (float) $d['hours_worked']);
+                            $weekendHoliday = $group->filter(fn ($d) => $cat($d) === 'weekend_holiday')
+                                ->sum(fn ($d) => (float) $d['hours_worked']);
 
                             return [
                                 'work_date' => substr($first['work_date'], 0, 10),
                                 'project_id' => $first['project_id'],
                                 'task_description' => $first['task_description'] ?? '',
-                                'hours_worked' => number_format($regular, 2, '.', ''),
+                                'hours_worked' => number_format($standard, 2, '.', ''),
                                 'overtime_hours' => number_format($overtime, 2, '.', ''),
+                                'weekend_holiday_hours' => number_format($weekendHoliday, 2, '.', ''),
+                                'is_wfh' => (bool) ($first['is_wfh'] ?? false),
                             ];
                         })
                         ->values()
@@ -316,15 +324,30 @@ class Timesheet extends Component
             return;
         }
 
-        // Weekends are overtime only: clear any regular hours
-        if (Carbon::parse($date)->isWeekend()) {
+        // Weekends & public holidays use the Weekend/Holiday column only.
+        // Normal weekdays use Standard + Overtime only.
+        if ($this->isWeekendOrHoliday($date)) {
             $this->entries[$index]['hours_worked'] = '0.00';
+            $this->entries[$index]['overtime_hours'] = '0.00';
+        } else {
+            $this->entries[$index]['weekend_holiday_hours'] = '0.00';
         }
     }
 
     public function isLeaveDay(string $date): bool
     {
         return isset($this->leaveDays[$date]);
+    }
+
+    public function isWeekendOrHoliday(?string $date): bool
+    {
+        if (empty($date)) {
+            return false;
+        }
+
+        $d = Carbon::parse($date);
+
+        return $d->isWeekend() || app(WorkingDayService::class)->isHoliday($d);
     }
 
     public function getIsEditableProperty(): bool
@@ -481,6 +504,7 @@ class Timesheet extends Component
             'task_description' => '',
             'hours_worked' => '8.00',
             'overtime_hours' => '0.00',
+            'weekend_holiday_hours' => '0.00',
             'is_wfh' => false,
         ], $overrides);
     }
@@ -577,7 +601,7 @@ class Timesheet extends Component
         return (float) str_replace(',', '.', (string) $value);
     }
 
-    public function getRegularHoursProperty(): float
+    public function getStandardHoursProperty(): float
     {
         return collect($this->entries)->sum(fn ($e) => $this->hours($e['hours_worked']));
     }
@@ -587,9 +611,14 @@ class Timesheet extends Component
         return collect($this->entries)->sum(fn ($e) => $this->hours($e['overtime_hours']));
     }
 
+    public function getWeekendHolidayHoursProperty(): float
+    {
+        return collect($this->entries)->sum(fn ($e) => $this->hours($e['weekend_holiday_hours'] ?? 0));
+    }
+
     public function getTotalHoursProperty(): float
     {
-        return $this->regularHours + $this->overtimeHours;
+        return $this->standardHours + $this->overtimeHours + $this->weekendHolidayHours;
     }
 
     public function getLeaveTakenProperty(): float
@@ -597,10 +626,55 @@ class Timesheet extends Component
         return count($this->leaveDaysInMonth);
     }
 
+    /**
+     * Fixed-hour arrangements (Permanent, Client Contractor 160h): the worked
+     * target is 160 - (leave days × daily_regular_hours) so leave reduces the
+     * hours the employee still needs to log.
+     * General Independent Contractor: no fixed target (returns null).
+     */
+    public function getTargetHoursProperty(): ?float
+    {
+        $fixed = $this->policy['fixed_monthly_hours'] ?? null;
+
+        if ($fixed === null || ($this->policy['arrangement'] ?? 'permanent') === 'general_contractor') {
+            return null;
+        }
+
+        $dailyRegular = (float) ($this->policy['daily_regular_hours'] ?? 8);
+        $leaveDays = count($this->leaveDaysInMonth);
+
+        return max(0.0, (float) $fixed - ($leaveDays * $dailyRegular));
+    }
+
+    /** Label shown to the user: the fixed 160h reference, or null for general contractors. */
+    public function getTargetHoursLabelProperty(): ?string
+    {
+        $fixed = $this->policy['fixed_monthly_hours'] ?? null;
+
+        if ($fixed === null || ($this->policy['arrangement'] ?? 'permanent') === 'general_contractor') {
+            return null;
+        }
+
+        return number_format((float) $fixed, 0) . 'h';
+    }
+
+    public function getArrangementLabelProperty(): string
+    {
+        return match ($this->policy['arrangement'] ?? 'permanent') {
+            'permanent' => 'Permanent Employee',
+            'client_contractor_160' => 'Client Contractor (160h)',
+            'general_contractor' => 'General Independent Contractor',
+            default => ucfirst(str_replace('_', ' ', $this->policy['arrangement'] ?? 'Unknown')),
+        };
+    }
+
     public function getProgressPercentProperty(): int
     {
-        $target = $this->workingDaysTarget * 8;
-        if ($target <= 0) return 0;
+        $target = $this->targetHours;
+
+        if ($target === null || $target <= 0) {
+            return 0;
+        }
 
         return min(100, (int) round(($this->totalHours / $target) * 100));
     }
@@ -608,7 +682,9 @@ class Timesheet extends Component
     public function getWorkingDaysCompletedProperty(): int
     {
         return collect($this->entries)
-            ->filter(fn ($e) => $this->hours($e['hours_worked']) > 0)
+            ->filter(fn ($e) => $this->hours($e['hours_worked'])
+                + $this->hours($e['overtime_hours'])
+                + $this->hours($e['weekend_holiday_hours'] ?? 0) > 0)
             ->unique('work_date')
             ->count();
     }
@@ -636,6 +712,7 @@ class Timesheet extends Component
             'task_description' => $e['task_description'] ?? '',
             'hours_worked' => $this->hours($e['hours_worked']),
             'overtime_hours' => $this->hours($e['overtime_hours']),
+            'weekend_holiday_hours' => $this->hours($e['weekend_holiday_hours'] ?? 0),
             'is_wfh' => (bool) ($e['is_wfh'] ?? false),
         ])->values()->all();
     }
@@ -648,42 +725,51 @@ class Timesheet extends Component
 
         $cap = (float) ($this->policy['max_hours_per_day'] ?? 24);
         $dailyRegular = (float) ($this->policy['daily_regular_hours'] ?? 8);
-        $requirePreApproval = (bool) ($this->policy['require_overtime_pre_approval'] ?? true);
+        $requireOtApproval = (bool) ($this->policy['require_overtime_pre_approval'] ?? true);
         $approvedOt = (float) ($this->preApprovedOvertime ?? 0);
+        $requireWhApproval = (bool) ($this->policy['require_weekend_holiday_pre_approval'] ?? true);
+        $approvedWh = (float) ($this->preApprovedWeekendHoliday ?? 0);
 
         $perDay = [];
         $totalOvertime = 0.0;
+        $totalWeekendHoliday = 0.0;
 
         foreach ($this->entries as $entry) {
-            $regular   = $this->hours($entry['hours_worked']);
-            $overtime  = $this->hours($entry['overtime_hours']);
-            $dayTotal  = $regular + $overtime;
+            $standard = $this->hours($entry['hours_worked']);
+            $overtime = $this->hours($entry['overtime_hours']);
+            $weekendHoliday = $this->hours($entry['weekend_holiday_hours'] ?? 0);
+            $dayTotal = $standard + $overtime + $weekendHoliday;
 
             if ($dayTotal <= 0) {
                 continue;
             }
 
             $date = $entry['work_date'];
-            $day  = Carbon::parse($date);
+            $day = Carbon::parse($date);
 
             if ($day->copy()->startOfDay()->gt($limit)) {
                 $this->error = $day->format('d M Y') . ' is in the future. Log hours once the work is done.';
                 return false;
             }
 
+            $isWh = $this->isWeekendOrHoliday($date);
+
             if (! isset($perDay[$date])) {
                 $perDay[$date] = [
-                    'total'    => 0.0,
-                    'regular'  => 0.0,
+                    'total' => 0.0,
+                    'standard' => 0.0,
                     'overtime' => 0.0,
-                    'weekend'  => $day->isWeekend(),
+                    'weekend_holiday' => 0.0,
+                    'is_wh' => $isWh,
                 ];
             }
 
-            $perDay[$date]['total']    += $dayTotal;
-            $perDay[$date]['regular']  += $regular;
+            $perDay[$date]['total'] += $dayTotal;
+            $perDay[$date]['standard'] += $standard;
             $perDay[$date]['overtime'] += $overtime;
-            $totalOvertime             += $overtime;
+            $perDay[$date]['weekend_holiday'] += $weekendHoliday;
+            $totalOvertime += $overtime;
+            $totalWeekendHoliday += $weekendHoliday;
         }
 
         foreach ($perDay as $date => $info) {
@@ -694,18 +780,25 @@ class Timesheet extends Component
                 return false;
             }
 
-            if ($info['weekend'] && $info['regular'] > 0) {
-                $this->error = "{$label} is a weekend — log those hours as overtime, not regular.";
-                return false;
-            }
+            if ($info['is_wh']) {
+                if ($info['standard'] > 0 || $info['overtime'] > 0) {
+                    $this->error = "{$label} is a weekend or public holiday — log those hours in the Weekend / Holiday column.";
+                    return false;
+                }
+            } else {
+                if ($info['weekend_holiday'] > 0) {
+                    $this->error = "{$label} is a regular weekday — use Standard Hours or Overtime instead of Weekend / Holiday.";
+                    return false;
+                }
 
-            if (! $info['weekend'] && $info['regular'] > $dailyRegular) {
-                $this->error = "{$label}: regular hours cannot exceed {$dailyRegular} in a working day.";
-                return false;
+                if ($info['standard'] > $dailyRegular) {
+                    $this->error = "{$label}: standard hours cannot exceed {$dailyRegular} in a working day.";
+                    return false;
+                }
             }
         }
 
-        if ($requirePreApproval && $totalOvertime > 0) {
+        if ($requireOtApproval && $totalOvertime > 0) {
             if ($approvedOt <= 0) {
                 $this->error = 'You have overtime hours but no pre-approval for this month. Request manager pre-approval first.';
                 return false;
@@ -713,6 +806,18 @@ class Timesheet extends Component
 
             if ($totalOvertime > $approvedOt) {
                 $this->error = "This month has {$totalOvertime} overtime hours but only {$approvedOt} were pre-approved. Request more before saving.";
+                return false;
+            }
+        }
+
+        if ($requireWhApproval && $totalWeekendHoliday > 0) {
+            if ($approvedWh <= 0) {
+                $this->error = 'You have weekend / public holiday hours but no pre-approval for this month. Request manager pre-approval first.';
+                return false;
+            }
+
+            if ($totalWeekendHoliday > $approvedWh) {
+                $this->error = "This month has {$totalWeekendHoliday} weekend / public holiday hours but only {$approvedWh} were pre-approved. Request more before saving.";
                 return false;
             }
         }
@@ -731,9 +836,10 @@ class Timesheet extends Component
         }
 
         foreach ($this->entries as $entry) {
-            $regular  = $this->hours($entry['hours_worked']);
+            $standard = $this->hours($entry['hours_worked']);
             $overtime = $this->hours($entry['overtime_hours']);
-            $total    = $regular + $overtime;
+            $weekendHoliday = $this->hours($entry['weekend_holiday_hours'] ?? 0);
+            $total = $standard + $overtime + $weekendHoliday;
 
             if ($total <= 0) {
                 continue;
@@ -751,7 +857,7 @@ class Timesheet extends Component
                 return false;
             }
 
-            if ($regular > 0 && $regular < 0.5) {
+            if ($standard > 0 && $standard < 0.5) {
                 $this->error = "Hours on {$label} must be at least 0.5.";
                 return false;
             }
@@ -785,7 +891,9 @@ class Timesheet extends Component
 
     protected function hasAnythingToSave(): bool
     {
-        return collect($this->entries)->contains(fn ($e) => $this->hours($e['hours_worked']) + $this->hours($e['overtime_hours']) > 0)
+        return collect($this->entries)->contains(fn ($e) => $this->hours($e['hours_worked'])
+                + $this->hours($e['overtime_hours'])
+                + $this->hours($e['weekend_holiday_hours'] ?? 0) > 0)
             || count($this->leaveDaysInMonth) > 0;
     }
 
@@ -1133,6 +1241,7 @@ class Timesheet extends Component
                 'task_description' => mb_substr((string) ($e['task_description'] ?? $e['description'] ?? ''), 0, 200),
                 'hours_worked' => number_format((float) ($e['hours'] ?? ($this->policy['daily_regular_hours'] ?? 8)), 2, '.', ''),
                 'overtime_hours' => '0.00',
+                'weekend_holiday_hours' => '0.00',
                 'is_overtime' => false,
                 'is_wfh' => false,
                 'id' => null,
@@ -1187,12 +1296,28 @@ class Timesheet extends Component
         return (float) ($this->overtimeAuth['approved_hours'] ?? 0);
     }
 
+    public function getPreApprovedWeekendHolidayProperty(): ?float
+    {
+        if (! $this->overtimeAuth) {
+            return null;
+        }
+        return (float) ($this->overtimeAuth['weekend_holiday_hours'] ?? 0);
+    }
+
     public function getCanLogOvertimeProperty(): bool
     {
         if (! ($this->policy['require_overtime_pre_approval'] ?? true)) {
             return true;
         }
         return $this->preApprovedOvertime !== null && $this->preApprovedOvertime > 0;
+    }
+
+    public function getCanLogWeekendHolidayProperty(): bool
+    {
+        if (! ($this->policy['require_weekend_holiday_pre_approval'] ?? true)) {
+            return true;
+        }
+        return ($this->preApprovedWeekendHoliday ?? 0) > 0;
     }
 
     public function getRegularCapProperty(): ?float
@@ -1206,7 +1331,9 @@ class Timesheet extends Component
     public function getWfhDaysProperty(): int
     {
         return collect($this->entries)
-            ->filter(fn ($e) => ! empty($e['is_wfh']) && ($this->hours($e['hours_worked']) + $this->hours($e['overtime_hours'])) > 0)
+            ->filter(fn ($e) => ! empty($e['is_wfh']) && ($this->hours($e['hours_worked'])
+                    + $this->hours($e['overtime_hours'])
+                    + $this->hours($e['weekend_holiday_hours'] ?? 0)) > 0)
             ->unique('work_date')
             ->count();
     }
@@ -1220,13 +1347,8 @@ class Timesheet extends Component
     {
         if (! $this->guardEditable()) return;
 
-        if (! ($this->policy['allow_weekend_overtime'] ?? true)) {
-            $this->error = 'Weekend overtime is not enabled under your timesheet policy.';
-            return;
-        }
-
-        if (! $this->canLogOvertime) {
-            $this->error = 'Request manager overtime pre-approval first before adding weekend overtime.';
+        if (! $this->canLogWeekendHoliday) {
+            $this->error = 'Request manager pre-approval for weekend or public holiday hours first.';
             return;
         }
 
@@ -1235,30 +1357,39 @@ class Timesheet extends Component
         $used = collect($this->entries)->pluck('work_date')->all();
 
         $chosen = null;
-        for ($d = $start->copy(); $d->lte($end); $d->addDay()) {
-            if ($d->isWeekend() && ! in_array($d->format('Y-m-d'), $used, true)) {
-                $chosen = $d->format('Y-m-d');
+        $cursor = $start->copy();
+
+        while ($cursor->lte($end)) {
+            $dateStr = $cursor->format('Y-m-d');
+            if ($this->isWeekendOrHoliday($dateStr) && ! in_array($dateStr, $used, true)) {
+                $chosen = $dateStr;
                 break;
             }
+            $cursor->addDay();
         }
 
         if (! $chosen) {
-            for ($d = $start->copy(); $d->lte($end); $d->addDay()) {
-                if ($d->isWeekend()) {
-                    $chosen = $d->format('Y-m-d');
+            // Fallback: allow re-using an already used weekend/holiday date
+            $cursor = $start->copy();
+            while ($cursor->lte($end)) {
+                $dateStr = $cursor->format('Y-m-d');
+                if ($this->isWeekendOrHoliday($dateStr)) {
+                    $chosen = $dateStr;
                     break;
                 }
+                $cursor->addDay();
             }
         }
 
         if (! $chosen) {
-            $this->error = 'No weekend dates available up to today in this month.';
+            $this->error = 'No weekend or public holiday dates available up to today in this month.';
             return;
         }
 
         $this->entries[] = $this->blankEntry($chosen, [
             'hours_worked' => '0.00',
-            'overtime_hours' => '2.00',
+            'overtime_hours' => '0.00',
+            'weekend_holiday_hours' => '2.00',
         ]);
     }
 

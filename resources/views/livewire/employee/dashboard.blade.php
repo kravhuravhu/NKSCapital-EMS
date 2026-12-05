@@ -170,7 +170,14 @@
                                         <tr>
                                             <td>
                                                 <div class="nks-activity-user">
-                                                    <span class="nks-activity-avatar nks-activity-avatar--{{ $tone }}">{{ $initials }}</span>
+                                                    <span class="nks-activity-avatar nks-activity-avatar--{{ $tone }}">
+                                                        @if (! empty($actor['profile_photo_url']))
+                                                            <img src="{{ $actor['profile_photo_url'] }}" alt=""
+                                                                style="width:100%;height:100%;object-fit:cover;border-radius:50%;">
+                                                        @else
+                                                            {{ $initials }}
+                                                        @endif
+                                                    </span>
                                                     <span>{{ $actorName ?: 'System' }}</span>
                                                 </div>
                                             </td>

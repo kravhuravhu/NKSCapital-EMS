@@ -17,6 +17,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Database\Eloquent\Relations\MorphMany;
+use Illuminate\Support\Facades\Storage;
 
 class User extends Authenticatable implements PasskeyUser
 {
@@ -50,6 +51,7 @@ class User extends Authenticatable implements PasskeyUser
         'manager_id',
         'client_id',
         'project_id',
+        'timesheet_config_id',
         'hire_date',
         'termination_date',
         'is_active',
@@ -108,6 +110,7 @@ class User extends Authenticatable implements PasskeyUser
     {
         return [
             'email_verified_at' => 'datetime',
+            'password_changed_at' => 'datetime',
             'two_factor_confirmed_at' => 'datetime',
             'hire_date' => 'date',
             'termination_date' => 'date',
@@ -1036,6 +1039,22 @@ class User extends Authenticatable implements PasskeyUser
         }
 
         return false;
+    }
+
+    /**
+     * Get the timesheet configuration for this employee.
+     */
+    public function timesheetConfig(): BelongsTo
+    {
+        return $this->belongsTo(TimesheetConfig::class, 'timesheet_config_id');
+    }
+
+    /**
+     * Check if the user has a custom profile photo uploaded.
+     */
+    public function hasCustomPhoto(): bool
+    {
+        return ! empty($this->profile_photo) && Storage::disk('public')->exists('profile-photos/' . $this->profile_photo);
     }
 
     /**

@@ -93,12 +93,16 @@
 
             <div class="ts-metrics">
                 <div class="ts-metric">
-                    <div class="ts-metric-label">Regular hours</div>
-                    <div class="ts-metric-value">{{ self::formatHours($this->regularHours) }}</div>
+                    <div class="ts-metric-label">Standard hours</div>
+                    <div class="ts-metric-value">{{ self::formatHours($this->standardHours) }}</div>
                 </div>
                 <div class="ts-metric">
                     <div class="ts-metric-label">Overtime</div>
                     <div class="ts-metric-value ts-metric-value--overtime">{{ self::formatHours($this->overtimeHours) }}</div>
+                </div>
+                <div class="ts-metric">
+                    <div class="ts-metric-label">Weekend / Holiday</div>
+                    <div class="ts-metric-value ts-metric-value--overtime">{{ self::formatHours($this->weekendHolidayHours) }}</div>
                 </div>
                 <div class="ts-metric">
                     <div class="ts-metric-label">Leave days</div>
@@ -114,13 +118,28 @@
                             <span class="ts-metric-label">Progress</span>
                             <span class="ts-metric-sub">
                                 {{ $this->workingDaysCompleted }} of {{ $this->workingDaysTarget }} working days
+                                @if ($this->targetHoursLabel)
+                                    &middot; {{ $this->targetHoursLabel }} target
+                                @endif
                             </span>
                         </div>
-                        <span class="ts-progress-percent">{{ $this->progressPercent }}%</span>
+                        <span class="ts-progress-percent">
+                            @if ($this->targetHours !== null)
+                                {{ $this->progressPercent }}%
+                            @else
+                                N/A
+                            @endif
+                        </span>
                     </div>
-                    <div class="ts-progress-bar">
-                        <div class="ts-progress-fill" style="width: {{ $this->progressPercent }}%"></div>
-                    </div>
+                    @if ($this->targetHours !== null)
+                        <div class="ts-progress-bar">
+                            <div class="ts-progress-fill" style="width: {{ $this->progressPercent }}%"></div>
+                        </div>
+                    @else
+                        <div class="ts-progress-bar" style="opacity: 0.3;">
+                            <div class="ts-progress-fill" style="width: 100%"></div>
+                        </div>
+                    @endif
                 </div>
             </div>
 
@@ -129,13 +148,14 @@
                     <colgroup>
                         <col style="width: 8%">   {{-- Date --}}
                         <col style="width: 5%">   {{-- Day --}}
-                        <col style="width: 14%">  {{-- Project --}}
-                        <col style="width: 20%">  {{-- Description --}}
-                        <col style="width: 8%">   {{-- WFH --}}
-                        <col style="width: 10%">  {{-- Hours --}}
+                        <col style="width: 13%">  {{-- Project --}}
+                        <col style="width: 17%">  {{-- Description --}}
+                        <col style="width: 6%">   {{-- WFH --}}
+                        <col style="width: 10%">  {{-- Standard --}}
                         <col style="width: 10%">  {{-- Overtime --}}
-                        <col style="width: 10%">  {{-- Total --}}
-                        <col style="width: 15%">  {{-- Actions --}}
+                        <col style="width: 11%">  {{-- Weekend / Holiday --}}
+                        <col style="width: 9%">   {{-- Total --}}
+                        <col style="width: 11%">  {{-- Actions --}}
                     </colgroup>
                     <thead>
                         <tr>
@@ -143,9 +163,10 @@
                             <th>Day</th>
                             <th>Task / Project</th>
                             <th>Task Description</th>
-                            <th>Worked F. Home</th>
-                            <th>Hours</th>
+                            <th>WFH</th>
+                            <th>Standard Hours</th>
                             <th>Overtime</th>
+                            <th>Weekend / Holiday</th>
                             <th>Total</th>
                             <th>Actions</th>
                         </tr>
@@ -156,7 +177,7 @@
                                 <tr class="is-leave-row" wire:key="leave-{{ $row['date'] }}">
                                     <td class="ts-td-date">{{ \Carbon\Carbon::parse($row['date'])->format('d M Y') }}</td>
                                     <td class="ts-td-day">{{ \Carbon\Carbon::parse($row['date'])->format('D') }}</td>
-                                    <td colspan="5">
+                                    <td colspan="6">
                                         <span class="ts-leave-badge">
                                             <i class="fa-solid fa-umbrella-beach" aria-hidden="true"></i>
                                             {{ $row['info']['label'] ?? 'On leave' }}
@@ -169,7 +190,7 @@
                                 <tr class="is-holiday-row" wire:key="holiday-{{ $row['date'] }}">
                                     <td class="ts-td-date">{{ \Carbon\Carbon::parse($row['date'])->format('d M Y') }}</td>
                                     <td class="ts-td-day">{{ \Carbon\Carbon::parse($row['date'])->format('D') }}</td>
-                                    <td colspan="5">
+                                    <td colspan="6">
                                         <span class="ts-leave-badge">
                                             <i class="fa-solid fa-calendar-day" aria-hidden="true"></i>
                                             Public holiday: {{ $row['name'] }}
@@ -182,9 +203,11 @@
                                 @php
                                     $index = $row['index'];
                                     $entry = $entries[$index];
-                                    $isWeekend = $this->isWeekendDate($entry['work_date'] ?? null);
+                                    $isWh = $this->isWeekendOrHoliday($entry['work_date'] ?? null);
+                                    $canLogOt = $this->canLogOvertime;
+                                    $canLogWh = $this->canLogWeekendHoliday;
                                 @endphp
-                                <tr wire:key="entry-{{ $index }}" class="{{ $isWeekend ? 'is-weekend-row' : '' }}">
+                                <tr wire:key="entry-{{ $index }}" class="{{ $isWh ? 'is-weekend-row' : '' }}">
                                     <td class="ts-td-date">
                                         @if ($this->isEditable)
                                             <input type="date"
@@ -225,15 +248,16 @@
                                                title="Worked from home"
                                                @disabled(! $this->isEditable || ! ($policy['allow_wfh'] ?? true))>
                                     </td>
+                                    {{-- Standard Hours --}}
                                     <td>
-                                        @if ($isWeekend)
+                                        @if ($isWh)
                                             <div class="ts-weekend-lock"
-                                                 title="Weekends are overtime only — enter your hours in the Overtime column.">
+                                                 title="Weekends &amp; public holidays are logged in the Weekend / Holiday column (requires manager pre-approval).">
                                                 <input type="text"
                                                        value="0.00"
                                                        disabled
                                                        class="ts-cell-input ts-cell-input--hours ts-cell-input--disabled"
-                                                       aria-label="Regular hours disabled on weekends">
+                                                       aria-label="Standard hours disabled on weekends and public holidays">
                                                 <i class="fa-solid fa-circle-info ts-cell-info" aria-hidden="true"></i>
                                             </div>
                                         @else
@@ -244,17 +268,51 @@
                                                    @disabled(! $this->isEditable)>
                                         @endif
                                     </td>
+                                    {{-- Overtime --}}
                                     <td>
-                                        <input type="text"
-                                               wire:model.live.debounce.400ms="entries.{{ $index }}.overtime_hours"
-                                               class="ts-cell-input ts-cell-input--hours {{ ! $this->canLogOvertime ? 'ts-cell-input--disabled' : '' }}"
-                                               placeholder="0.00"
-                                               wire:click="openOvertimeRequest"
-                                               title="{{ ! $this->canLogOvertime ? 'Overtime requires manager pre-approval. Click Request Overtime below.' : 'Overtime hours' }}"
-                                               @disabled(! $this->isEditable || ! $this->canLogOvertime)>
+                                        @if ($isWh)
+                                            <div class="ts-weekend-lock"
+                                                 title="Weekends &amp; public holidays are logged in the Weekend / Holiday column (requires manager pre-approval).">
+                                                <input type="text"
+                                                       value="0.00"
+                                                       disabled
+                                                       class="ts-cell-input ts-cell-input--hours ts-cell-input--disabled"
+                                                       aria-label="Overtime disabled on weekends and public holidays">
+                                                <i class="fa-solid fa-circle-info ts-cell-info" aria-hidden="true"></i>
+                                            </div>
+                                        @else
+                                            <input type="text"
+                                                   wire:model.live.debounce.400ms="entries.{{ $index }}.overtime_hours"
+                                                   class="ts-cell-input ts-cell-input--hours {{ ! $canLogOt ? 'ts-cell-input--disabled' : '' }}"
+                                                   placeholder="0.00"
+                                                   wire:click="openOvertimeRequest"
+                                                   title="{{ ! $canLogOt ? 'Overtime beyond 160h requires manager pre-approval. Click Request Pre-Approval below.' : 'Overtime hours' }}"
+                                                   @disabled(! $this->isEditable || ! $canLogOt)>
+                                        @endif
+                                    </td>
+                                    {{-- Weekend / Holiday --}}
+                                    <td>
+                                        @if ($isWh)
+                                            <input type="text"
+                                                   wire:model.live.debounce.400ms="entries.{{ $index }}.weekend_holiday_hours"
+                                                   class="ts-cell-input ts-cell-input--hours {{ ! $canLogWh ? 'ts-cell-input--disabled' : '' }}"
+                                                   placeholder="0.00"
+                                                   title="{{ ! $canLogWh ? 'Request manager pre-approval before logging weekend or public holiday hours.' : 'Weekend / public holiday hours' }}"
+                                                   @disabled(! $this->isEditable || ! $canLogWh)>
+                                        @else
+                                            <div class="ts-weekend-lock"
+                                                 title="Only available on weekends and public holidays.">
+                                                <input type="text"
+                                                       value="0.00"
+                                                       disabled
+                                                       class="ts-cell-input ts-cell-input--hours ts-cell-input--disabled"
+                                                       aria-label="Weekend / holiday hours disabled on regular weekdays">
+                                                <i class="fa-solid fa-circle-info ts-cell-info" aria-hidden="true"></i>
+                                            </div>
+                                        @endif
                                     </td>
                                     <td class="ts-td-total">
-                                        {{ self::formatHours((float) str_replace(',', '.', $entry['hours_worked']) + (float) str_replace(',', '.', $entry['overtime_hours'])) }}
+                                        {{ self::formatHours((float) str_replace(',', '.', $entry['hours_worked']) + (float) str_replace(',', '.', $entry['overtime_hours']) + (float) str_replace(',', '.', $entry['weekend_holiday_hours'] ?? 0)) }}
                                     </td>
                                     <td>
                                         @if ($this->isEditable)
@@ -278,7 +336,7 @@
                             @endif
                         @empty
                             <tr>
-                                <td colspan="9" class="ts-empty">
+                                <td colspan="10" class="ts-empty">
                                     <i class="fa-solid fa-circle-info"></i>
                                     No entries yet. Click <strong>Add Row</strong>, <strong>Fill working days</strong> or try <strong>Fill with AI</strong>.
                                 </td>
@@ -302,7 +360,7 @@
 
                     <button type="button" wire:click="addWeekendRow" class="nks-btn nks-btn--outline nks-btn--sm">
                         <i class="fa-solid fa-moon"></i>
-                        Add Weekend OT
+                        Add Weekend / Holiday
                     </button>
 
                     <button type="button" wire:click="openAiFill" class="nks-btn nks-btn--outline nks-btn--sm">
@@ -312,15 +370,16 @@
 
                     <button type="button" wire:click="openOvertimeRequest" class="nks-btn nks-btn--outline nks-btn--sm">
                         <i class="fa-solid fa-paper-plane"></i>
-                        Request Overtime
+                        Request Pre-Approval
                     </button>
                 @endif
 
                 <span class="ts-footer-spacer"></span>
 
                 <span class="ts-footer-label">Total</span>
-                <span class="ts-footer-value">{{ self::formatHours($this->regularHours) }}</span>
+                <span class="ts-footer-value">{{ self::formatHours($this->standardHours) }}</span>
                 <span class="ts-footer-value">{{ self::formatHours($this->overtimeHours) }}</span>
+                <span class="ts-footer-value">{{ self::formatHours($this->weekendHolidayHours) }}</span>
                 <span class="ts-footer-value">{{ self::formatHours($this->totalHours) }}</span>
             </div>
 
@@ -461,27 +520,28 @@
                 <div class="ts-preapproval-head">
                     <i class="fa-solid fa-clock-rotate-left" aria-hidden="true"></i>
                     <div>
-                        <strong>Overtime Pre-Approval &amp; Hour Caps</strong>
+                        <strong>Overtime &amp; Weekend / Holiday Pre-Approval</strong>
                         <span>
+                            <strong>{{ $this->arrangementLabel }}</strong>
                             @if ($overtimeAuth)
-                                Pre-approved by
+                                &middot; pre-approved by
                                 <strong>{{ $overtimeAuth['approved_by']['first_name'] ?? 'Manager' }} {{ $overtimeAuth['approved_by']['last_name'] ?? '' }}</strong>
                                 @if (! empty($overtimeAuth['approved_at']))
                                     on {{ \Carbon\Carbon::parse($overtimeAuth['approved_at'])->format('d M Y') }}
                                 @endif
                             @elseif (collect($overtimeHistory)->contains('status', 'pending'))
-                                Overtime request is pending manager approval
-                            @elseif ($policy['require_overtime_pre_approval'] ?? true)
-                                Overtime is locked until pre-approved by your manager
+                                &middot; pre-approval request is pending manager review
+                            @elseif (($policy['require_overtime_pre_approval'] ?? true) || ($policy['require_weekend_holiday_pre_approval'] ?? true))
+                                &middot; locked until pre-approved by your manager
                             @else
-                                Pre-approval not required (monthly cap: {{ $policy['max_overtime_hours_monthly'] ?? 15 }}h)
+                                &middot; pre-approval not required
                             @endif
                         </span>
                     </div>
                     @if ($this->isEditable)
                         <button type="button" wire:click="openOvertimeRequest" class="nks-btn nks-btn--outline nks-btn--sm">
                             <i class="fa-solid fa-paper-plane"></i>
-                            Request Overtime
+                            Request Pre-Approval
                         </button>
                     @endif
                 </div>
@@ -499,6 +559,20 @@
                         <span>OT Remaining</span>
                         <strong>
                             {{ $this->preApprovedOvertime !== null ? self::formatHours(max(0, $this->preApprovedOvertime - $this->overtimeHours)) : '0h 00m' }}
+                        </strong>
+                    </div>
+                    <div>
+                        <span>Pre-approved Weekend / Holiday</span>
+                        <strong>{{ $this->preApprovedWeekendHoliday !== null ? self::formatHours($this->preApprovedWeekendHoliday) : '0h 00m' }}</strong>
+                    </div>
+                    <div>
+                        <span>Weekend / Holiday Logged</span>
+                        <strong>{{ self::formatHours($this->weekendHolidayHours) }}</strong>
+                    </div>
+                    <div>
+                        <span>Weekend / Holiday Remaining</span>
+                        <strong>
+                            {{ $this->preApprovedWeekendHoliday !== null ? self::formatHours(max(0, $this->preApprovedWeekendHoliday - $this->weekendHolidayHours)) : '0h 00m' }}
                         </strong>
                     </div>
                     <div>
@@ -559,7 +633,9 @@
                                         ? \Carbon\Carbon::parse($row['month_year'])->format('Y-m-d')
                                         : null;
                                     $isCurrent = $monthKey === \Carbon\Carbon::parse($monthYear)->startOfMonth()->format('Y-m-d');
-                                    $total = (float) ($row['total_regular_hours'] ?? 0) + (float) ($row['total_overtime_hours'] ?? 0);
+                                    $total = (float) ($row['total_regular_hours'] ?? 0)
+                                        + (float) ($row['total_overtime_hours'] ?? 0)
+                                        + (float) ($row['total_weekend_holiday_hours'] ?? 0);
                                 @endphp
                                 <div class="ts-history-item {{ $isCurrent ? 'is-current' : '' }}">
                                     <div class="ts-history-body">
@@ -590,7 +666,7 @@
         </div>
     @endif
 
-    {{-- Preview modal — WFH column added --}}
+    {{-- Preview modal --}}
     @if ($showPreview)
         <div class="nks-modal-backdrop" wire:click.self="closePreview" @keydown.escape.window="$wire.closePreview()">
             <div class="nks-modal nks-modal--lg" role="dialog" aria-modal="true" x-trap>
@@ -624,8 +700,9 @@
                                     <th>Project / Task</th>
                                     <th>Description</th>
                                     <th>WFH</th>
-                                    <th style="text-align: right;">Hours</th>
+                                    <th style="text-align: right;">Standard</th>
                                     <th style="text-align: right;">Overtime</th>
+                                    <th style="text-align: right;">Weekend / Holiday</th>
                                     <th style="text-align: right;">Total</th>
                                 </tr>
                             </thead>
@@ -635,7 +712,7 @@
                                         <tr>
                                             <td>{{ \Carbon\Carbon::parse($row['date'])->format('d M Y') }}</td>
                                             <td>{{ \Carbon\Carbon::parse($row['date'])->format('D') }}</td>
-                                            <td colspan="3"><strong>{{ $row['info']['label'] ?? 'On leave' }}</strong></td>
+                                            <td colspan="4"><strong>{{ $row['info']['label'] ?? 'On leave' }}</strong></td>
                                             <td style="text-align: right;">&mdash;</td>
                                             <td style="text-align: right;">&mdash;</td>
                                             <td style="text-align: right;">&mdash;</td>
@@ -644,13 +721,18 @@
                                         <tr>
                                             <td>{{ \Carbon\Carbon::parse($row['date'])->format('d M Y') }}</td>
                                             <td>{{ \Carbon\Carbon::parse($row['date'])->format('D') }}</td>
-                                            <td colspan="3"><strong>Public holiday: {{ $row['name'] }}</strong></td>
+                                            <td colspan="4"><strong>Public holiday: {{ $row['name'] }}</strong></td>
                                             <td style="text-align: right;">&mdash;</td>
                                             <td style="text-align: right;">&mdash;</td>
                                             <td style="text-align: right;">&mdash;</td>
                                         </tr>
                                     @else
-                                        @php $entry = $entries[$row['index']]; @endphp
+                                        @php
+                                            $entry = $entries[$row['index']];
+                                            $rowTotal = (float) $entry['hours_worked']
+                                                + (float) $entry['overtime_hours']
+                                                + (float) ($entry['weekend_holiday_hours'] ?? 0);
+                                        @endphp
                                         <tr>
                                             <td>{{ \Carbon\Carbon::parse($entry['work_date'])->format('d M Y') }}</td>
                                             <td>{{ \Carbon\Carbon::parse($entry['work_date'])->format('D') }}</td>
@@ -659,8 +741,9 @@
                                             <td>{{ ! empty($entry['is_wfh']) ? 'Yes' : '—' }}</td>
                                             <td style="text-align: right;">{{ number_format((float) $entry['hours_worked'], 2) }}</td>
                                             <td style="text-align: right;">{{ number_format((float) $entry['overtime_hours'], 2) }}</td>
+                                            <td style="text-align: right;">{{ number_format((float) ($entry['weekend_holiday_hours'] ?? 0), 2) }}</td>
                                             <td style="text-align: right;">
-                                                <strong>{{ number_format((float) $entry['hours_worked'] + (float) $entry['overtime_hours'], 2) }}</strong>
+                                                <strong>{{ number_format($rowTotal, 2) }}</strong>
                                             </td>
                                         </tr>
                                     @endif
@@ -669,8 +752,9 @@
                             <tfoot>
                                 <tr>
                                     <td colspan="5" style="font-weight: 700;">Totals</td>
-                                    <td style="text-align: right; font-weight: 700;">{{ number_format($this->regularHours, 2) }}</td>
+                                    <td style="text-align: right; font-weight: 700;">{{ number_format($this->standardHours, 2) }}</td>
                                     <td style="text-align: right; font-weight: 700;">{{ number_format($this->overtimeHours, 2) }}</td>
+                                    <td style="text-align: right; font-weight: 700;">{{ number_format($this->weekendHolidayHours, 2) }}</td>
                                     <td style="text-align: right; font-weight: 700;">{{ number_format($this->totalHours, 2) }}</td>
                                 </tr>
                             </tfoot>
@@ -802,12 +886,12 @@
         </div>
     @endif
 
-    {{-- Overtime request modal --}}
+    {{-- Pre-approval request modal --}}
     @if ($showOvertimeRequest)
         <div class="nks-modal-backdrop" wire:click.self="closeOvertimeRequest" @keydown.escape.window="$wire.closeOvertimeRequest()">
             <div class="nks-modal nks-modal--md" role="dialog" aria-modal="true" x-trap>
                 <header class="nks-modal-head">
-                    <h3>Request overtime pre-approval</h3>
+                    <h3>Request pre-approval</h3>
                     <button type="button" wire:click="closeOvertimeRequest" class="nks-modal-close">
                         <i class="fa-solid fa-xmark"></i>
                     </button>

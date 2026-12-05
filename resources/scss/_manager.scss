@@ -3092,3 +3092,160 @@
         }
     }
 }
+
+.page-overtime-approvals {
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+    max-width: 1280px;
+
+    .oa-stats {
+        display: grid;
+        grid-template-columns: repeat(4, 1fr);
+        gap: 14px;
+    }
+
+    .oa-stat {
+        background: var(--nks-surface);
+        border: 1px solid var(--nks-border);
+        border-radius: var(--nks-radius);
+        padding: 14px 16px;
+
+        &--gold    { border-left: 3px solid var(--nks-gold); }
+        &--success { border-left: 3px solid var(--nks-success); }
+        &--purple  { border-left: 3px solid #7C3AED; }
+        &--blue    { border-left: 3px solid var(--nks-info); }
+    }
+
+    .oa-stat-head {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        font-size: 11px;
+        font-weight: 600;
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+        color: var(--nks-muted);
+
+        i { color: var(--nks-gold-deep); font-size: 12px; }
+    }
+
+    .oa-stat-value {
+        font-size: 22px;
+        font-weight: 800;
+        color: var(--nks-ink);
+        margin-top: 6px;
+    }
+
+    .oa-panel { padding: 20px 22px; }
+
+    .oa-header {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        padding-bottom: 16px;
+        border-bottom: 1px solid var(--nks-gold);
+        margin-bottom: 16px;
+        flex-wrap: wrap;
+
+        .oa-header-icon {
+            width: 32px;
+            height: 32px;
+            border-radius: 16px;
+            background: var(--nks-gold-soft);
+            color: var(--nks-gold-deep);
+            font-size: 15px;
+            display: grid;
+            place-items: center;
+            flex-shrink: 0;
+        }
+
+        h2 { font-size: 15px; font-weight: 700; color: var(--nks-ink); margin: 0; }
+        p  { font-size: 12px; color: var(--nks-muted); margin-top: 2px; }
+
+        .oa-header-actions {
+            margin-left: auto;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            flex-wrap: wrap;
+        }
+    }
+
+    .oa-month-input {
+        height: 34px;
+        padding: 0 10px;
+        border: 1px solid var(--nks-border);
+        border-radius: var(--nks-radius-sm);
+        background: var(--nks-surface);
+        color: var(--nks-ink);
+        font-size: 12px;
+
+        &:focus {
+            outline: none;
+            border-color: var(--nks-gold);
+            box-shadow: 0 0 0 3px rgba(200, 169, 81, 0.15);
+        }
+    }
+
+    .oa-tabs { margin-bottom: 16px; }
+
+    .oa-table-wrapper {
+        background: var(--nks-surface);
+        border: 1px solid var(--nks-border);
+        border-radius: var(--nks-radius-sm);
+        overflow-x: auto;
+    }
+
+    .oa-table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 12px;
+
+        thead th {
+            background: var(--nks-elevated);
+            color: var(--nks-ink);
+            font-size: 11px;
+            font-weight: 700;
+            text-align: left;
+            padding: 10px 14px;
+            border-bottom: 1px solid var(--nks-border);
+            white-space: nowrap;
+        }
+
+        tbody td {
+            padding: 12px 14px;
+            border-bottom: 1px solid var(--nks-border);
+            color: var(--nks-body);
+            vertical-align: top;
+        }
+
+        tbody tr:last-child td { border-bottom: 0; }
+        tbody tr:hover td { background: var(--nks-elevated); }
+    }
+
+    .oa-emp-name { font-weight: 600; color: var(--nks-ink); font-size: 12px; }
+    .oa-emp-meta { font-size: 11px; color: var(--nks-muted); margin-top: 2px; }
+    .oa-reason   { font-size: 12px; color: var(--nks-body); line-height: 1.45; }
+    .oa-muted    { color: var(--nks-muted); }
+
+    .oa-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+
+    .oa-empty {
+        text-align: center;
+        padding: 44px 24px;
+        color: var(--nks-muted);
+
+        i { display: block; font-size: 36px; color: var(--nks-border-strong); margin-bottom: 10px; }
+        strong { display: block; font-size: 14px; color: var(--nks-ink); margin-bottom: 6px; }
+        span { font-size: 12px; max-width: 420px; margin: 0 auto; display: block; line-height: 1.5; }
+    }
+
+    .oa-form-grid {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 14px;
+    }
+
+    .oa-form-full { grid-column: 1 / -1; }
+}

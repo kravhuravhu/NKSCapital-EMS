@@ -29,6 +29,7 @@ class Notification extends Model
         'failed_at',
         'failure_reason',
         'dismissible',
+        'total_weekend_holiday_hours',
         'expires_at',
     ];
 
@@ -39,6 +40,7 @@ class Notification extends Model
         'delivered_at' => 'datetime',
         'sent_at' => 'datetime',
         'failed_at' => 'datetime',
+        'total_weekend_holiday_hours' => 'decimal:2',
         'expires_at' => 'datetime',
     ];
 

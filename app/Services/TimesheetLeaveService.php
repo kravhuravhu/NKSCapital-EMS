@@ -115,7 +115,9 @@ class TimesheetLeaveService
                 'hours_worked' => 0,
                 'is_overtime' => false,
                 'is_billable' => false,
-                'task_description' => self::label(
+                'hour_category' => 'standard',
+                'is_wfh' => false,
+                'task_description'  => self::label(
                     $row->leave_type,
                     (bool) $row->is_pending_proof,
                     (bool) $row->is_unpaid_conversion
@@ -123,8 +125,18 @@ class TimesheetLeaveService
             ]);
         }
 
+        $busyDates = $timesheet->details()
+            ->where('entry_type', 'work')
+            ->pluck('work_date')
+            ->map(fn ($d) => Carbon::parse($d)->format('Y-m-d'))
+            ->all();
+
         // Public holidays are listed too, so a date is never silently missing from the sheet
         foreach ($this->days()->weekdayHolidaysBetween($month->copy()->startOfMonth(), $month->copy()->endOfMonth()) as $date => $name) {
+            if (in_array($date, $busyDates, true)) {
+                continue;
+            }
+
             $timesheet->details()->create([
                 'entry_type' => 'holiday',
                 'work_date' => $date,
@@ -132,6 +144,8 @@ class TimesheetLeaveService
                 'hours_worked' => 0,
                 'is_overtime' => false,
                 'is_billable' => false,
+                'hour_category' => 'standard',
+                'is_wfh' => false,
                 'task_description' => 'Public holiday: ' . $name,
             ]);
         }

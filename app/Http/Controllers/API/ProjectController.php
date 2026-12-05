@@ -516,6 +516,7 @@ class ProjectController extends Controller
                 'project_manager' => $project->projectManager ? [
                     'id' => $project->projectManager->id,
                     'name' => $project->projectManager->full_name,
+                    'profile_photo_url' => $project->projectManager->profile_photo ? $project->projectManager->profile_photo_url : null,
                     'email' => $project->projectManager->email,
                     'position' => $project->projectManager->position,
                     'department' => $project->projectManager->department,
@@ -531,6 +532,7 @@ class ProjectController extends Controller
                     'teammates' => $teammates->map(fn ($a) => [
                         'id' => $a->user?->id,
                         'name' => $a->user?->full_name,
+                        'profile_photo_url' => $a->user?->profile_photo ? $a->user->profile_photo_url : null,
                         'position' => $a->user?->position,
                         'role' => $a->role,
                     ])->values(),
