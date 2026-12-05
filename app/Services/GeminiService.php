@@ -173,11 +173,8 @@ class GeminiService
         array $workDays,
         array $projects
     ): ?array {
-
         $system = 'You are an intelligent timesheet assistant.
-        Generate professional timesheet entries based strictly on the
-        supplied work description.
-
+        Generate professional timesheet entries based strictly on the supplied work description.
         Only use the supplied dates and projects.
         Do not invent meetings, deliverables or achievements.
         Return valid JSON only, without Markdown.';
@@ -191,6 +188,7 @@ class GeminiService
                     [
                         'date' => 'YYYY-MM-DD',
                         'project_id' => 1,
+                        'hours' => 8,
                         'description' => 'Work description',
                     ],
                 ],
@@ -213,48 +211,68 @@ class GeminiService
 
         if (!is_array($decoded) || !isset($decoded['entries'])) {
             Log::warning('Invalid Gemini timesheet response.');
-
             return null;
         }
 
         $allowedDates = array_flip($workDays);
-
         $allowedProjects = [];
-
         foreach ($projects as $project) {
-            $allowedProjects[$project['id']] = $project['name'];
+            $allowedProjects[(int) $project['id']] = $project['name'];
         }
 
         $validatedEntries = [];
 
         foreach ($decoded['entries'] as $entry) {
+            $date = $entry['work_date'] ?? $entry['date'] ?? null;
+            $desc = $entry['task_description'] ?? $entry['description'] ?? null;
 
-            if (
-                !isset($entry['date'], $entry['project_id'], $entry['description'])
-            ) {
+            if (!isset($date, $entry['project_id'], $desc)) {
                 continue;
             }
 
             $projectId = (int) $entry['project_id'];
-            $date = $entry['date'];
 
             if (
                 !isset($allowedDates[$date]) ||
                 !isset($allowedProjects[$projectId]) ||
-                !is_string($entry['description']) ||
-                trim($entry['description']) === ''
+                !is_string($desc) ||
+                trim($desc) === ''
             ) {
                 continue;
             }
 
+            $hours = isset($entry['hours']) && is_numeric($entry['hours'])
+                ? min(8.0, max(0.5, (float) $entry['hours']))
+                : 8.0;
+
             $validatedEntries[] = [
+                'work_date' => $date,
                 'date' => $date,
                 'project_id' => $projectId,
                 'project_name' => $allowedProjects[$projectId],
-                'description' => trim($entry['description']),
+                'task_description' => trim($desc),
+                'description' => trim($desc),
+                'hours' => $hours,
             ];
         }
 
         return empty($validatedEntries) ? null : $validatedEntries;
+    }
+
+    public function describeAssetIssue(string $assetModel, string $roughIssue): ?string
+    {
+        $system = 'You rewrite short IT hardware/software issue notes into a clear, concise 1-2 sentence support report. Keep facts exact. No emojis or em dashes.';
+        $prompt = "Device: {$assetModel}\nRough issue: {$roughIssue}\nReturn only the polished issue description.";
+
+        return $this->generate($prompt, $system, 140);
+    }
+
+    public function summarizeDocument(string $title, string $category, string $text): ?string
+    {
+        $system = 'You summarize company or HR documents in 2-3 clear sentences. Do not invent details. No emojis or em dashes.';
+        $snippet = mb_substr(trim($text), 0, 6000);
+        $prompt = "Title: {$title}\nCategory: {$category}\n\nContent:\n{$snippet}\n\nReturn only the summary.";
+
+        return $this->generate($prompt, $system, 220);
     }
 }

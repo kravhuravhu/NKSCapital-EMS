@@ -17,6 +17,7 @@ class TimesheetDetail extends Model
         'is_overtime',
         'task_description',
         'is_billable',
+        'is_wfh',
         'entry_type',
         'leave_type',
         'leave_request_id',
@@ -27,6 +28,7 @@ class TimesheetDetail extends Model
         'hours_worked' => 'decimal:2',
         'is_overtime' => 'boolean',
         'is_billable' => 'boolean',
+        'is_wfh' => 'boolean',
     ];
 
     public function scopeWork($query)

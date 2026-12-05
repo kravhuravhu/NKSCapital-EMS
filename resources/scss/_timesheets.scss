@@ -986,16 +986,6 @@
     flex-wrap: wrap;
 }
 
-@media (max-width: 1023px) {
-    .tsh-detail-meta { grid-template-columns: repeat(2, 1fr); }
-    .tsh-approvals { grid-template-columns: 1fr; }
-}
-
-@media (max-width: 640px) {
-    .tsh-stats { grid-template-columns: 1fr; }
-    .tsh-detail-meta { grid-template-columns: 1fr; }
-}
-
 // Public holiday rows on the timesheet table
 .is-holiday-row {
     background: rgba(200, 152, 59, 0.08);
@@ -1003,4 +993,123 @@
     td {
         color: #6b6b6b;
     }
+}
+
+.is-weekend-row {
+    background: rgba(140, 140, 140, 0.06);
+
+    .ts-td-date,
+    .ts-td-day {
+        color: var(--nks-muted);
+    }
+}
+
+.ts-weekend-lock {
+    position: relative;
+    display: flex;
+    align-items: center;
+
+    .ts-cell-info {
+        position: absolute;
+        right: 8px;
+        font-size: 11px;
+        color: var(--nks-muted);
+        pointer-events: none;
+    }
+}
+
+.ts-cell-input--disabled {
+    background: var(--nks-elevated) !important;
+    color: var(--nks-muted) !important;
+    cursor: not-allowed;
+    opacity: 0.75;
+}
+
+.ts-wfh-check {
+    width: 16px;
+    height: 16px;
+    accent-color: var(--nks-gold);
+    cursor: pointer;
+
+    &:disabled {
+        cursor: not-allowed;
+        opacity: 0.5;
+    }
+}
+
+.ts-preapproval-card {
+    margin-top: 18px;
+    padding: 16px 18px;
+    background: var(--nks-elevated);
+    border: 1px solid var(--nks-border);
+    border-radius: var(--nks-radius);
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+}
+
+.ts-preapproval-head {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+
+    > i {
+        color: var(--nks-gold-deep);
+        font-size: 16px;
+        flex-shrink: 0;
+    }
+
+    > div {
+        flex: 1;
+        min-width: 200px;
+
+        strong {
+            display: block;
+            font-size: 13px;
+            color: var(--nks-ink);
+        }
+
+        span {
+            display: block;
+            font-size: 12px;
+            color: var(--nks-muted);
+            margin-top: 2px;
+        }
+    }
+}
+
+.ts-preapproval-meta {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+    gap: 10px;
+
+    > div {
+        background: var(--nks-surface);
+        border: 1px solid var(--nks-border);
+        border-radius: var(--nks-radius-sm);
+        padding: 10px 12px;
+
+        span {
+            display: block;
+            font-size: 10px;
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+            color: var(--nks-muted);
+            font-weight: 600;
+        }
+
+        strong {
+            display: block;
+            font-size: 14px;
+            color: var(--nks-ink);
+            margin-top: 2px;
+        }
+    }
+}
+
+.ts-preapproval-note {
+    margin: 0;
+    font-size: 12px;
+    color: var(--nks-body);
 }

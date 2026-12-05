@@ -102,9 +102,7 @@
                                                     <i class="fa-solid fa-file-arrow-down"></i>
                                                     View proof
                                                 </a>
-                                                <button type="button" wire:click="approveProof({{ $row['id'] }})"
-                                                        wire:confirm="Accept this proof? The leave becomes fully approved."
-                                                        wire:loading.attr="disabled" wire:target="approveProof"
+                                                <button type="button" wire:click="openApproveProof({{ $row['id'] }})"
                                                         class="nks-btn nks-btn--primary nks-btn--sm">
                                                     <i class="fa-solid fa-check"></i>
                                                     Accept
@@ -386,3 +384,34 @@
         </div>
     @endif
 </div>
+
+@if ($approveProofId)
+    <div class="pl-modal-backdrop" wire:click.self="closeApproveProof" @keydown.escape.window="$wire.closeApproveProof()">
+        <div class="pl-modal">
+            <header class="pl-modal-head">
+                <h3>Accept this proof?</h3>
+                <button type="button" wire:click="closeApproveProof" class="pl-modal-close">
+                    <i class="fa-solid fa-xmark"></i>
+                </button>
+            </header>
+            <div class="pl-modal-body">
+                <p style="font-size: 13px; line-height: 1.55;">
+                    Accepting the proof will fully approve the leave request.
+                    The employee will be notified and the days will appear on their timesheet.
+                </p>
+            </div>
+            <footer class="pl-modal-foot">
+                <button type="button" wire:click="closeApproveProof" class="nks-btn nks-btn--outline">
+                    Cancel
+                </button>
+                <button type="button" wire:click="confirmApproveProof"
+                        wire:loading.attr="disabled" wire:target="confirmApproveProof"
+                        class="nks-btn nks-btn--primary">
+                    <i class="fa-solid fa-check" wire:loading.remove wire:target="confirmApproveProof"></i>
+                    <span class="nks-btn-spinner" wire:loading wire:target="confirmApproveProof"></span>
+                    Yes, accept proof
+                </button>
+            </footer>
+        </div>
+    </div>
+@endif

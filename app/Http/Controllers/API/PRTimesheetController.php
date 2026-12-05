@@ -23,6 +23,7 @@ use App\Services\TimesheetLeaveService;
 use App\Services\TimesheetRulesService;
 use Illuminate\Support\Facades\DB;
 use App\Services\OtpService;
+use App\Services\TimesheetPolicyService;
 
 class PRTimesheetController extends Controller
 {
@@ -62,6 +63,7 @@ class PRTimesheetController extends Controller
                 'work_date' => $e['work_date'] ?? null,
                 'project_id' => ($e['project_id'] ?? '') === '' ? null : ($e['project_id'] ?? null),
                 'task_description' => $e['task_description'] ?? null,
+                'is_wfh' => filter_var($e['is_wfh'] ?? false, FILTER_VALIDATE_BOOLEAN),
             ];
 
             if ($legacyOvertime) {
@@ -91,6 +93,7 @@ class PRTimesheetController extends Controller
             'entries.*.hours_worked' => 'required|numeric|min:0.5|max:24',
             'entries.*.task_description' => 'nullable|string|max:500',
             'entries.*.is_overtime' => 'nullable|boolean',
+            'entries.*.is_wfh' => 'nullable|boolean',
         ], [
             'entries.*.work_date.required' => 'Every entry needs a date.',
             'entries.*.project_id.required' => 'Select a project for every row that has hours.',
@@ -170,10 +173,13 @@ class PRTimesheetController extends Controller
 
         $details = $timesheet->details()->with('project')->orderBy('work_date')->get();
 
+        $overtimeAuth = app(TimesheetPolicyService::class)->approvedAuthorization($timesheet->user, $timesheet->month_year);
+
         $pdf = Pdf::loadView('pdf.pr-timesheet', [
             'timesheet' => $timesheet->fresh(),
             'user' => $timesheet->user,
             'details' => $details,
+            'overtime_authorization' => $overtimeAuth,
             'generated_at' => now()->format('d M Y H:i'),
         ]);
 
@@ -397,27 +403,9 @@ class PRTimesheetController extends Controller
      * Monthly caps. A configured value wins; otherwise the regular cap is the
      * month's working days (weekdays minus leave) at 8 hours each.
      */
-    private function hourLimits(Carbon $month, int $leaveDays): array
+    private function hourLimits(User $user, Carbon $month, int $leaveDays): array
     {
-        $configured = SystemConfig::get('timesheet.max_regular_hours');
-
-        $workingDays = max(
-            0,
-            $this->leaveService()->workingDaysInMonth($month) - $leaveDays
-        );
-
-        $leaveAdjustedMax = (float) ($workingDays * 8);
-
-        return [
-            'regular' => $configured !== null
-                ? min((float) $configured, $leaveAdjustedMax)
-                : $leaveAdjustedMax,
-
-            'overtime' => (float) SystemConfig::get(
-                'timesheet.max_overtime_hours',
-                15
-            ),
-        ];
+        return app(TimesheetPolicyService::class)->limitsFor($user, $month, $leaveDays);
     }
 
     /**
@@ -477,7 +465,7 @@ class PRTimesheetController extends Controller
 
         $totalRegular = (float) $timesheet->details()->where('entry_type', 'work')->where('is_overtime', false)->sum('hours_worked');
         $totalOvertime = (float) $timesheet->details()->where('entry_type', 'work')->where('is_overtime', true)->sum('hours_worked');
-        $limits = $this->hourLimits($month, $leaveDays);
+        $limits = $this->hourLimits($user, $month, $leaveDays);
 
         if ($totalRegular > $limits['regular']) {
             return $this->fail("Regular hours ({$totalRegular}) exceed the {$limits['regular']} hours allowed for this month.", 422, [
@@ -1091,6 +1079,8 @@ class PRTimesheetController extends Controller
             'level2Approver:id,first_name,last_name'
         ])->findOrFail($id);
 
+        $overtimeAuth = app(TimesheetPolicyService::class)->approvedAuthorization($timesheet->user, $timesheet->month_year);
+
         if ($user->id !== $timesheet->user_id
             && ! Access::actsAs($user, $timesheet->level1_approver_id, 'timesheet')
             && ! Access::actsAs($user, $timesheet->level2_approver_id, 'timesheet')
@@ -1106,6 +1096,7 @@ class PRTimesheetController extends Controller
             'data' => [
                 'timesheet' => $timesheet,
                 'total_hours' => $timesheet->total_hours,
+                'overtime_authorization' => $overtimeAuth,
             ]
         ], 200);
     }
@@ -1261,6 +1252,7 @@ class PRTimesheetController extends Controller
                 'is_overtime' => $entry['is_overtime'] ?? false,
                 'task_description' => $entry['task_description'] ?? null,
                 'is_billable' => true,
+                'is_wfh' => (bool) ($entry['is_wfh'] ?? false),
             ]);
         }
     }

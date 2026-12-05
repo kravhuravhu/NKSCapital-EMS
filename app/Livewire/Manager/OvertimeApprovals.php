@@ -1,0 +1,241 @@
+<?php
+
+namespace App\Livewire\Manager;
+
+use App\Livewire\Concerns\HasFlashMessages;
+use App\Support\Api;
+use Livewire\Component;
+
+class OvertimeApprovals extends Component
+{
+    use HasFlashMessages;
+
+    public bool $loading = true;
+    public ?string $error = null;
+    public ?string $flash = null;
+
+    public string $month = '';
+    public string $statusFilter = '';
+
+    public array $rows = [];
+    public array $employees = [];
+
+    public bool $showApprove = false;
+    public ?int $approveId = null;
+    public string $approveEmployee = '';
+    public string $approveHours = '';
+    public string $approveRegularCap = '';
+    public string $approveComment = '';
+
+    public bool $showReject = false;
+    public ?int $rejectId = null;
+    public string $rejectComment = '';
+
+    public bool $showGrant = false;
+    public array $grantForm = [];
+
+    public bool $showRevoke = false;
+    public ?int $revokeId = null;
+
+    public function mount(): void
+    {
+        $this->month = now()->format('Y-m');
+    }
+
+    public function load(): void
+    {
+        $this->loading = true;
+        $this->error = null;
+
+        $params = ['per_page' => 50];
+        if ($this->month !== '') {
+            $params['month_year'] = $this->month . '-01';
+        }
+        if ($this->statusFilter !== '') {
+            $params['status'] = $this->statusFilter;
+        }
+
+        $res = Api::get('/timesheet/overtime/team', $params);
+        if (! $res['ok']) {
+            $this->error = $res['message'] ?? 'Unable to load overtime requests.';
+            $this->loading = false;
+            return;
+        }
+
+        $this->rows = $res['data']['data'] ?? [];
+
+        if (empty($this->employees)) {
+            $empRes = Api::get('/employee/list', ['per_page' => 200, 'is_active' => 1]);
+            if ($empRes['ok']) {
+                $this->employees = $empRes['data']['data'] ?? [];
+            }
+        }
+
+        $this->loading = false;
+    }
+
+    public function updatedMonth(): void
+    {
+        $this->load();
+    }
+
+    public function selectStatus(string $status): void
+    {
+        $this->statusFilter = $status;
+        $this->load();
+    }
+
+    public function openApprove(int $id): void
+    {
+        $row = collect($this->rows)->firstWhere('id', $id);
+        if (! $row) return;
+
+        $this->approveId = $id;
+        $this->approveEmployee = trim(($row['user']['first_name'] ?? '') . ' ' . ($row['user']['last_name'] ?? ''));
+        $this->approveHours = (string) ($row['requested_hours'] ?? '4');
+        $this->approveRegularCap = $row['regular_hours_cap'] !== null ? (string) $row['regular_hours_cap'] : '';
+        $this->approveComment = '';
+        $this->showApprove = true;
+    }
+
+    public function closeApprove(): void
+    {
+        $this->showApprove = false;
+        $this->approveId = null;
+    }
+
+    public function submitApprove(): void
+    {
+        $this->error = null;
+
+        $res = Api::post('/timesheet/overtime/approve', [
+            'authorization_id' => $this->approveId,
+            'approved_hours' => (float) $this->approveHours,
+            'regular_hours_cap' => $this->approveRegularCap !== '' ? (float) $this->approveRegularCap : null,
+            'comment' => $this->approveComment ?: null,
+        ]);
+
+        if (! $res['ok']) {
+            $this->error = collect($res['errors'] ?? [])->flatten()->first() ?: ($res['message'] ?? 'Approval failed.');
+            return;
+        }
+
+        $this->closeApprove();
+        $this->flash = 'Overtime pre-approved.';
+        $this->load();
+    }
+
+    public function openReject(int $id): void
+    {
+        $this->rejectId = $id;
+        $this->rejectComment = '';
+        $this->showReject = true;
+    }
+
+    public function closeReject(): void
+    {
+        $this->showReject = false;
+        $this->rejectId = null;
+    }
+
+    public function submitReject(): void
+    {
+        $this->error = null;
+
+        if (trim($this->rejectComment) === '') {
+            $this->error = 'Provide a reason for declining.';
+            return;
+        }
+
+        $res = Api::post('/timesheet/overtime/reject', [
+            'authorization_id' => $this->rejectId,
+            'comment' => $this->rejectComment,
+        ]);
+
+        if (! $res['ok']) {
+            $this->error = $res['message'] ?? 'Failed to decline.';
+            return;
+        }
+
+        $this->closeReject();
+        $this->flash = 'Overtime request declined.';
+        $this->load();
+    }
+
+    public function openGrant(): void
+    {
+        $this->error = null;
+        $this->grantForm = [
+            'user_id' => '',
+            'approved_hours' => '8',
+            'regular_hours_cap' => '',
+            'comment' => '',
+        ];
+        $this->showGrant = true;
+    }
+
+    public function closeGrant(): void
+    {
+        $this->showGrant = false;
+    }
+
+    public function submitGrant(): void
+    {
+        $this->error = null;
+
+        if (empty($this->grantForm['user_id'])) {
+            $this->error = 'Select an employee.';
+            return;
+        }
+
+        $res = Api::post('/timesheet/overtime/grant', [
+            'user_id' => $this->grantForm['user_id'],
+            'month_year' => $this->month . '-01',
+            'approved_hours' => (float) ($this->grantForm['approved_hours'] ?? 0),
+            'regular_hours_cap' => $this->grantForm['regular_hours_cap'] !== '' ? (float) $this->grantForm['regular_hours_cap'] : null,
+            'comment' => $this->grantForm['comment'] ?: null,
+        ]);
+
+        if (! $res['ok']) {
+            $this->error = collect($res['errors'] ?? [])->flatten()->first() ?: ($res['message'] ?? 'Failed to save cap.');
+            return;
+        }
+
+        $this->closeGrant();
+        $this->flash = 'Overtime & hour cap saved for employee.';
+        $this->load();
+    }
+
+    public function openRevoke(int $id): void
+    {
+        $this->revokeId = $id;
+        $this->showRevoke = true;
+    }
+
+    public function closeRevoke(): void
+    {
+        $this->showRevoke = false;
+        $this->revokeId = null;
+    }
+
+    public function confirmRevoke(): void
+    {
+        if (! $this->revokeId) return;
+
+        $res = Api::post('/timesheet/overtime/revoke/' . $this->revokeId);
+        if (! $res['ok']) {
+            $this->error = $res['message'] ?? 'Failed to revoke.';
+            return;
+        }
+
+        $this->closeRevoke();
+        $this->flash = 'Overtime pre-approval revoked.';
+        $this->load();
+    }
+
+    public function render()
+    {
+        return view('livewire.manager.overtime-approvals')
+            ->layout('layouts.portal', ['title' => 'Overtime & Hour Caps', 'breadcrumb' => 'Overtime & Caps']);
+    }
+}
