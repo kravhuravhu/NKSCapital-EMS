@@ -5,6 +5,7 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\MorphTo;
+use App\Jobs\SendNotificationEmail;
 use Illuminate\Support\Facades\Route;
 
 class Notification extends Model
@@ -75,6 +76,34 @@ class Notification extends Model
         'OVERTIME_APPROVED' => ['portal.employee.timesheet', 'Open timesheet'],
         'OVERTIME_REJECTED' => ['portal.employee.timesheet', 'Open timesheet'],
         'OVERTIME_REVOKED' => ['portal.employee.timesheet', 'Open timesheet'],
+        'HALF_DAY_REQUESTED' => ['portal.manager.half-day-notices', 'Review half-day'],
+        'HALF_DAY_APPROVED' => ['portal.employee.leave', 'View leave'],
+        'HALF_DAY_REJECTED' => ['portal.employee.leave', 'View leave'],
+        'LEAVE_CONVERTED_TO_UNPAID' => ['portal.employee.leave', 'View leave'],
+        'LEAVE_CONVERTED_TO_UNPAID_MANAGER' => ['portal.manager.pending-leave', 'Open leave'],
+        'TIMESHEET_OVERDUE_TEAM' => ['portal.manager.team-timesheets', 'Open team timesheets'],
+        'TIMESHEET_OVERDUE' => ['portal.employee.timesheet', 'Open timesheet'],
+        'ATTENDANCE_OVERRIDDEN' => ['portal.employee.timesheet', 'Open timesheet'],
+        'EXCESSIVE_LATE_MANAGER' => ['portal.manager.team-timesheets', 'Open team timesheets'],
+        'MEETING_SCHEDULED' => ['portal.employee.dashboard', 'Open dashboard'],
+        'MEETING_CANCELLED' => ['portal.employee.dashboard', 'Open dashboard'],
+        'DELEGATION_ASSIGNED' => ['portal.director.delegation', 'Open delegations'],
+        'DELEGATION_ACTIVATED' => ['portal.director.delegation', 'Open delegations'],
+        'DELEGATION_REVOKED' => ['portal.director.delegation', 'Open delegations'],
+        'INTERVIEW_ASSIGNED' => ['portal.recruiter.interviews', 'Open interviews'],
+        'INTERVIEW_RESCHEDULED' => ['portal.recruiter.interviews', 'Open interviews'],
+        'INTERVIEW_CANCELLED' => ['portal.recruiter.interviews', 'Open interviews'],
+        'INTERVIEW_FEEDBACK_SUBMITTED' => ['portal.recruiter.interviews', 'Open interviews'],
+        'REQUISITION_PENDING_APPROVAL' => ['portal.recruiter.requisitions', 'Review requisition'],
+        'REQUISITION_APPROVED' => ['portal.recruiter.requisitions', 'Open requisitions'],
+        'TEAM_MEMBER_ADDED' => ['portal.manager.dashboard', 'Open dashboard'],
+        'WELCOME_EMPLOYEE' => ['portal.employee.profile', 'Open my profile'],
+        'EMPLOYEE_LEAVING' => ['portal.manager.dashboard', 'Open dashboard'],
+        'EMPLOYEE_HANDOVER' => ['portal.manager.dashboard', 'Open dashboard'],
+        'CONTRACT_UPLOADED' => ['portal.admin.contracts', 'Open contracts'],
+        'CONTRACT_RENEWED' => ['portal.admin.contracts', 'Open contracts'],
+        'CONTRACT_ACTIVATED' => ['portal.admin.contracts', 'Open contracts'],
+        'CONTRACT_STATUS_CHANGED' => ['portal.admin.contracts', 'Open contracts'],
     ];
 
     /** Types that only make sense on the admin pages, shown only to people who can open them. */
@@ -88,6 +117,17 @@ class Notification extends Model
 
     protected static function booted(): void
     {
+        // Every notification is delivered both in the portal and by email
+        static::creating(function (Notification $notification) {
+            $notification->channel = 'both';
+            $notification->delivered_at = $notification->delivered_at ?? now();
+            $notification->expires_at = $notification->expires_at ?? now()->addDays(90);
+        });
+
+        static::created(function (Notification $notification) {
+            SendNotificationEmail::dispatch($notification->id)->afterCommit();
+        });
+
         static::creating(function (Notification $notification) {
             if (! empty($notification->action_url)) {
                 return;
@@ -102,6 +142,13 @@ class Notification extends Model
                 (bool) preg_match('/^ASSET_OVERDUE_L\d+$/', $type), $type === 'ASSET_LOANED' => ['portal.employee.assets', 'Open my assets'],
                 default => null,
             };
+
+            if ($pattern === null && $type === 'PROJECT_CHANGE_REQUESTED') {
+                $role = User::whereKey($notification->user_id)->value('role');
+                $pattern = in_array($role, ['admin', 'super_admin'], true)
+                    ? ['portal.admin.projects', 'Review request']
+                    : ['portal.manager.projects', 'Review request'];
+            }
 
             if ($pattern === null && isset(self::ADMIN_PAGE_TYPES[$type])) {
                 // The admin pages are for admins and super admins only

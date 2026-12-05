@@ -13,7 +13,6 @@
     grid-template-columns: minmax(0, 1.7fr) minmax(280px, 1fr);
     gap: 20px;
     align-items: start;
-    max-width: 1280px;
 }
 
 .pf-left,
@@ -119,16 +118,22 @@
 }
 
 .pf-details {
-    display: flex;
-    flex-direction: column;
-    gap: 14px;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 18px 40px;
     margin: 0;
 
     > div {
         display: flex;
         flex-direction: column;
-        gap: 2px;
+        gap: 3px;
+        min-width: 0;
+        padding-bottom: 14px;
+        border-bottom: 1px solid var(--nks-border);
     }
+
+    // Long values (addresses) take the full row
+    > .pf-full { grid-column: 1 / -1; }
 
     dt {
         font-size: 10px;
@@ -143,6 +148,7 @@
         font-size: 13px;
         color: var(--nks-ink);
         line-height: 1.5;
+        overflow-wrap: anywhere;
 
         small {
             display: block;
@@ -152,8 +158,20 @@
         }
     }
 
+    // Compact blocks keep two columns but sit tighter
     &--compact {
-        gap: 10px;
+        gap: 14px 28px;
+
+        > div { padding-bottom: 10px; }
+    }
+}
+
+// One column on phones, where two would squeeze the values
+@media (max-width: 599px) {
+    .pf-details,
+    .pf-details--compact {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 14px;
     }
 }
 

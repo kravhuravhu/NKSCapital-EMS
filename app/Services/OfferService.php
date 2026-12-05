@@ -271,14 +271,23 @@ class OfferService
                 . config('app.name');
 
             try {
-                Mail::raw($body, function ($mail) use ($email, $subject, $offer) {
-                    $mail->to($email)
-                        ->subject($subject)
-                        ->attach(
-                            Storage::disk('public')->path($offer->offer_letter_path),
-                            ['as' => 'offer-letter.pdf', 'mime' => 'application/pdf']
-                        );
-                });
+                Mail::to($email)->send(new \App\Mail\BrandedMail(
+                    mailSubject: $subject,
+                    heading: 'Offer of Employment',
+                    paragraphs: preg_split('/\R{2,}/', trim($body)) ?: [$body],
+                    details: array_filter([
+                        'Position' => (string) $offer->position,
+                        'Valid until' => $offer->expiry_date?->format('d F Y'),
+                    ]),
+                    footnote: 'Your offer letter is attached to this email as a PDF.',
+                    tone: 'success',
+                    preheader: 'Your offer of employment from ' . config('app.name'),
+                    files: [[
+                        'path' => Storage::disk('public')->path($offer->offer_letter_path),
+                        'as' => 'offer-letter.pdf',
+                        'mime' => 'application/pdf',
+                    ]],
+                ));
 
                 $offer->sent_at = now();
                 $offer->save();
@@ -432,19 +441,18 @@ class OfferService
             // An administrator will provision a company email separately and the
             // credentials will be delivered at that time through the support console.
             try {
-                Mail::raw(
-                    "Dear {$employee->first_name},\n\n"
-                    . "Welcome to " . config('app.name') . "!\n\n"
-                    . "Your employee number is: {$employeeNumber}\n\n"
-                    . "Your account is being prepared. Our IT team will contact you shortly with your company email address and login credentials.\n\n"
-                    . "If you have questions in the meantime, reply to this email and your onboarding manager will assist.\n\n"
-                    . "Kind regards,\n"
-                    . config('app.name'),
-                    function ($mail) use ($employee) {
-                        $mail->to($employee->email)
-                            ->subject('Welcome to ' . config('app.name'));
-                    }
-                );
+                Mail::to($employee->email)->send(new \App\Mail\BrandedMail(
+                    mailSubject: 'Welcome to ' . config('app.name'),
+                    heading: 'Welcome aboard',
+                    paragraphs: [
+                        'Your account is being prepared. Our IT team will contact you shortly with your company email address and login credentials.',
+                        'If you have questions in the meantime, reply to this email and your onboarding manager will assist.',
+                    ],
+                    details: ['Employee number' => (string) $employeeNumber],
+                    greeting: "Dear {$employee->first_name},",
+                    tone: 'success',
+                    preheader: 'Welcome to ' . config('app.name'),
+                ));
 
                 AuditService::log(
                     action: 'WELCOME_EMAIL_SENT',

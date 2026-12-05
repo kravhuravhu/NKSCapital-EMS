@@ -13,6 +13,7 @@ class TeamReports extends Component
     public bool $loading = true;
     public bool $exporting = false;
     public ?string $error = null;
+    public ?string $flash = null;
 
     public string $from = '';
     public string $to = '';

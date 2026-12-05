@@ -153,7 +153,7 @@ class NotificationController extends Controller
 
         $categories = [
             'timesheet', 'leave', 'asset', 'contract', 'recruitment',
-            'meeting', 'payroll', 'delegation', 'general',
+            'meeting', 'payroll', 'delegation', 'project', 'general',
         ];
 
         $prefs = [];
@@ -191,12 +191,13 @@ class NotificationController extends Controller
 
         $updated = [];
         foreach ($request->preferences as $p) {
+            // Email is mandatory for every notification, so it cannot be switched off
             $pref = NotificationPreference::updateOrCreate(
-                ['user_id' => $user->id, 'category' => $p['category']],
+                ['user_id' => $user->id, 'category' => NotificationPreference::normalizeCategory($p['category'])],
                 [
                     'in_app' => $p['in_app'],
-                    'email' => $p['email'],
-                    'digest_only' => $p['digest_only'] ?? false,
+                    'email' => true,
+                    'digest_only' => false,
                 ]
             );
             $updated[] = $pref;

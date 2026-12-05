@@ -134,7 +134,7 @@
                                 <dt>Phone</dt>
                                 <dd>{{ $profile['phone'] ?? 'Not set' }}</dd>
                             </div>
-                            <div>
+                            <div class="pf-full">
                                 <dt>Home address</dt>
                                 <dd>{{ $profile['address'] ?? 'Not set' }}</dd>
                             </div>

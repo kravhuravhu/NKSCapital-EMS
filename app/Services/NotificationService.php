@@ -5,7 +5,6 @@ namespace App\Services;
 use App\Models\Notification;
 use App\Models\NotificationPreference;
 use App\Models\User;
-use Illuminate\Support\Facades\Mail;
 
 class NotificationService
 {
@@ -26,40 +25,30 @@ class NotificationService
         ?string $groupKey = null,
         bool $force = false
     ): ?Notification {
-        $pref = NotificationPreference::resolveFor($user, $category);
+        // Every notification is stored for the portal AND emailed. The email is
+        // sent by Notification::created -> SendNotificationEmail, so callers that
+        // use Notification::create() directly get exactly the same behaviour.
+        // Preferences only decide whether a category is highlighted in the portal;
+        // they can no longer silence the email.
+        NotificationPreference::resolveFor($user, $category);
 
-        // Skip if user has fully opted out (unless forced)
-        if (!$force && !$pref->in_app && !$pref->email) {
-            return null;
-        }
-
-        $notification = null;
-
-        if ($pref->in_app || $force) {
-            $notification = Notification::create([
-                'user_id' => $user->id,
-                'type' => $type,
-                'channel' => $pref->email ? 'both' : 'in_app',
-                'category' => $category,
-                'priority' => $priority,
-                'title' => $title,
-                'message' => $message,
-                'action_url' => $actionUrl,
-                'action_label' => $actionLabel,
-                'reference_id' => $referenceId,
-                'reference_type' => $referenceType,
-                'group_key' => $groupKey,
-                'is_read' => false,
-                'delivered_at' => now(),
-                'expires_at' => now()->addDays(90),
-            ]);
-        }
-
-        if ($pref->email && !$pref->digest_only) {
-            $this->sendEmail($user, $title, $message, $actionUrl, $notification);
-        }
-
-        return $notification;
+        return Notification::create([
+            'user_id' => $user->id,
+            'type' => $type,
+            'channel' => 'both',
+            'category' => $category,
+            'priority' => $priority,
+            'title' => $title,
+            'message' => $message,
+            'action_url' => $actionUrl,
+            'action_label' => $actionLabel,
+            'reference_id' => $referenceId,
+            'reference_type' => $referenceType,
+            'group_key' => $groupKey,
+            'is_read' => false,
+            'delivered_at' => now(),
+            'expires_at' => now()->addDays(90),
+        ]);
     }
 
     /**
@@ -121,51 +110,5 @@ class NotificationService
             throw new \RuntimeException('Cannot delete another user\'s notification.');
         }
         return (bool) $notification->delete();
-    }
-
-    /**
-     * Send email (best effort — never breaks the caller).
-     */
-    protected function sendEmail(
-        User $user,
-        string $title,
-        string $message,
-        ?string $actionUrl = null,
-        ?Notification $notification = null
-    ): void {
-        try {
-            // Using raw inline for now; can swap for a Mailable
-            Mail::raw(
-                strip_tags("{$title}\n\n{$message}\n\n" . ($actionUrl ? "Action: {$actionUrl}" : '')),
-                function ($mail) use ($user, $title) {
-                    $mail->to($user->email)
-                        ->subject('[NKS EMS] ' . $title);
-                }
-            );
-
-            if ($notification) {
-                $notification->sent_at = now();
-                $notification->save();
-            }
-        } catch (\Throwable $e) {
-            if ($notification) {
-                $notification->failed_at = now();
-                $notification->failure_reason = $e->getMessage();
-                $notification->save();
-            }
-
-            AuditService::log(
-                action: 'NOTIFICATION_EMAIL_FAILED',
-                tableName: 'notifications',
-                recordId: $notification?->id ?? 0,
-                newValues: [
-                    'user_id' => $user->id,
-                    'email' => $user->email,
-                    'error' => $e->getMessage(),
-                ],
-                logType: 'error',
-                severity: 'error'
-            );
-        }
     }
 }

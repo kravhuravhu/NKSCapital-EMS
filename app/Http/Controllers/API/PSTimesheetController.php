@@ -467,7 +467,6 @@ class PSTimesheetController extends Controller
         }
 
         try {
-            $name = e($user->full_name);
 
             $allowedEmails = ClientManager::where('client_id', $user->client_id)->pluck('email')
                 ->push($user->client?->primary_contact_email)
@@ -482,18 +481,22 @@ class PSTimesheetController extends Controller
                 ], 422);
             }
 
-            Mail::html(
-                "<p>Hello,</p><p>Please find attached the signed timesheet for {$name} for {$month}.</p><p>Sent from the NKS Capital Employee Management System on behalf of {$name}.</p>",
-                function ($mail) use ($request, $user, $month, $signedPath) {
-                    $mail->to($request->client_manager_email)
-                        ->subject("Signed timesheet: {$user->full_name} ({$month})")
-                        ->attach($signedPath, ['as' => 'timesheet-' . str_replace(' ', '-', strtolower($month)) . '.pdf', 'mime' => 'application/pdf']);
-
-                    if ($user->email) {
-                        $mail->replyTo($user->email, $user->full_name);
-                    }
-                }
-            );
+            Mail::to($request->client_manager_email)->send(new \App\Mail\BrandedMail(
+                mailSubject: "Signed timesheet: {$user->full_name} ({$month})",
+                heading: 'Signed timesheet',
+                paragraphs: ["Please find attached the signed timesheet for {$user->full_name} for {$month}."],
+                details: ['Employee' => (string) $user->full_name, 'Period' => (string) $month],
+                greeting: 'Hello,',
+                footnote: "Sent from the NKS Capital Employee Management System on behalf of {$user->full_name}. Reply to this email to reach them directly.",
+                tone: 'info',
+                preheader: "Signed timesheet for {$user->full_name}, {$month}",
+                files: [[
+                    'path' => $signedPath,
+                    'as' => 'timesheet-' . str_replace(' ', '-', strtolower($month)) . '.pdf',
+                    'mime' => 'application/pdf',
+                ]],
+                replyToAddress: $user->email ? ['email' => $user->email, 'name' => $user->full_name] : null,
+            ));
         } catch (\Throwable $e) {
             report($e);
 
