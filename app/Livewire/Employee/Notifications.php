@@ -137,7 +137,7 @@ class Notifications extends Component
 
     public function togglePreference(string $category, string $field): void
     {
-        if (! in_array($field, ['in_app', 'email', 'digest_only'], true)) {
+        if ($field !== 'in_app') {
             return;
         }
 
@@ -152,8 +152,8 @@ class Notifications extends Component
             'preferences' => collect($updated)->map(fn ($p) => [
                 'category' => $p['category'],
                 'in_app' => (bool) ($p['in_app'] ?? false),
-                'email' => (bool) ($p['email'] ?? false),
-                'digest_only' => (bool) ($p['digest_only'] ?? false),
+                'email' => true,
+                'digest_only' => false,
             ])->toArray(),
         ]);
 

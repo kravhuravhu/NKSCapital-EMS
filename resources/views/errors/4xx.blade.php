@@ -1,0 +1,1 @@
+@include('errors.page', ['page' => \App\Support\HttpStatus::for((int) (isset($exception) && method_exists($exception, 'getStatusCode') ? $exception->getStatusCode() : 400)), 'exception' => $exception ?? null])

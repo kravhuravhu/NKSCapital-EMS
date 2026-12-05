@@ -108,10 +108,6 @@
                     <div class="ts-metric-label">Leave days</div>
                     <div class="ts-metric-value ts-metric-value--leave">{{ (int) $this->leaveTaken }} {{ \Illuminate\Support\Str::plural('day', (int) $this->leaveTaken) }}</div>
                 </div>
-                <div class="ts-metric">
-                    <div class="ts-metric-label">Total</div>
-                    <div class="ts-metric-value">{{ self::formatHours($this->totalHours) }}</div>
-                </div>
                 <div class="ts-metric ts-metric--progress">
                     <div class="ts-progress-head">
                         <div class="ts-progress-labels">

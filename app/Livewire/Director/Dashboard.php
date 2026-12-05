@@ -12,6 +12,7 @@ class Dashboard extends Component
     
     public bool  $loading = true;
     public ?string $error = null;
+    public ?string $flash = null;
 
     public array $data   = [];
     public array $counts = [];

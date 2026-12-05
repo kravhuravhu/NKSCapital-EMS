@@ -1,0 +1,227 @@
+// =============================================================
+// Layout system: one source of truth for page gutters, vertical
+// rhythm, panels, tables, modals and the mobile shell.
+// Imported after the page-scoped files so it wins ties, and
+// before _responsive.
+// =============================================================
+
+$nks-gutter: 32px;
+$nks-gutter-md: 24px;
+$nks-gutter-sm: 16px;
+$nks-gap: 20px;
+
+$nks-page-roots: '.nks-dashboard, .page-admin-assets, .page-admin-clients, .page-admin-contracts, .page-admin-leave-reasons, .page-admin-projects, .page-assets, .page-audit-log, .page-backup-restore, .page-candidates, .page-client-templates, .page-company-reports, .page-convert, .page-dashboard, .page-delegations, .page-documents, .page-employee-types, .page-employees, .page-import-employees, .page-interviews, .page-leave, .page-leave-config, .page-manager-half-day, .page-manager-projects, .page-meetings, .page-notifications, .page-offers, .page-override-approvals, .page-overtime-approvals, .page-payroll-export, .page-pending-l1, .page-pending-l2, .page-pending-leave, .page-pipeline, .page-profile, .page-projects, .page-queue-monitor, .page-recruiter-reports, .page-requisitions, .page-roles, .page-security, .page-support-console, .page-system-config, .page-team-assets, .page-team-calendar, .page-team-reports, .page-team-timesheets, .page-timesheet-config, .page-timesheet-history, .page-timesheets';
+
+// ---------- Content area ----------
+.nks-content {
+    width: 100%;
+    max-width: 1680px;
+    margin-inline: auto;
+    padding: 24px $nks-gutter 48px;
+}
+
+// Topbar lines up with the content gutter
+.nks-topbar {
+    padding: 10px $nks-gutter;
+    gap: 16px;
+}
+
+// ---------- Vertical rhythm for every page ----------
+// Pages become a column with one consistent gap, so panels, toolbars,
+// stat strips and tables never butt up against each other.
+#{$nks-page-roots} {
+    display: flex;
+    flex-direction: column;
+    gap: $nks-gap;
+    width: 100%;
+    max-width: none; // some pages capped themselves at 1280px, others did not; .nks-content now caps all of them
+    margin-inline: 0;
+    min-width: 0;
+
+    // The gap owns spacing between blocks: stray margins would double it
+    > .panel,
+    > .page-toolbar,
+    > .nks-tabs,
+    > .nks-page-heading {
+        margin-top: 0 !important;
+        margin-bottom: 0 !important;
+    }
+
+    // Anything that renders nothing must not add a phantom gap
+    > :empty { display: none; }
+}
+
+// ---------- Panels ----------
+.panel {
+    padding: 20px 24px;
+    min-width: 0;
+
+    > :last-child { margin-bottom: 0; }
+}
+
+.page-toolbar {
+    margin-bottom: 18px;
+    padding-bottom: 0;
+}
+
+// Two-column page layouts share one gap
+.nf-layout,
+.lv-layout,
+.ast-layout,
+.dc-layout,
+.pf-layout,
+.sc-layout,
+.dash-grid {
+    gap: $nks-gap;
+    align-items: start;
+}
+
+// ---------- Tables ----------
+[class*='-table-wrapper'] {
+    width: 100%;
+    max-width: 100%;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+}
+
+[class*='-table-wrapper'] table {
+    width: 100%;
+
+    th, td { padding: 12px 16px; vertical-align: middle; }
+    th { white-space: nowrap; }
+}
+
+// ---------- Modals ----------
+.nks-modal-head,
+.nks-modal-body,
+.nks-modal-foot {
+    padding-left: 24px;
+    padding-right: 24px;
+}
+
+.nks-modal-head { padding-top: 18px; padding-bottom: 14px; }
+.nks-modal-body { padding-top: 20px; padding-bottom: 20px; }
+
+.nks-modal-foot {
+    padding-top: 14px;
+    padding-bottom: 18px;
+    display: flex;
+    justify-content: flex-end;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 10px;
+}
+
+// ---------- Empty states ----------
+.nks-card-empty {
+    padding: 40px 20px;
+}
+
+// ---------- Sidebar: employee categories ----------
+.nks-nav-section {
+    margin: 14px 0 6px;
+    padding: 12px 10px 0;
+    border-top: 1px solid rgba(255, 255, 255, 0.08);
+
+    &.is-first {
+        margin-top: 2px;
+        padding-top: 0;
+        border-top: 0;
+    }
+}
+
+.nks-nav-section-label {
+    display: block;
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: rgba(255, 255, 255, 0.4);
+}
+
+.is-collapsed .nks-nav-section {
+    padding: 8px 0 0;
+    margin: 8px 6px 6px;
+
+    &.is-first { margin-top: 0; padding-top: 0; }
+}
+
+.is-collapsed .nks-nav-section-label { display: none; }
+
+// Notification preferences: locked email chip
+.nf-pref-toggle.is-locked {
+    cursor: default;
+    opacity: 0.85;
+}
+
+// ---------- Hamburger (mobile only) ----------
+.nks-hamburger { display: none; }
+
+.nks-mobile-backdrop {
+    display: none;
+    position: fixed;
+    inset: 0;
+    z-index: 39;
+    background: rgba(15, 23, 42, 0.5);
+    backdrop-filter: blur(2px);
+
+    &.is-open { display: block; }
+}
+
+// ---------- Tablet and phone shell ----------
+@media (max-width: 1023px) {
+    .nks-hamburger { display: inline-flex; flex-shrink: 0; }
+
+    .nks-sidebar {
+        position: fixed;
+        top: 0;
+        bottom: 0;
+        left: 0;
+        height: 100dvh;
+        --side-w: min(86vw, 288px);
+        transform: translateX(-102%);
+        transition: transform 220ms cubic-bezier(0.4, 0, 0.2, 1);
+        z-index: 40;
+        box-shadow: none;
+
+        &.is-mobile-open {
+            transform: translateX(0);
+            box-shadow: 8px 0 32px rgba(0, 0, 0, 0.3);
+        }
+    }
+
+    .nks-content { padding: 20px $nks-gutter-md 40px; }
+
+    .nks-topbar {
+        padding: 10px $nks-gutter-md;
+        gap: 12px;
+    }
+
+    .nks-topbar-breadcrumb { display: none; }
+    .nks-topbar-search { max-width: none; }
+    .nks-user-menu .nks-user-info,
+    .nks-user-menu > i { display: none; }
+    .nks-user-menu { padding: 2px; }
+}
+
+@media (max-width: 767px) {
+    .nks-content { padding: 16px $nks-gutter-sm 32px; }
+
+    .nks-topbar { padding: 8px $nks-gutter-sm; gap: 8px; }
+    .nks-topbar-search { display: none; }
+    .nks-topbar-heading { flex: 1; }
+    .nks-topbar-heading h1 { font-size: 15px; }
+
+    #{$nks-page-roots} { gap: 16px; }
+
+    .panel { padding: 16px; }
+
+    .nks-modal-head,
+    .nks-modal-body,
+    .nks-modal-foot {
+        padding-left: 16px;
+        padding-right: 16px;
+    }
+
+    .nks-modal-foot > .nks-btn { flex: 1 1 auto; }
+}

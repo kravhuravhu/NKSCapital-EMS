@@ -352,15 +352,18 @@ class SupportController extends Controller
 
         if ($newTempPassword) {
             try {
-                Mail::raw(
-                    "Welcome to " . config('app.name') . "!\n\n"
-                    . "Your company email is: {$user->email}\n"
-                    . "Your login password: {$newTempPassword}\n\n"
-                    . "Please sign in at " . url('/login') . " and change your password on first login.\n",
-                    function ($mail) use ($user) {
-                        $mail->to($user->email)->subject('Your NKS Capital credentials');
-                    }
-                );
+                Mail::to($user->email)->send(new \App\Mail\BrandedMail(
+                    mailSubject: 'Your NKS Capital credentials',
+                    heading: 'Your sign-in details',
+                    paragraphs: ['Your company account is ready. Sign in and change your password on first login.'],
+                    details: ['Company email' => (string) $user->email, 'Temporary password' => (string) $newTempPassword],
+                    actionUrl: url('/login'),
+                    actionLabel: 'Sign in',
+                    greeting: 'Hi ' . ($user->first_name ?: 'there') . ',',
+                    footnote: 'For your security, delete this email once you have changed your password.',
+                    tone: 'warning',
+                    preheader: 'Your NKS Capital sign-in details',
+                ));
             } catch (\Throwable $e) {
                 AuditService::log(
                     action: 'CREDENTIALS_EMAIL_FAILED',

@@ -151,18 +151,39 @@ window.nksShell = function () {
     return {
         mobileOpen: false,
         collapsed: false,
+        isMobile: false,
+
+        // The icon-only rail is a desktop feature; on phones/tablets the drawer is always full width
+        get compact() {
+            return this.collapsed && ! this.isMobile;
+        },
 
         init() {
             const stored = localStorage.getItem('nks-sidebar-collapsed');
             this.collapsed = stored === 'true';
 
+            const mq = window.matchMedia('(max-width: 1023px)');
+            this.isMobile = mq.matches;
+            mq.addEventListener('change', (e) => {
+                this.isMobile = e.matches;
+                if (! e.matches) this.mobileOpen = false;
+            });
+
             this.$watch('collapsed', (value) => {
                 localStorage.setItem('nks-sidebar-collapsed', value ? 'true' : 'false');
             });
+
+            // Close the drawer after navigating or pressing Escape
+            document.addEventListener('livewire:navigated', () => { this.mobileOpen = false; });
+            document.addEventListener('keydown', (e) => { if (e.key === 'Escape') this.mobileOpen = false; });
         },
 
         toggleCollapsed() {
-            this.collapsed = !this.collapsed;
+            if (this.isMobile) {
+                this.mobileOpen = false;
+                return;
+            }
+            this.collapsed = ! this.collapsed;
         },
     };
 };

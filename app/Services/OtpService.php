@@ -101,27 +101,32 @@ class OtpService
         [$subject, $intro] = match ($context) {
             '2fa_enable' => [
                 'NKS Capital: verify your email to enable 2FA',
-                "Your verification code to enable two-factor authentication is: {$code}",
+                "Use the code below to verify your email and enable two-factor authentication.",
             ],
             'l2_approval' => [
                 'NKS Capital: your L2 approval verification code',
-                "Your verification code to confirm L2 timesheet approval is: {$code}",
+                "Use the code below to confirm your L2 timesheet approval.",
             ],
             default => [
                 $purpose === 'login' ? 'NKS Capital: your sign-in code' : 'NKS Capital: your verification code',
-                "Your NKS Capital verification code is: {$code}",
+                "Use the code below to verify it is you.",
             ],
         };
 
         try {
-            Mail::raw(
-                "{$intro}\n\n"
-                . 'This code expires in ' . self::TTL_MINUTES . " minutes.\n"
-                . "If you did not request this code, change your password immediately.\n",
-                function ($mail) use ($user, $subject) {
-                    $mail->to($user->email)->subject($subject);
-                }
-            );
+            Mail::to($user->email)->send(new \App\Mail\BrandedMail(
+                mailSubject: $subject,
+                heading: 'Your verification code',
+                paragraphs: [
+                    $intro,
+                    'Enter this code to continue. It expires in ' . self::TTL_MINUTES . ' minutes and can only be used once.',
+                ],
+                greeting: 'Hi ' . ($user->first_name ?: 'there') . ',',
+                code: (string) $code,
+                footnote: 'If you did not request this code, someone may know your password. Please change it immediately and contact your administrator.',
+                tone: 'info',
+                preheader: 'Your NKS Capital verification code',
+            ));
         } catch (\Throwable $e) {
             Log::error('OTP email send failed', [
                 'user_id' => $user->id,

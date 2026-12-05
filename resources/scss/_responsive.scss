@@ -47,10 +47,6 @@
 
 // ============ 768-1023: sidebar behind hamburger ============
 @media (max-width: 1023px) {
-    .nks-app {
-        padding: 20px 20px 28px;
-    }
-
     .app-header {
         gap: 16px;
         padding: 0 16px;
@@ -175,8 +171,6 @@
 @media (max-width: 767px) {
     // base typography
     body { font-size: 13px; }
-
-    .nks-app { padding: 14px 12px 20px; }
 
     h1 { font-size: 16px; }
     h2 { font-size: 14px; }

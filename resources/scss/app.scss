@@ -41,6 +41,7 @@
 @import 'feedback';
 @import 'impersonation';
 @import 'auth';
+@import 'errors';
 
 // page-scoped styles
 @import 'dashboard';
@@ -64,6 +65,9 @@
 
 // Recruiter
 @import 'recruiter';
+
+// Global layout system (spacing, rhythm, mobile shell)
+@import 'layout';
 
 // Responsive overrides
 @import 'responsive';

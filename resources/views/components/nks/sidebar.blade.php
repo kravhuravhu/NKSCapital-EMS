@@ -36,11 +36,51 @@
             $visibleGroups[] = array_merge($group, ['items' => $visibleItems]);
         }
     }
+
+    // Employees only: split "My Workspace" into categories separated by dividers.
+    // Managers, directors, recruiters and admins keep the flat list they have today.
+    $isEmployeeOnly = \App\Support\RouteRole::groupForUser($user) === 'employee';
+
+    $employeeSections = [
+        'overview' => ['label' => 'Overview',        'routes' => ['portal.dashboard', 'portal.employee.dashboard', 'portal.employee.notifications']],
+        'time'     => ['label' => 'Time & Leave',    'routes' => ['portal.employee.timesheet', 'portal.employee.timesheet-history', 'portal.employee.leave']],
+        'work'     => ['label' => 'Work & Resources', 'routes' => ['portal.employee.projects', 'portal.employee.assets', 'portal.employee.documents']],
+        'account'  => ['label' => 'My Account',      'routes' => ['portal.employee.profile', 'portal.employee.security', 'portal.security']],
+    ];
+
+    if ($isEmployeeOnly) {
+        foreach ($visibleGroups as $gi => $group) {
+            $isWorkspace = collect($group['items'])->contains(
+                fn ($item) => str_starts_with($item['route'], 'portal.employee.') || $item['route'] === 'portal.dashboard'
+            );
+
+            if (! $isWorkspace) {
+                continue;
+            }
+
+            $sections = [];
+            $placed = [];
+            foreach ($employeeSections as $key => $def) {
+                $items = array_values(array_filter($group['items'], fn ($item) => in_array($item['route'], $def['routes'], true)));
+                if ($items) {
+                    $sections[] = ['key' => $key, 'label' => $def['label'], 'items' => $items];
+                    foreach ($items as $item) { $placed[] = $item['route']; }
+                }
+            }
+
+            $rest = array_values(array_filter($group['items'], fn ($item) => ! in_array($item['route'], $placed, true)));
+            if ($rest) {
+                $sections[] = ['key' => 'more', 'label' => 'More', 'items' => $rest];
+            }
+
+            $visibleGroups[$gi]['sections'] = $sections;
+        }
+    }
 @endphp
 
 <aside class="nks-sidebar"
        id="nks-sidebar"
-       :class="{ 'is-collapsed': collapsed, 'is-mobile-open': mobileOpen }"
+       :class="{ 'is-collapsed': compact, 'is-mobile-open': mobileOpen }"
        aria-label="Primary navigation">
 
     <div class="nks-sidebar-brand">
@@ -65,25 +105,37 @@
                 </button>
 
                 <div class="nks-nav-items" x-show="open" x-cloak>
-                    @foreach ($group['items'] as $item)
-                        @php
-                            $active = $item['route'] === 'portal.dashboard'
-                                ? request()->routeIs('portal.dashboard', $dashboardRoute)
-                                : request()->routeIs($item['route']);
-                            $badge = isset($item['badge']) ? ($badges[$item['badge']] ?? 0) : 0;
-                        @endphp
+                    @php
+                        $renderSections = $group['sections'] ?? [['key' => null, 'label' => null, 'items' => $group['items']]];
+                    @endphp
 
-                        <a href="{{ route($item['route']) }}"
-                           class="nks-nav-item {{ $active ? 'is-active' : '' }}"
-                           @if ($active) aria-current="page" @endif
-                           wire:navigate>
-                            <i class="{{ $item['icon'] }} nks-nav-icon" aria-hidden="true"></i>
-                            <span class="nks-nav-label">{{ $item['label'] }}</span>
-                            @if ($badge > 0)
-                                <span class="nks-nav-badge" aria-label="{{ $badge }} pending">{{ $badge }}</span>
-                            @endif
-                            <span class="nks-nav-tooltip">{{ $item['label'] }}</span>
-                        </a>
+                    @foreach ($renderSections as $section)
+                        @if ($section['label'])
+                            <div class="nks-nav-section {{ $loop->first ? 'is-first' : '' }}" role="presentation">
+                                <span class="nks-nav-section-label">{{ $section['label'] }}</span>
+                            </div>
+                        @endif
+
+                        @foreach ($section['items'] as $item)
+                            @php
+                                $active = $item['route'] === 'portal.dashboard'
+                                    ? request()->routeIs('portal.dashboard', $dashboardRoute)
+                                    : request()->routeIs($item['route']);
+                                $badge = isset($item['badge']) ? ($badges[$item['badge']] ?? 0) : 0;
+                            @endphp
+
+                            <a href="{{ route($item['route']) }}"
+                               class="nks-nav-item {{ $active ? 'is-active' : '' }}"
+                               @if ($active) aria-current="page" @endif
+                               wire:navigate>
+                                <i class="{{ $item['icon'] }} nks-nav-icon" aria-hidden="true"></i>
+                                <span class="nks-nav-label">{{ $item['label'] }}</span>
+                                @if ($badge > 0)
+                                    <span class="nks-nav-badge" aria-label="{{ $badge }} pending">{{ $badge }}</span>
+                                @endif
+                                <span class="nks-nav-tooltip">{{ $item['label'] }}</span>
+                            </a>
+                        @endforeach
                     @endforeach
                 </div>
             </div>

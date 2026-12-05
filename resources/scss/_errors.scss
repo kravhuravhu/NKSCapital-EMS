@@ -1,0 +1,109 @@
+// Status / error pages (2xx, 3xx, 4xx, 5xx). Markup: resources/views/errors/page.blade.php
+// Accent colours come from --status-accent / --status-soft / --status-deep, set inline per status group.
+
+.nks-status-page {
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    padding: 32px 16px;
+    background: var(--nks-page);
+    color: var(--nks-ink);
+}
+
+.nks-status-brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-bottom: 24px;
+
+    .nks-brand-name { color: var(--nks-ink); font-size: 18px; }
+}
+
+.nks-status-card {
+    width: 100%;
+    max-width: 480px;
+    padding: 36px 32px 32px;
+    text-align: center;
+    background: var(--nks-surface);
+    border: 1px solid var(--nks-border);
+    border-top: 4px solid var(--status-accent, var(--nks-gold));
+    border-radius: var(--nks-radius-lg);
+    box-shadow: var(--nks-shadow-md);
+}
+
+.nks-status-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 5px 12px;
+    border-radius: var(--nks-radius-pill);
+    background: var(--status-soft, var(--nks-elevated));
+    color: var(--status-deep, var(--nks-ink));
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+
+    svg { width: 14px; height: 14px; stroke: var(--status-accent); }
+}
+
+.nks-status-code {
+    margin: 18px 0 4px;
+    font-size: 72px;
+    font-weight: 800;
+    line-height: 1;
+    letter-spacing: -0.04em;
+    color: var(--status-accent, var(--nks-gold));
+}
+
+.nks-status-card h1 {
+    margin: 0 0 10px;
+    font-size: 22px;
+}
+
+.nks-status-message {
+    margin: 0 0 8px;
+    font-size: 15px;
+    color: var(--nks-body);
+}
+
+.nks-status-hint {
+    margin: 0;
+    font-size: 13px;
+    color: var(--nks-muted);
+}
+
+.nks-status-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 10px;
+    margin-top: 26px;
+}
+
+.nks-status-meta {
+    margin-top: 22px;
+    padding-top: 16px;
+    border-top: 1px solid var(--nks-border);
+    font-size: 12px;
+    color: var(--nks-muted);
+}
+
+.nks-status-foot {
+    margin: 22px 0 0;
+    font-size: 12px;
+    color: var(--nks-muted);
+}
+
+html.dark .nks-status-badge {
+    background: rgba(255, 255, 255, 0.06);
+    color: var(--nks-ink);
+}
+
+@media (max-width: 480px) {
+    .nks-status-card { padding: 28px 20px 24px; }
+    .nks-status-code { font-size: 56px; }
+    .nks-status-actions .nks-btn { width: 100%; }
+}

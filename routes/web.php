@@ -53,6 +53,7 @@ use App\Livewire\Manager\HalfDayNotices;
 use App\Livewire\Admin\LeaveReasons;
 use App\Livewire\Employee\TimesheetHistory;
 use App\Support\RouteRole;
+use App\Support\HttpStatus;
 use App\Http\Middleware\EnsureTwoFactorEnrolled;
 use App\Http\Controllers\ImpersonationController;
 use App\Http\Controllers\QrLandingController;
@@ -106,6 +107,13 @@ Route::middleware(['auth', 'api.token', '2fa.enrolled'])->prefix('portal')->name
     Route::middleware('role:admin,super_admin,director')->prefix('admin')->name('admin.')->group(function () {
         Route::get('/leave-reasons', LeaveReasons::class)->name('leave-reasons');
     });
+
+    // Preview any status page (200-504) so admins can check the wording and layout
+    Route::middleware('role:admin,super_admin')->get('/status/{code}', function (int $code) {
+        abort_unless($code >= 200 && $code <= 599, 404);
+
+        return HttpStatus::response($code);
+    })->whereNumber('code')->name('status-preview');
 
     Route::middleware('role:manager,director,admin,super_admin')->prefix('manager')->name('manager.')->group(function () {
         Route::get('/half-day-notices', HalfDayNotices::class)->name('half-day-notices');

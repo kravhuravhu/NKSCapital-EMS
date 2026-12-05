@@ -77,15 +77,22 @@ class EmployeeLifecycleService
             $token = Password::broker()->createToken($user);
             $params = ['token' => $token, 'email' => $user->email];
             $link = Route::has('password.reset') ? route('password.reset', $params) : url('/reset-password/' . $token) . '?email=' . urlencode($user->email);
-            $name = e($user->first_name);
-            $number = e((string) $user->employee_number);
             $minutes = (int) config('auth.passwords.' . config('auth.defaults.passwords') . '.expire', 60);
 
-            Mail::html(
-                "<p>Hello {$name},</p><p>Your NKS Capital Employee Management System account has been created (employee number {$number}).</p>"
-                . "<p><a href=\"{$link}\">Set your password</a> to sign in. The link works for {$minutes} minutes. If it expires, ask your administrator to send a new one.</p>",
-                fn ($m) => $m->to($user->email)->subject('Welcome to NKS Capital: set your password')
-            );
+            Mail::to($user->email)->send(new \App\Mail\BrandedMail(
+                mailSubject: 'Welcome to NKS Capital: set your password',
+                heading: 'Welcome to NKS Capital',
+                paragraphs: [
+                    'Your Employee Management System account has been created. Set a password to sign in.',
+                    "The link works for {$minutes} minutes. If it expires, ask your administrator to send a new one.",
+                ],
+                details: ['Employee number' => (string) $user->employee_number, 'Sign-in email' => (string) $user->email],
+                actionUrl: $link,
+                actionLabel: 'Set your password',
+                greeting: 'Hi ' . ($user->first_name ?: 'there') . ',',
+                tone: 'success',
+                preheader: 'Your NKS Capital account is ready',
+            ));
 
             return true;
         } catch (\Throwable $e) {

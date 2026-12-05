@@ -78,7 +78,7 @@
                 <div class="panel">
                     <h2>Preferences</h2>
                     <p class="nks-help" style="margin-bottom: 16px;">
-                        Choose what arrives in app, by email, or as a weekly digest.
+                        Every notification is also sent to your email. Choose which categories appear in the portal.
                     </p>
 
                     @foreach ($preferences as $pref)
@@ -96,18 +96,10 @@
                                         <i class="fa-solid fa-bell" aria-hidden="true"></i>
                                         In app
                                     </button>
-                                    <button type="button"
-                                            wire:click="togglePreference('{{ $category }}', 'email')"
-                                            class="nf-pref-toggle {{ ! empty($pref['email']) ? 'is-on' : '' }}">
+                                    <span class="nf-pref-toggle is-on is-locked" title="Every notification is also sent to your email">
                                         <i class="fa-solid fa-envelope" aria-hidden="true"></i>
-                                        Email
-                                    </button>
-                                    <button type="button"
-                                            wire:click="togglePreference('{{ $category }}', 'digest_only')"
-                                            class="nf-pref-toggle {{ ! empty($pref['digest_only']) ? 'is-on' : '' }}">
-                                        <i class="fa-solid fa-newspaper" aria-hidden="true"></i>
-                                        Digest
-                                    </button>
+                                        Email always on
+                                    </span>
                                 </div>
                             </div>
                         </div>

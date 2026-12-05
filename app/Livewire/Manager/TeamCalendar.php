@@ -13,6 +13,7 @@ class TeamCalendar extends Component
     
     public bool $loading = true;
     public ?string $error = null;
+    public ?string $flash = null;
 
     public string $month = '';
     public string $monthLabel = '';

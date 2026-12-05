@@ -14,6 +14,15 @@
 
 <header class="nks-topbar">
 
+    <button type="button"
+            class="nks-icon-btn nks-hamburger"
+            @click="mobileOpen = ! mobileOpen"
+            :aria-expanded="mobileOpen.toString()"
+            aria-controls="nks-sidebar"
+            aria-label="Open navigation menu">
+        <i class="fa-solid fa-bars" aria-hidden="true"></i>
+    </button>
+
     <div class="nks-topbar-heading">
         <h1>{{ $title ?? 'Dashboard' }}</h1>
         <nav class="nks-topbar-breadcrumb" aria-label="Breadcrumb">
@@ -42,7 +51,7 @@
             <i class="fa-solid fa-moon" id="nks-theme-icon" aria-hidden="true"></i>
         </button>
 
-        @if (in_array($user->role, ['employee', 'manager', 'director', 'operational_manager', 'admin', 'super_admin'], true))
+        @if (in_array($user->role, ['employee', 'recruiter', 'manager', 'director', 'operational_manager', 'admin', 'super_admin'], true))
             @livewire('shared.notification-badge')
         @endif
 

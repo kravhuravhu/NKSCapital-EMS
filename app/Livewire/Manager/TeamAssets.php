@@ -13,6 +13,7 @@ class TeamAssets extends Component
     
     public bool $loading = true;
     public ?string $error = null;
+    public ?string $flash = null;
 
     public string $search = '';
     public string $filter = 'all';
