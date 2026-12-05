@@ -54,7 +54,13 @@
                     class="nks-user-menu"
                     @click="open = ! open"
                     :aria-expanded="open.toString()">
-                <span class="nks-user-avatar">{{ $initials }}</span>
+                <span class="nks-user-avatar">
+                    @if ($user->hasCustomPhoto())
+                        <img src="{{ $user->profile_photo_url }}" alt="{{ $user->full_name }}">
+                    @else
+                        {{ $initials }}
+                    @endif
+                </span>
                 <span class="nks-user-info">
                     <strong>{{ $user->full_name ?? $user->email }}</strong>
                     <small>{{ $subtitle }}</small>

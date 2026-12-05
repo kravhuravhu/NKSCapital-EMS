@@ -158,7 +158,12 @@
                                 <td>
                                     <div class="al-user-cell">
                                         <span class="al-avatar al-avatar--{{ $this->tone($log['action'] ?? '') }}">
-                                            {{ $this->initials($log['user'] ?? null) }}
+                                            @if (! empty($log['user']['profile_photo_url']))
+                                                <img src="{{ $log['user']['profile_photo_url'] }}" alt=""
+                                                    style="width:100%;height:100%;object-fit:cover;border-radius:50%;">
+                                            @else
+                                                {{ $this->initials($log['user'] ?? null) }}
+                                            @endif
                                         </span>
                                         <div class="al-user-body">
                                             <strong>

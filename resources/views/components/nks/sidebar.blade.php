@@ -18,13 +18,19 @@
     $badges = \App\Support\PortalBadges::for($user);
     $groups = config('portal-nav.groups', []);
 
+    $dashboardRoute = \App\Support\RouteRole::dashboardRouteForUser($user);
+
     $visibleGroups = [];
     foreach ($groups as $group) {
         $visibleItems = [];
         foreach ($group['items'] as $item) {
-            if (array_intersect($userRoles, $item['roles'] ?? [])) {
-                $visibleItems[] = $item;
+            if (! array_intersect($userRoles, $item['roles'] ?? [])) {
+                continue;
             }
+            if (! empty($item['requires_employee_type']) && ! in_array($user->employee_type, ['ps', 'pr'], true)) {
+                continue;
+            }
+            $visibleItems[] = $item;
         }
         if (! empty($visibleItems)) {
             $visibleGroups[] = array_merge($group, ['items' => $visibleItems]);
@@ -46,7 +52,6 @@
             Employee Management System
         </div>
     </div>
-    
 
     <nav class="nks-sidebar-nav">
         @foreach ($visibleGroups as $group)
@@ -62,7 +67,9 @@
                 <div class="nks-nav-items" x-show="open" x-cloak>
                     @foreach ($group['items'] as $item)
                         @php
-                            $active = request()->routeIs($item['route']);
+                            $active = $item['route'] === 'portal.dashboard'
+                                ? request()->routeIs('portal.dashboard', $dashboardRoute)
+                                : request()->routeIs($item['route']);
                             $badge = isset($item['badge']) ? ($badges[$item['badge']] ?? 0) : 0;
                         @endphp
 

@@ -18,6 +18,7 @@ class PayrollExportService
     {
         $monthYear = $this->normalizeMonth($monthYear);
         $otMultiplier = (float) SystemConfig::get('payroll.overtime_multiplier', 1.5);
+        $weekendMultiplier = (float) SystemConfig::get('payroll.weekend_holiday_multiplier', $otMultiplier);
 
         $query = PRTimesheet::with([
             'user:id,employee_number,first_name,last_name,email,department,position,service_type',
@@ -44,8 +45,15 @@ class PayrollExportService
         foreach ($timesheets as $timesheet) {
             $hourlyRate = $this->getHourlyRate($timesheet->user);
             $work = $timesheet->details->where('entry_type', 'work');
-            $regularHours = (float) $work->where('is_overtime', false)->sum('hours_worked');
-            $overtimeHours = (float) $work->where('is_overtime', true)->sum('hours_worked');
+
+            // Legacy rows carry no hour_category; fall back to is_overtime so old data stays priced.
+            $regularHours = (float) $work
+                ->filter(fn ($d) => ($d->hour_category ?? ($d->is_overtime ? 'overtime' : 'standard')) === 'standard')
+                ->sum('hours_worked');
+            $overtimeHours = (float) $work
+                ->filter(fn ($d) => ($d->hour_category ?? ($d->is_overtime ? 'overtime' : 'standard')) === 'overtime')
+                ->sum('hours_worked');
+            $weekendHolidayHours = (float) $work->where('hour_category', 'weekend_holiday')->sum('hours_worked');
 
             $leaveRows = $timesheet->details->where('entry_type', 'leave');
             $leaveDays = $leaveRows->count();
@@ -60,7 +68,8 @@ class PayrollExportService
 
             $regularAmount = $payableRegularHours * $hourlyRate;
             $overtimeAmount = $overtimeHours * ($hourlyRate * $otMultiplier);
-            $lineTotal = $regularAmount + $overtimeAmount;
+            $weekendAmount = $weekendHolidayHours * ($hourlyRate * $weekendMultiplier);
+            $lineTotal = $regularAmount + $overtimeAmount + $weekendAmount;
             $totalAmount += $lineTotal;
 
             $payrollData[] = [
@@ -73,6 +82,7 @@ class PayrollExportService
                 'regular_hours' => $regularHours,
                 'payable_regular_hours' => $payableRegularHours,
                 'overtime_hours' => $overtimeHours,
+                'weekend_holiday_hours' => $weekendHolidayHours,
                 'leave_days' => $leaveDays,
                 'paid_leave_days' => $paidLeaveDays,
                 'unpaid_leave_days' => $unpaidLeaveDays,
@@ -80,6 +90,7 @@ class PayrollExportService
                 'hourly_rate' => $hourlyRate,
                 'regular_amount' => round($regularAmount, 2),
                 'overtime_amount' => round($overtimeAmount, 2),
+                'weekend_holiday_amount' => round($weekendAmount, 2),
                 'total_amount' => round($lineTotal, 2),
                 'l1_approver' => $timesheet->level1Approver?->full_name,
                 'l2_approver' => $timesheet->level2Approver?->full_name,
@@ -94,6 +105,7 @@ class PayrollExportService
                 'total_employees' => count($payrollData),
                 'total_regular_hours' => array_sum(array_column($payrollData, 'regular_hours')),
                 'total_overtime_hours' => array_sum(array_column($payrollData, 'overtime_hours')),
+                'total_weekend_holiday_hours' => array_sum(array_column($payrollData, 'weekend_holiday_hours')),
                 'total_leave_days' => array_sum(array_column($payrollData, 'leave_days')),
                 'total_unpaid_leave_days' => array_sum(array_column($payrollData, 'unpaid_leave_days')),
                 'timesheet_ids' => array_column($payrollData, 'timesheet_id'),
@@ -183,11 +195,13 @@ class PayrollExportService
             'Month',
             'Regular Hours',
             'Overtime Hours',
+            'Weekend / Holiday Hours',
             'Leave Days',
             'Unpaid Leave Days',
             'Hourly Rate (R)',
             'Regular Amount (R)',
             'Overtime Amount (R)',
+            'Weekend / Holiday Amount (R)',
             'Total Amount (R)',
             'L1 Approver',
             'L2 Approver',
@@ -205,11 +219,13 @@ class PayrollExportService
                 $row['month'],
                 $row['regular_hours'],
                 $row['overtime_hours'],
+                $row['weekend_holiday_hours'],
                 $row['leave_days'],
                 $row['unpaid_leave_days'],
                 $row['hourly_rate'],
                 $row['regular_amount'],
                 $row['overtime_amount'],
+                $row['weekend_holiday_amount'],
                 $row['total_amount'],
                 $row['l1_approver'],
                 $row['l2_approver'],
@@ -218,7 +234,7 @@ class PayrollExportService
             ]);
         }
 
-        // Summary row
+        // Summary rows
         fputcsv($handle, []);
         fputcsv($handle, ['SUMMARY']);
         fputcsv($handle, [
@@ -232,6 +248,10 @@ class PayrollExportService
         fputcsv($handle, [
             'Total Overtime Hours',
             $payrollData['summary']['total_overtime_hours'],
+        ]);
+        fputcsv($handle, [
+            'Total Weekend / Holiday Hours',
+            $payrollData['summary']['total_weekend_holiday_hours'],
         ]);
         fputcsv($handle, [
             'Total Leave Days',

@@ -24,6 +24,7 @@ class PRTimesheet extends Model
         'notes',
         'total_regular_hours',
         'total_overtime_hours',
+        'total_weekend_holiday_hours'
     ];
 
     protected $casts = [
@@ -38,6 +39,7 @@ class PRTimesheet extends Model
         'escalated_at' => 'datetime',
         'total_regular_hours' => 'decimal:2',
         'total_overtime_hours' => 'decimal:2',
+        'total_weekend_holiday_hours' => 'decimal:2',
     ];
 
     public function user(): BelongsTo

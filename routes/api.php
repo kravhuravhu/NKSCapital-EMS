@@ -127,6 +127,7 @@ Route::prefix('v1')->middleware(['auth:sanctum'])->group(function () {
         Route::get('history/{id}', [EmployeeController::class, 'getHistory']);
         Route::get('show/{id}', [EmployeeController::class, 'showProfile']);
         Route::put('roles/{id}', [EmployeeController::class, 'updateRoles'])->whereNumber('id');
+        Route::post('request-update', [EmployeeController::class, 'requestProfileUpdate']);
     });
 
     // ========================================
@@ -218,7 +219,9 @@ Route::prefix('v1')->middleware(['auth:sanctum'])->group(function () {
 
     Route::prefix('admin/timesheet-config')->group(function () {
         Route::get('', [TimesheetConfigController::class, 'index']);
+        Route::post('create', [TimesheetConfigController::class, 'store']);
         Route::put('update', [TimesheetConfigController::class, 'update']);
+        Route::post('assign-employee', [TimesheetConfigController::class, 'assignEmployee']);
     });
     
     // ========================================

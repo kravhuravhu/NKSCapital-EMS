@@ -11,45 +11,67 @@ use Carbon\Carbon;
 class TimesheetPolicyService
 {
     /**
-     * Resolve the effective policy for a user:
-     * exact (employee_type, service_type) -> (employee_type, all) -> (all, service_type) -> (all, all) -> defaults.
+     * Resolve effective policy for a user, based on their employee type, service type, and client.
+     * Returns an array of policy values, including the timesheet arrangement, fixed monthly hours,
+     * daily regular hours, max hours per day, max overtime hours, and whether pre-approval is required for overtime and weekend/holiday work.
      */
     public function forUser(User $user): array
     {
+        $cfg = null;
+
+        if (! empty($user->timesheet_config_id)) {
+            $cfg = TimesheetConfig::find($user->timesheet_config_id);
+        }
+
         $empType = $user->employee_type ?: 'all';
         $svcType = $user->service_type ?: 'all';
+        $clientId = $user->client_id ?: $user->project?->client_id;
 
-        $candidates = [
-            [$empType, $svcType],
-            [$empType, 'all'],
-            ['all', $svcType],
-            ['all', 'all'],
-        ];
-
-        $cfg = null;
-        foreach ($candidates as [$e, $s]) {
-            $cfg = TimesheetConfig::where('employee_type', $e)
-                ->where('service_type', $s)
+        if (! $cfg && $clientId && $svcType === 'contractor') {
+            $cfg = TimesheetConfig::where('client_id', $clientId)
+                ->whereIn('service_type', ['contractor', 'all'])
+                ->orderByRaw("CASE WHEN employee_type = ? THEN 0 ELSE 1 END", [$empType])
                 ->first();
-            if ($cfg) {
-                break;
+        }
+
+        if (! $cfg) {
+            foreach ([
+                [$empType, $svcType],
+                [$empType, 'all'],
+                ['all', $svcType],
+                ['all', 'all'],
+            ] as [$e, $s]) {
+                $cfg = TimesheetConfig::whereNull('client_id')
+                    ->where('employee_type', $e)
+                    ->where('service_type', $s)
+                    ->first();
+                if ($cfg) {
+                    break;
+                }
             }
         }
+
+        $arrangement = $cfg?->timesheet_arrangement
+            ?? ($svcType === 'contractor' ? 'general_contractor' : 'permanent');
+
+        $fixedMonthly = $cfg?->fixed_monthly_hours !== null
+            ? (float) $cfg->fixed_monthly_hours
+            : ($arrangement === 'general_contractor' ? null : 160.0);
 
         $deadline = $cfg?->submission_deadline_day
             ?? SystemConfig::get('timesheet.submission_deadline_day')
             ?? SystemConfig::get('timesheet.deadline_day', 29);
 
         return [
+            'id' => $cfg?->id,
             'label' => $cfg?->label ?? 'Default Policy',
+            'arrangement' => $arrangement,
+            'fixed_monthly_hours' => $fixedMonthly,
             'daily_regular_hours' => (float) ($cfg?->daily_regular_hours ?? 8.0),
             'max_hours_per_day' => (float) ($cfg?->max_hours_per_day ?? SystemConfig::get('timesheet.max_hours_per_day', 24.0)),
-            'max_regular_hours_monthly' => $cfg?->max_regular_hours_monthly !== null
-                ? (float) $cfg->max_regular_hours_monthly
-                : (SystemConfig::get('timesheet.max_regular_hours') !== null ? (float) SystemConfig::get('timesheet.max_regular_hours') : null),
             'max_overtime_hours_monthly' => (float) ($cfg?->max_overtime_hours_monthly ?? SystemConfig::get('timesheet.max_overtime_hours', 15.0)),
             'require_overtime_pre_approval' => (bool) ($cfg?->require_overtime_pre_approval ?? true),
-            'allow_weekend_overtime' => (bool) ($cfg?->allow_weekend_overtime ?? true),
+            'require_weekend_holiday_pre_approval' => (bool) ($cfg?->require_weekend_holiday_pre_approval ?? true),
             'allow_wfh' => (bool) ($cfg?->allow_wfh ?? true),
             'allow_future_entries' => (bool) ($cfg?->allow_future_entries ?? filter_var(SystemConfig::get('timesheet.allow_future_entries', false), FILTER_VALIDATE_BOOLEAN)),
             'deadline_day' => max(1, (int) $deadline),
@@ -57,10 +79,6 @@ class TimesheetPolicyService
         ];
     }
 
-    /**
-     * Get the active/latest approved overtime authorization (and optional regular cap)
-     * for an employee in a given month.
-     */
     public function approvedAuthorization(User $user, Carbon $month): ?OvertimeAuthorization
     {
         return OvertimeAuthorization::with('approvedBy:id,first_name,last_name')
@@ -72,46 +90,42 @@ class TimesheetPolicyService
             ->first();
     }
 
-    public function pendingAuthorization(User $user, Carbon $month): ?OvertimeAuthorization
-    {
-        return OvertimeAuthorization::where('user_id', $user->id)
-            ->where('month_year', $month->copy()->startOfMonth()->format('Y-m-d'))
-            ->where('status', 'pending')
-            ->latest('id')
-            ->first();
-    }
-
     /**
-     * Monthly regular and overtime limits taking into account policy, working days minus leave,
-     * and any manager/admin per-employee pre-approval or cap.
+     * Monthly caps:
+     * - Permanent / Client Contractor (160h fixed): standard hours capped at (160 - leaveDays * daily_regular_hours)
+     * - General Independent Contractor: actual contracted hours (no 160h cap unless manager sets regular_hours_cap)
+     * - Overtime & Weekend/Public Holiday: governed by manager pre-approval & cap
      */
     public function limitsFor(User $user, Carbon $month, int $leaveDays): array
     {
         $policy = $this->forUser($user);
         $auth = $this->approvedAuthorization($user, $month);
 
-        $workingDays = max(0, app(TimesheetLeaveService::class)->workingDaysInMonth($month) - $leaveDays);
-        $leaveAdjustedRegular = round($workingDays * $policy['daily_regular_hours'], 2);
-
-        $regularCap = $policy['max_regular_hours_monthly'] !== null
-            ? min($policy['max_regular_hours_monthly'], $leaveAdjustedRegular)
-            : $leaveAdjustedRegular;
+        if ($policy['fixed_monthly_hours'] !== null) {
+            $regularCap = max(0.0, $policy['fixed_monthly_hours'] - ($leaveDays * $policy['daily_regular_hours']));
+        } else {
+            // General Independent Contractor: actual hours worked (bounded only by workable days * 24h or manager cap)
+            $regularCap = null;
+        }
 
         if ($auth && $auth->regular_hours_cap !== null) {
-            $regularCap = min($regularCap, (float) $auth->regular_hours_cap);
+            $regularCap = $regularCap !== null
+                ? min($regularCap, (float) $auth->regular_hours_cap)
+                : (float) $auth->regular_hours_cap;
         }
 
-        if ($policy['require_overtime_pre_approval']) {
-            $overtimeCap = $auth ? (float) $auth->approved_hours : 0.0;
-        } else {
-            $overtimeCap = $auth && $auth->approved_hours !== null
-                ? (float) $auth->approved_hours
-                : $policy['max_overtime_hours_monthly'];
-        }
+        $overtimeCap = $policy['require_overtime_pre_approval']
+            ? ($auth ? (float) ($auth->approved_hours ?? 0) : 0.0)
+            : ($auth && $auth->approved_hours !== null ? (float) $auth->approved_hours : $policy['max_overtime_hours_monthly']);
+
+        $weekendHolidayCap = $policy['require_weekend_holiday_pre_approval']
+            ? ($auth ? (float) ($auth->weekend_holiday_hours ?? 0) : 0.0)
+            : ($auth && $auth->weekend_holiday_hours !== null ? (float) $auth->weekend_holiday_hours : 100.0);
 
         return [
-            'regular' => round(max(0, $regularCap), 2),
+            'regular' => $regularCap !== null ? round(max(0, $regularCap), 2) : null,
             'overtime' => round(max(0, $overtimeCap), 2),
+            'weekend_holiday' => round(max(0, $weekendHolidayCap), 2),
             'authorization' => $auth,
             'policy' => $policy,
         ];

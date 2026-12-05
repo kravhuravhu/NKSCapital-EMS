@@ -21,6 +21,7 @@ class PSTimesheet extends Model
         'client_signature_date',
         'template_generated_at',
         'client_emailed_at',
+        'total_weekend_holiday_hours',
         'notes',
     ];
 
@@ -29,6 +30,7 @@ class PSTimesheet extends Model
         'client_signature_date' => 'datetime',
         'template_generated_at' => 'datetime',
         'client_emailed_at' => 'datetime',
+        'total_weekend_holiday_hours' => 'float',
     ];
 
     public function user(): BelongsTo

@@ -19,6 +19,9 @@ use App\Services\EmployeeLifecycleService;
 use App\Services\LeaveAccrualService;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\Storage;
+use App\Services\TimesheetPolicyService;
+use App\Models\EmployeeOnboardingItem;
+use App\Models\Notification;
 
 class EmployeeController extends Controller
 {
@@ -168,10 +171,9 @@ class EmployeeController extends Controller
      */
     public function getProfile($id)
     {
-        $user = User::with(['manager', 'client', 'project', 'employeeType', 'serviceType'])
+        $user = User::with(['manager', 'client', 'project', 'employeeType', 'serviceType', 'timesheetConfig'])
                     ->findOrFail($id);
 
-        // Check permission
         $authUser = Auth::user();
         if ($authUser->id !== $user->id && ! Access::canManageEmployee($authUser, $user, 'leave')) {
             return response()->json([
@@ -179,6 +181,12 @@ class EmployeeController extends Controller
                 'message' => 'Unauthorized to view this profile'
             ], 403);
         }
+
+        $canSeeSensitive = $authUser->id === $user->id || Access::isOrgWide($authUser);
+        $policy = app(TimesheetPolicyService::class)->forUser($user);
+        $onboarding = EmployeeOnboardingItem::where('user_id', $user->id)
+            ->orderBy('id')
+            ->get(['item_key', 'label', 'status', 'completed_at']);
 
         return response()->json([
             'status' => 'success',
@@ -189,6 +197,9 @@ class EmployeeController extends Controller
                 'last_name' => $user->last_name,
                 'full_name' => $user->full_name,
                 'email' => $user->email,
+                'company_email' => $user->company_email,
+                'pending_company_email' => (bool) $user->pending_company_email,
+                'id_number' => $canSeeSensitive ? $user->id_number : null,
                 'phone' => $user->phone,
                 'address' => $user->address,
                 'emergency_contact_name' => $user->emergency_contact_name,
@@ -200,17 +211,31 @@ class EmployeeController extends Controller
                 'employee_type_details' => $user->employeeType,
                 'service_type' => $user->service_type,
                 'service_type_details' => $user->serviceType,
+                'timesheet_policy' => $policy,
                 'manager' => $user->manager ? $user->manager->full_name : null,
+                'manager_email' => $user->manager?->email,
                 'manager_id' => $user->manager_id,
                 'client' => $user->client ? $user->client->company_name : null,
                 'client_id' => $user->client_id,
                 'project' => $user->project ? $user->project->name : null,
+                'project_code' => $user->project?->project_code,
                 'project_id' => $user->project_id,
                 'hire_date' => $user->hire_date,
+                'termination_date' => $user->termination_date,
+                'months_of_service' => $user->getMonthsOfService(),
                 'leave_balance_annual' => $user->leave_balance_annual,
                 'leave_balance_sick' => $user->leave_balance_sick,
+                'leave_balance_family' => $user->leave_balance_family,
+                'leave_balance_study' => $user->leave_balance_study,
+                'leave_balance_maternity' => $user->leave_balance_maternity,
+                'leave_balance_paternity' => $user->leave_balance_paternity,
+                'two_factor_enabled' => (bool) $user->two_factor_enabled,
+                'last_login_at' => $user->last_login_at?->toIso8601String(),
                 'is_active' => $user->is_active,
+                'profile_photo' => $user->profile_photo,
                 'profile_photo_url' => $user->profile_photo_url,
+                'has_custom_photo' => $user->hasCustomPhoto(),
+                'onboarding_items' => $onboarding,
             ]
         ], 200);
     }
@@ -862,6 +887,58 @@ class EmployeeController extends Controller
                 'role' => $user->role,
                 'roles' => $user->getRoleNames(),
             ]
+        ], 200);
+    }
+
+    public function requestProfileUpdate(Request $request)
+    {
+        $user = Auth::user();
+
+        $validator = Validator::make($request->all(), [
+            'field' => 'required|string|max:100',
+            'requested_value' => 'required|string|max:500',
+            'reason' => 'nullable|string|max:1000',
+        ]);
+
+        if ($validator->fails()) {
+            return response()->json(['status' => 'error', 'message' => 'Validation failed', 'errors' => $validator->errors()], 422);
+        }
+
+        AuditService::log(
+            action: 'PROFILE_UPDATE_REQUESTED',
+            tableName: 'users',
+            recordId: $user->id,
+            newValues: [
+                'field' => $request->field,
+                'requested_value' => $request->requested_value,
+                'reason' => $request->reason,
+            ],
+            logType: 'info'
+        );
+
+        $hrAdmins = User::whereIn('role', ['admin', 'super_admin'])
+            ->where('is_active', true)
+            ->where('id', '!=', $user->id)
+            ->get();
+
+        foreach ($hrAdmins as $hr) {
+            Notification::create([
+                'user_id' => $hr->id,
+                'type' => 'PROFILE_UPDATE_REQUESTED',
+                'title' => 'Profile Update Requested',
+                'message' => "{$user->full_name} ({$user->employee_number}) requested an update to {$request->field}: \"{$request->requested_value}\"."
+                    . ($request->reason ? " Note: {$request->reason}" : ''),
+                'action_url' => route('portal.admin.employees', [], false),
+                'action_label' => 'Open employees',
+                'reference_id' => $user->id,
+                'reference_type' => User::class,
+                'category' => 'general',
+            ]);
+        }
+
+        return response()->json([
+            'status' => 'success',
+            'message' => 'Your update request has been sent to HR / Administration.',
         ], 200);
     }
 

@@ -119,7 +119,12 @@
                             @foreach ($recentApprovals as $row)
                                 <div class="nks-list-item">
                                     <span class="nks-list-avatar">
-                                        {{ strtoupper(substr($row['user']['first_name'] ?? 'T', 0, 1) . substr($row['user']['last_name'] ?? 'M', 0, 1)) }}
+                                        @if (! empty($row['user']['profile_photo_url']))
+                                            <img src="{{ $row['user']['profile_photo_url'] }}" alt=""
+                                                style="width:100%;height:100%;object-fit:cover;border-radius:50%;">
+                                        @else
+                                            {{ strtoupper(substr($row['user']['first_name'] ?? 'T', 0, 1) . substr($row['user']['last_name'] ?? 'M', 0, 1)) }}
+                                        @endif
                                     </span>
                                     <div class="nks-list-body">
                                         <strong>{{ $row['user']['first_name'] ?? '' }} {{ $row['user']['last_name'] ?? '' }}</strong>
@@ -168,7 +173,14 @@
                                         <tr>
                                             <td>
                                                 <div class="nks-activity-user">
-                                                    <span class="nks-activity-avatar nks-activity-avatar--{{ $tone }}">{{ $initials }}</span>
+                                                    <span class="nks-activity-avatar nks-activity-avatar--{{ $tone }}">
+                                                        @if (! empty($actor['profile_photo_url']))
+                                                            <img src="{{ $actor['profile_photo_url'] }}" alt=""
+                                                                style="width:100%;height:100%;object-fit:cover;border-radius:50%;">
+                                                        @else
+                                                            {{ $initials }}
+                                                        @endif
+                                                    </span>
                                                     <span>{{ $actorName ?: 'System' }}</span>
                                                 </div>
                                             </td>
@@ -264,7 +276,12 @@
                             @foreach ($teamLeaveToday as $row)
                                 <div class="nks-list-item">
                                     <span class="nks-list-avatar">
-                                        {{ strtoupper(substr($row['user']['first_name'] ?? 'T', 0, 1) . substr($row['user']['last_name'] ?? 'M', 0, 1)) }}
+                                        @if (! empty($row['user']['profile_photo_url']))
+                                            <img src="{{ $row['user']['profile_photo_url'] }}" alt=""
+                                                style="width:100%;height:100%;object-fit:cover;border-radius:50%;">
+                                        @else
+                                            {{ strtoupper(substr($row['user']['first_name'] ?? 'T', 0, 1) . substr($row['user']['last_name'] ?? 'M', 0, 1)) }}
+                                        @endif
                                     </span>
                                     <div class="nks-list-body">
                                         <strong>{{ $row['user']['first_name'] ?? '' }} {{ $row['user']['last_name'] ?? '' }}</strong>

@@ -20,6 +20,8 @@ use Illuminate\Support\Facades\DB;
 use App\Support\RoleCheck;
 use App\Support\Access;
 use App\Models\HalfDayNotice;
+use App\Models\AuditLog;
+use App\Models\ApprovalDelegation;
 
 class DashboardService
 {
@@ -180,7 +182,7 @@ class DashboardService
                         ->where('status', 'approved')
                         ->where('start_date', '<=', now()->toDateString())
                         ->where('end_date', '>=', now()->toDateString())
-                        ->with('user:id,first_name,last_name')
+                        ->with('user:id,first_name,last_name,profile_photo')
                         ->get(['id', 'user_id', 'leave_type', 'start_date', 'end_date',]),
 
                     'upcoming_meetings' => Meeting::upcoming()
@@ -275,7 +277,7 @@ class DashboardService
                     'pending_l2_approvals' => $pendingL2,
                     'approved_this_month' => $monthlyApproved,
                     'overdue_assets_company' => Asset::overdue()->count(),
-                    'active_delegations' => \App\Models\ApprovalDelegation::active()->count(),
+                    'active_delegations' => ApprovalDelegation::active()->count(),
                     'expiring_contracts_30' => Contract::expiringSoon(30)->count(),
                     'open_requisitions' => Requisition::where('status', 'open')->count(),
                     'active_offers' => Offer::where('status', 'extended')->count(),
@@ -284,7 +286,7 @@ class DashboardService
                         'pr_submitted' => PRTimesheet::where('month_year', $month)->count(),
                         'target' => $psCount + $prCount,
                     ],
-                    'recent_critical_audit' => \App\Models\AuditLog::where('severity', 'critical')
+                    'recent_critical_audit' => AuditLog::where('severity', 'critical')
                         ->orderBy('timestamp', 'desc')->limit(5)
                         ->get(['id', 'timestamp', 'action', 'error_message']),
                     'unread_notifications' => Notification::where('user_id', auth()->id())->unread()->count(),
@@ -314,14 +316,14 @@ class DashboardService
                         'queue_pending_jobs' => DB::table('jobs')->count(),
                         'failed_jobs' => DB::table('failed_jobs')->count(),
                         'cache_size_mb' => round(DB::table('cache')->count() * 0.01, 2),
-                        'last_audit' => \App\Models\AuditLog::max('timestamp'),
+                        'last_audit' => AuditLog::max('timestamp'),
                     ],
                     'audit_stats' => [
-                        'errors_today' => \App\Models\AuditLog::where('log_type', 'error')
+                        'errors_today' => AuditLog::where('log_type', 'error')
                             ->whereDate('timestamp', now()->toDateString())->count(),
-                        'warnings_today' => \App\Models\AuditLog::where('log_type', 'warning')
+                        'warnings_today' => AuditLog::where('log_type', 'warning')
                             ->whereDate('timestamp', now()->toDateString())->count(),
-                        'slow_requests_today' => \App\Models\AuditLog::where('is_slow', true)
+                        'slow_requests_today' => AuditLog::where('is_slow', true)
                             ->whereDate('timestamp', now()->toDateString())->count(),
                     ],
                     'recent_users' => User::orderBy('created_at', 'desc')
@@ -375,7 +377,7 @@ class DashboardService
     // ============================================================
     public function recentActivity(User $user, int $limit = 20): array
     {
-        $query = \App\Models\AuditLog::with('user:id,first_name,last_name')
+        $query = AuditLog::with('user:id,first_name,last_name,profile_photo')
             ->whereNotIn('table_name', ['api_request', 'api_error'])
             ->orderBy('timestamp', 'desc');
 

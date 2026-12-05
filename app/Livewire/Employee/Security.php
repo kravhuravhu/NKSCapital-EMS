@@ -51,6 +51,8 @@ class Security extends Component
     public string $deletePasskeyLabel = '';
     public string $deletePasskeyPassword = '';
 
+    public bool $embedded = false;
+
     public function mount(): void
     {
         if (session('error')) {
@@ -431,7 +433,12 @@ class Security extends Component
 
     public function render()
     {
-        return view('livewire.employee.security')
-            ->layout('layouts.portal', ['title' => 'Security', 'breadcrumb' => 'Security']);
+        $view = view('livewire.employee.security');
+
+        if ($this->embedded) {
+            return $view;
+        }
+
+        return $view->layout('layouts.portal', ['title' => 'Security', 'breadcrumb' => 'Security']);
     }
 }

@@ -23,12 +23,15 @@ class TimesheetRulesService
             ?? SystemConfig::get('timesheet.deadline_day', 29);
 
         return [
+            'arrangement' => 'permanent',
+            'fixed_monthly_hours' => 160.0,
             'daily_regular_hours' => 8.0,
             'max_hours_per_day' => (float) SystemConfig::get('timesheet.max_hours_per_day', 24),
             'allow_future_entries' => filter_var(SystemConfig::get('timesheet.allow_future_entries', false), FILTER_VALIDATE_BOOLEAN),
             'allow_weekend_overtime' => true,
             'allow_wfh' => true,
             'require_overtime_pre_approval' => true,
+            'require_weekend_holiday_pre_approval' => true,
             'deadline_day' => max(1, (int) $deadline),
             'close_after_days' => max(0, (int) SystemConfig::get('timesheet.close_after_days', 0)),
         ];
@@ -64,6 +67,23 @@ class TimesheetRulesService
     }
 
     /**
+     * Resolve the hour_category of a normalized entry, falling back to is_overtime
+     * for legacy rows that predate the hour_category column.
+     */
+    private function categoryOf(array $entry): string
+    {
+        $category = $entry['hour_category'] ?? null;
+
+        if ($category !== null) {
+            return $category;
+        }
+
+        return filter_var($entry['is_overtime'] ?? false, FILTER_VALIDATE_BOOLEAN)
+            ? 'overtime'
+            : 'standard';
+    }
+
+    /**
      * @return string[]
      */
     public function problems(User $user, array $entries, ?Carbon $today = null): array
@@ -94,51 +114,79 @@ class TimesheetRulesService
 
         $problems = array_merge($problems, $this->projectProblems($user, $work));
 
-        $regularByDay = [];
+        $arrangement = $cfg['arrangement'] ?? 'permanent';
+        $isFixedHourArrangement = in_array($arrangement, ['permanent', 'client_contractor_160'], true);
+        $dailyRegularCap = $isFixedHourArrangement
+            ? (float) $cfg['daily_regular_hours']
+            : (float) $cfg['max_hours_per_day'];
+        $allowWeekend = (bool) ($cfg['allow_weekend_overtime'] ?? true);
+
+        $standardByDay = [];
         $totalByDay = [];
         $overtimeTotal = 0.0;
+        $weekendHolidayTotal = 0.0;
+
         $month = Carbon::parse($work[0]['work_date'])->startOfMonth();
+        $workingDays = app(WorkingDayService::class);
 
         foreach ($work as $e) {
             $dateObj = Carbon::parse($e['work_date'])->startOfDay();
             $key = $dateObj->format('Y-m-d');
             $hours = (float) $e['hours_worked'];
-            $isOvertime = filter_var($e['is_overtime'] ?? false, FILTER_VALIDATE_BOOLEAN);
             $isWfh = filter_var($e['is_wfh'] ?? false, FILTER_VALIDATE_BOOLEAN);
+            $category = $this->categoryOf($e);
 
             if ($isWfh && ! $cfg['allow_wfh']) {
                 $msg = 'Work from home is not enabled under your timesheet policy.';
                 $problems[$msg] = $msg;
             }
 
-            if ($dateObj->isWeekend()) {
-                if (! $isOvertime) {
-                    $msg = $dateObj->format('d M Y') . ' is a weekend. Log weekend hours in the Overtime column only.';
+            $isWeekendOrHoliday = $dateObj->isWeekend() || $workingDays->isHoliday($dateObj);
+
+            if ($isWeekendOrHoliday) {
+                if ($category !== 'weekend_holiday') {
+                    $msg = $dateObj->format('d M Y')
+                        . ' is a weekend or public holiday. Enter hours in the Weekend / Public Holiday column.';
                     $problems[$msg] = $msg;
-                } elseif (! $cfg['allow_weekend_overtime']) {
+                } elseif (! $allowWeekend) {
                     $msg = $dateObj->format('d M Y') . ' is a weekend and weekend overtime is disabled.';
+                    $problems[$msg] = $msg;
+                }
+            } else {
+                // Regular weekday (Mon–Fri, non-holiday)
+                if ($category === 'weekend_holiday') {
+                    $msg = $dateObj->format('d M Y')
+                        . ' is a regular weekday. Use Standard Hours or Overtime instead of the Weekend / Public Holiday column.';
                     $problems[$msg] = $msg;
                 }
             }
 
             $totalByDay[$key] = ($totalByDay[$key] ?? 0.0) + $hours;
 
-            if ($isOvertime) {
+            if ($category === 'overtime') {
                 $overtimeTotal += $hours;
+            } elseif ($category === 'weekend_holiday') {
+                $weekendHolidayTotal += $hours;
             } else {
-                $regularByDay[$key] = ($regularByDay[$key] ?? 0.0) + $hours;
+                $standardByDay[$key] = ($standardByDay[$key] ?? 0.0) + $hours;
             }
         }
 
         ksort($totalByDay);
 
-        foreach ($regularByDay as $date => $hours) {
-            if ($hours > $cfg['daily_regular_hours']) {
-                $problems[] = Carbon::parse($date)->format('d M Y')
-                    . " has {$hours} regular hours. Regular hours are capped at {$cfg['daily_regular_hours']} per day; log additional hours as Overtime.";
+        // Per-day standard cap: fixed-160 arrangements cap at daily_regular_hours,
+        // general contractors can use standard up to max_hours_per_day.
+        foreach ($standardByDay as $date => $hours) {
+            if ($hours > $dailyRegularCap) {
+                $problems[] = $isFixedHourArrangement
+                    ? Carbon::parse($date)->format('d M Y')
+                        . " has {$hours} standard hours. Standard hours are capped at {$dailyRegularCap} per day; log additional hours as Overtime."
+                    : Carbon::parse($date)->format('d M Y')
+                        . " has {$hours} standard hours. The most you can log in a day is {$dailyRegularCap}.";
             }
         }
 
+        // Per-day total cap across all categories
         foreach ($totalByDay as $date => $hours) {
             if ($hours > $cfg['max_hours_per_day']) {
                 $problems[] = Carbon::parse($date)->format('d M Y')
@@ -146,11 +194,12 @@ class TimesheetRulesService
             }
         }
 
-        if ($overtimeTotal > 0) {
-            $policyService = app(TimesheetPolicyService::class);
-            $auth = $policyService->approvedAuthorization($user, $month);
+        $policyService = app(TimesheetPolicyService::class);
+        $auth = $policyService->approvedAuthorization($user, $month);
 
-            if ($cfg['require_overtime_pre_approval']) {
+        // Monthly overtime cap
+        if ($overtimeTotal > 0) {
+            if ($cfg['require_overtime_pre_approval'] ?? true) {
                 if (! $auth || (float) $auth->approved_hours <= 0) {
                     $problems[] = 'Overtime requires manager pre-approval before you can log overtime hours for ' . $month->format('F Y') . '.';
                 } elseif ($overtimeTotal > (float) $auth->approved_hours) {
@@ -161,7 +210,85 @@ class TimesheetRulesService
             }
         }
 
+        // Monthly weekend / public holiday cap
+        if ($weekendHolidayTotal > 0) {
+            if ($cfg['require_weekend_holiday_pre_approval'] ?? true) {
+                $approvedWeekend = (float) ($auth->weekend_holiday_hours ?? 0);
+                if (! $auth || $approvedWeekend <= 0) {
+                    $problems[] = 'Weekend and public holiday hours require manager pre-approval before you can log them for ' . $month->format('F Y') . '.';
+                } elseif ($weekendHolidayTotal > $approvedWeekend) {
+                    $problems[] = "Weekend / public holiday hours ({$weekendHolidayTotal}) exceed your pre-approved limit of {$approvedWeekend} hours for " . $month->format('F Y') . '.';
+                }
+            }
+        }
+
         return array_values($problems);
+    }
+
+    /**
+     * Extra checks that only apply at submit time (not on every draft save).
+     *
+     * For permanent and client-contractor-160 arrangements, the boss's rule is
+     * that ordinary hours must reach the 160h target (including approved leave)
+     * before weekday overtime is logged against the Overtime column. Enforcing
+     * this on every save would block employees early in the month — so it runs
+     * here, and PRTimesheetController::submit() calls this method while
+     * saveDraft() keeps calling problems().
+     *
+     * @return string[]
+     */
+    public function submitProblems(User $user, array $entries, Carbon $month, int $leaveDays, ?Carbon $today = null): array
+    {
+        $problems = $this->problems($user, $entries, $today);
+
+        $cfg = $this->config($user);
+        $arrangement = $cfg['arrangement'] ?? 'permanent';
+
+        if (! in_array($arrangement, ['permanent', 'client_contractor_160'], true)) {
+            return $problems;
+        }
+
+        $fixedHours = $cfg['fixed_monthly_hours'] ?? null;
+        if ($fixedHours === null || $fixedHours <= 0) {
+            return $problems;
+        }
+
+        $standardTotal = 0.0;
+        $overtimeTotal = 0.0;
+
+        foreach ($entries as $e) {
+            $hours = (float) ($e['hours_worked'] ?? 0);
+            if ($hours <= 0) {
+                continue;
+            }
+
+            $category = $this->categoryOf($e);
+
+            if ($category === 'standard') {
+                $standardTotal += $hours;
+            } elseif ($category === 'overtime') {
+                $overtimeTotal += $hours;
+            }
+        }
+
+        if ($overtimeTotal <= 0) {
+            return $problems;
+        }
+
+        $dailyRegular = (float) $cfg['daily_regular_hours'];
+        $effectiveStandard = $standardTotal + ($leaveDays * $dailyRegular);
+
+        if ($effectiveStandard < $fixedHours) {
+            $problems[] = 'Ordinary hours must reach '
+                . rtrim(rtrim(number_format($fixedHours, 2, '.', ''), '0'), '.')
+                . 'h (including approved leave) before logging weekday overtime beyond '
+                . rtrim(rtrim(number_format($fixedHours, 2, '.', ''), '0'), '.')
+                . 'h. Currently at '
+                . rtrim(rtrim(number_format($effectiveStandard, 2, '.', ''), '0'), '.')
+                . "h including {$leaveDays} leave " . ($leaveDays === 1 ? 'day' : 'days') . '.';
+        }
+
+        return $problems;
     }
 
     private function projectProblems(User $user, array $work): array

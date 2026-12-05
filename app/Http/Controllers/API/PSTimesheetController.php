@@ -28,6 +28,52 @@ use Illuminate\Support\Facades\Mail;
 class PSTimesheetController extends Controller
 {
     /**
+     * Turn UI rows into storable rows. Blank rows are dropped and each row is
+     * split by hour_category: standard, overtime, and weekend/holiday.
+     */
+    private function normalizeEntries(array $entries): array
+    {
+        $out = [];
+
+        foreach ($entries as $e) {
+            $standard = (float) ($e['hours_worked'] ?? 0);
+            $overtime = (float) ($e['overtime_hours'] ?? 0);
+            $weekendHoliday = (float) ($e['weekend_holiday_hours'] ?? 0);
+            $legacyOvertime = filter_var($e['is_overtime'] ?? false, FILTER_VALIDATE_BOOLEAN);
+
+            if ($standard <= 0 && $overtime <= 0 && $weekendHoliday <= 0) {
+                continue;
+            }
+
+            $base = [
+                'work_date' => $e['work_date'] ?? null,
+                'project_id' => ($e['project_id'] ?? '') === '' ? null : ($e['project_id'] ?? null),
+                'task_description' => $e['task_description'] ?? null,
+                'is_wfh' => filter_var($e['is_wfh'] ?? false, FILTER_VALIDATE_BOOLEAN),
+            ];
+
+            if ($legacyOvertime && $overtime <= 0 && $weekendHoliday <= 0) {
+                $out[] = $base + ['hours_worked' => $standard, 'is_overtime' => true, 'hour_category' => 'overtime'];
+                continue;
+            }
+
+            if ($standard > 0) {
+                $out[] = $base + ['hours_worked' => $standard, 'is_overtime' => false, 'hour_category' => 'standard'];
+            }
+
+            if ($overtime > 0) {
+                $out[] = $base + ['hours_worked' => $overtime, 'is_overtime' => true, 'hour_category' => 'overtime'];
+            }
+
+            if ($weekendHoliday > 0) {
+                $out[] = $base + ['hours_worked' => $weekendHoliday, 'is_overtime' => false, 'hour_category' => 'weekend_holiday'];
+            }
+        }
+
+        return $out;
+    }
+
+    /**
      * POST /api/v1/timesheet/ps/create
      * Create a new PS monthly timesheet
      */
@@ -50,7 +96,7 @@ class PSTimesheetController extends Controller
             ], 400);
         }
 
-        // Drop blank rows; PS has no overtime concept, so any overtime is billed as hours
+        // Split rows by hour_category before validating
         $request->merge(['entries' => $this->normalizeEntries((array) $request->input('entries', []))]);
 
         $validator = Validator::make($request->all(), [
@@ -59,6 +105,8 @@ class PSTimesheetController extends Controller
             'entries.*.work_date' => 'required|date',
             'entries.*.project_id' => 'required|exists:projects,id',
             'entries.*.hours_worked' => 'required|numeric|min:0.5|max:24',
+            'entries.*.overtime_hours' => 'nullable|numeric|min:0|max:24',
+            'entries.*.weekend_holiday_hours' => 'nullable|numeric|min:0|max:24',
             'entries.*.task_description' => 'nullable|string|max:500',
             'entries.*.is_wfh' => 'nullable|boolean',
             'entries.*.is_overtime' => 'nullable|boolean',
@@ -144,8 +192,9 @@ class PSTimesheetController extends Controller
             'notes' => $request->notes,
         ]);
 
-        // Create details
+        // Create details and accumulate totals by hour_category
         $totalHours = 0;
+        $totalWeekendHoliday = 0;
         foreach ($request->entries as $entry) {
             TimesheetDetail::create([
                 'timesheet_parent_id' => $timesheet->id,
@@ -154,14 +203,19 @@ class PSTimesheetController extends Controller
                 'project_id' => $entry['project_id'],
                 'hours_worked' => $entry['hours_worked'],
                 'is_overtime' => (bool) ($entry['is_overtime'] ?? false),
+                'hour_category' => $entry['hour_category'] ?? 'standard',
                 'task_description' => $entry['task_description'] ?? null,
                 'is_billable' => true,
                 'is_wfh' => filter_var($entry['is_wfh'] ?? false, FILTER_VALIDATE_BOOLEAN),
             ]);
             $totalHours += $entry['hours_worked'];
+            if (($entry['hour_category'] ?? 'standard') === 'weekend_holiday') {
+                $totalWeekendHoliday += $entry['hours_worked'];
+            }
         }
 
         $timesheet->total_hours = $totalHours;
+        $timesheet->total_weekend_holiday_hours = $totalWeekendHoliday;
         $timesheet->save();
 
         // Record approved leave days on the timesheet so the client copy shows them
@@ -172,7 +226,11 @@ class PSTimesheetController extends Controller
             action: 'PS_TIMESHEET_CREATED',
             tableName: 'ps_timesheets',
             recordId: $timesheet->id,
-            newValues: ['total_hours' => $totalHours, 'month_year' => $monthYear->format('Y-m-d')]
+            newValues: [
+                'total_hours' => $totalHours,
+                'total_weekend_holiday_hours' => $totalWeekendHoliday,
+                'month_year' => $monthYear->format('Y-m-d'),
+            ]
         );
 
         return response()->json([
@@ -181,6 +239,7 @@ class PSTimesheetController extends Controller
             'data' => [
                 'timesheet' => $timesheet->load('details'),
                 'total_hours' => $totalHours,
+                'total_weekend_holiday_hours' => $totalWeekendHoliday,
             ]
         ], 201);
     }
@@ -508,32 +567,6 @@ class PSTimesheetController extends Controller
         ], 200);
     }
 
-    private function normalizeEntries(array $entries): array
-    {
-        $out = [];
-
-        foreach ($entries as $e) {
-            $hours = (float) ($e['hours_worked'] ?? 0) + (float) ($e['overtime_hours'] ?? 0);
-
-            if ($hours <= 0) {
-                continue;
-            }
-
-            $isOvertime = filter_var($e['is_overtime'] ?? false, FILTER_VALIDATE_BOOLEAN);
-
-            $out[] = [
-                'work_date' => $e['work_date'] ?? null,
-                'project_id' => ($e['project_id'] ?? '') === '' ? null : ($e['project_id'] ?? null),
-                'task_description' => $e['task_description'] ?? null,
-                'hours_worked' => $hours,
-                'is_overtime' => $isOvertime,
-                'is_wfh' => filter_var($e['is_wfh'] ?? false, FILTER_VALIDATE_BOOLEAN),
-            ];
-        }
-
-        return $out;
-    }
-
     /**
      * PUT /api/v1/timesheet/ps/save-draft
      * Editing after the template was generated resets it, so the client never signs stale hours.
@@ -550,6 +583,8 @@ class PSTimesheetController extends Controller
             'entries.*.work_date' => 'required|date',
             'entries.*.project_id' => 'required|exists:projects,id',
             'entries.*.hours_worked' => 'required|numeric|min:0.5|max:24',
+            'entries.*.overtime_hours' => 'nullable|numeric|min:0|max:24',
+            'entries.*.weekend_holiday_hours' => 'nullable|numeric|min:0|max:24',
             'entries.*.task_description' => 'nullable|string|max:500',
             'entries.*.is_wfh' => 'nullable|boolean',
             'entries.*.is_overtime' => 'nullable|boolean',
@@ -626,6 +661,7 @@ class PSTimesheetController extends Controller
                     'project_id' => $entry['project_id'],
                     'hours_worked' => $entry['hours_worked'],
                     'is_overtime' => (bool) ($entry['is_overtime'] ?? false),
+                    'hour_category' => $entry['hour_category'] ?? 'standard',
                     'task_description' => $entry['task_description'] ?? null,
                     'is_billable' => true,
                     'is_wfh' => (bool) ($entry['is_wfh'] ?? false),
@@ -642,6 +678,8 @@ class PSTimesheetController extends Controller
             }
 
             $timesheet->total_hours = (float) $timesheet->details()->where('entry_type', 'work')->sum('hours_worked');
+            $timesheet->total_weekend_holiday_hours = (float) $timesheet->details()
+                ->where('entry_type', 'work')->where('hour_category', 'weekend_holiday')->sum('hours_worked');
             $timesheet->save();
 
             $leaveDays = $service->syncLeaveRows($timesheet, $user);
@@ -651,7 +689,11 @@ class PSTimesheetController extends Controller
             action: 'PS_DRAFT_SAVED',
             tableName: 'ps_timesheets',
             recordId: $timesheet->id,
-            newValues: ['entries_count' => count($entries), 'leave_days' => $leaveDays, 'template_reset' => $templateReset],
+            newValues: [
+                'entries_count' => count($entries),
+                'leave_days' => $leaveDays,
+                'template_reset' => $templateReset,
+            ],
             logType: 'success'
         );
 
@@ -662,6 +704,7 @@ class PSTimesheetController extends Controller
                 'timesheet_id' => $timesheet->id,
                 'status' => $timesheet->status,
                 'total_hours' => $timesheet->total_hours,
+                'total_weekend_holiday_hours' => $timesheet->total_weekend_holiday_hours,
                 'leave_days' => $leaveDays,
                 'template_reset' => $templateReset,
             ],
@@ -689,6 +732,7 @@ class PSTimesheetController extends Controller
             'data' => [
                 'timesheet' => $timesheet,
                 'total_hours' => $timesheet->total_hours,
+                'total_weekend_holiday_hours' => $timesheet->total_weekend_holiday_hours,
             ]
         ], 200);
     }
@@ -713,6 +757,7 @@ class PSTimesheetController extends Controller
                     'month_year' => $ts->month_year->format('F Y'),
                     'status' => $ts->status,
                     'total_hours' => $ts->total_hours,
+                    'total_weekend_holiday_hours' => $ts->total_weekend_holiday_hours,
                     'template_generated_at' => $ts->template_generated_at,
                     'client_signature_date' => $ts->client_signature_date,
                     'client_emailed_at' => $ts->client_emailed_at,

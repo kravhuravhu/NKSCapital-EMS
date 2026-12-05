@@ -4,6 +4,10 @@
     gap: 20px;
 }
 
+.page-profile .nks-tabs {
+    margin-bottom: 4px;
+}
+
 .pf-layout {
     display: grid;
     grid-template-columns: minmax(0, 1.7fr) minmax(280px, 1fr);
@@ -48,6 +52,15 @@
     overflow: hidden;
 
     img { width: 100%; height: 100%; object-fit: cover; }
+}
+
+.pf-avatar-initials {
+    font-size: 34px;
+    font-weight: 800;
+    letter-spacing: 0.02em;
+    line-height: 1;
+    color: #141B28;
+    user-select: none;
 }
 
 .pf-photo-btn {
@@ -129,10 +142,72 @@
         margin: 0;
         font-size: 13px;
         color: var(--nks-ink);
+        line-height: 1.5;
+
+        small {
+            display: block;
+            font-size: 11px;
+            color: var(--nks-muted);
+            margin-top: 2px;
+        }
     }
 
     &--compact {
         gap: 10px;
+    }
+}
+
+.pf-panel-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 14px;
+    flex-wrap: wrap;
+
+    h2 {
+        margin: 0;
+        font-size: 15px;
+        font-weight: 700;
+        color: var(--nks-ink);
+    }
+}
+
+.pf-onboarding {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.pf-onboarding-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 10px 12px;
+    background: var(--nks-elevated);
+    border-radius: var(--nks-radius-sm);
+}
+
+.pf-onboarding-body {
+    flex: 1;
+    min-width: 0;
+
+    strong {
+        display: block;
+        font-size: 13px;
+        font-weight: 600;
+        color: var(--nks-ink);
+    }
+
+    span {
+        display: block;
+        font-size: 11px;
+        color: var(--nks-muted);
+        margin-top: 2px;
     }
 }
 
@@ -184,11 +259,6 @@
     }
 }
 
-@media (max-width: 1023px) {
-    .pf-layout { grid-template-columns: minmax(0, 1fr); }
-}
-
-@media (max-width: 640px) {
-    .pf-hero { flex-direction: column; align-items: flex-start; }
-    .pf-photo-block { align-self: center; }
+.page-profile .page-security {
+    padding-top: 0;
 }

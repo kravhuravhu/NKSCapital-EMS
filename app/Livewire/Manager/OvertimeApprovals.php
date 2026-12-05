@@ -19,16 +19,19 @@ class OvertimeApprovals extends Component
 
     public array $rows = [];
     public array $employees = [];
+    public array $projects = [];
 
     public bool $showApprove = false;
     public ?int $approveId = null;
     public string $approveEmployee = '';
     public string $approveHours = '';
+    public string $approveWeekendHours = '';
     public string $approveRegularCap = '';
     public string $approveComment = '';
 
     public bool $showReject = false;
     public ?int $rejectId = null;
+    public string $rejectEmployee = '';
     public string $rejectComment = '';
 
     public bool $showGrant = false;
@@ -36,6 +39,7 @@ class OvertimeApprovals extends Component
 
     public bool $showRevoke = false;
     public ?int $revokeId = null;
+    public string $revokeEmployee = '';
 
     public function mount(): void
     {
@@ -57,7 +61,7 @@ class OvertimeApprovals extends Component
 
         $res = Api::get('/timesheet/overtime/team', $params);
         if (! $res['ok']) {
-            $this->error = $res['message'] ?? 'Unable to load overtime requests.';
+            $this->error = $res['message'] ?? 'Unable to load overtime authorizations.';
             $this->loading = false;
             return;
         }
@@ -67,7 +71,17 @@ class OvertimeApprovals extends Component
         if (empty($this->employees)) {
             $empRes = Api::get('/employee/list', ['per_page' => 200, 'is_active' => 1]);
             if ($empRes['ok']) {
-                $this->employees = $empRes['data']['data'] ?? [];
+                $this->employees = collect($empRes['data']['data'] ?? [])
+                    ->filter(fn ($u) => (int) ($u['id'] ?? 0) !== (int) auth()->id())
+                    ->values()
+                    ->all();
+            }
+        }
+
+        if (empty($this->projects)) {
+            $projRes = Api::get('/project/list', ['per_page' => 200]);
+            if ($projRes['ok']) {
+                $this->projects = $projRes['data']['data'] ?? [];
             }
         }
 
@@ -85,14 +99,28 @@ class OvertimeApprovals extends Component
         $this->load();
     }
 
+    public function getStatsProperty(): array
+    {
+        $all = collect($this->rows);
+
+        return [
+            'pending' => $all->where('status', 'pending')->count(),
+            'approved' => $all->where('status', 'approved')->count(),
+            'ot_hours' => (float) $all->where('status', 'approved')->sum('approved_hours'),
+            'wh_hours' => (float) $all->where('status', 'approved')->sum('weekend_holiday_hours'),
+        ];
+    }
+
     public function openApprove(int $id): void
     {
         $row = collect($this->rows)->firstWhere('id', $id);
         if (! $row) return;
 
+        $this->error = null;
         $this->approveId = $id;
         $this->approveEmployee = trim(($row['user']['first_name'] ?? '') . ' ' . ($row['user']['last_name'] ?? ''));
-        $this->approveHours = (string) ($row['requested_hours'] ?? '4');
+        $this->approveHours = (string) ($row['requested_hours'] ?? '0');
+        $this->approveWeekendHours = (string) ($row['requested_weekend_holiday_hours'] ?? '0');
         $this->approveRegularCap = $row['regular_hours_cap'] !== null ? (string) $row['regular_hours_cap'] : '';
         $this->approveComment = '';
         $this->showApprove = true;
@@ -110,7 +138,8 @@ class OvertimeApprovals extends Component
 
         $res = Api::post('/timesheet/overtime/approve', [
             'authorization_id' => $this->approveId,
-            'approved_hours' => (float) $this->approveHours,
+            'approved_hours' => (float) ($this->approveHours !== '' ? $this->approveHours : 0),
+            'weekend_holiday_hours' => (float) ($this->approveWeekendHours !== '' ? $this->approveWeekendHours : 0),
             'regular_hours_cap' => $this->approveRegularCap !== '' ? (float) $this->approveRegularCap : null,
             'comment' => $this->approveComment ?: null,
         ]);
@@ -121,13 +150,16 @@ class OvertimeApprovals extends Component
         }
 
         $this->closeApprove();
-        $this->flash = 'Overtime pre-approved.';
+        $this->flash = 'Overtime & weekend/holiday pre-approval saved.';
         $this->load();
     }
 
     public function openReject(int $id): void
     {
+        $row = collect($this->rows)->firstWhere('id', $id);
+        $this->error = null;
         $this->rejectId = $id;
+        $this->rejectEmployee = $row ? trim(($row['user']['first_name'] ?? '') . ' ' . ($row['user']['last_name'] ?? '')) : '';
         $this->rejectComment = '';
         $this->showReject = true;
     }
@@ -158,7 +190,7 @@ class OvertimeApprovals extends Component
         }
 
         $this->closeReject();
-        $this->flash = 'Overtime request declined.';
+        $this->flash = 'Pre-approval request declined.';
         $this->load();
     }
 
@@ -167,7 +199,9 @@ class OvertimeApprovals extends Component
         $this->error = null;
         $this->grantForm = [
             'user_id' => '',
+            'project_id' => '',
             'approved_hours' => '8',
+            'weekend_holiday_hours' => '0',
             'regular_hours_cap' => '',
             'comment' => '',
         ];
@@ -190,8 +224,10 @@ class OvertimeApprovals extends Component
 
         $res = Api::post('/timesheet/overtime/grant', [
             'user_id' => $this->grantForm['user_id'],
+            'project_id' => $this->grantForm['project_id'] ?: null,
             'month_year' => $this->month . '-01',
-            'approved_hours' => (float) ($this->grantForm['approved_hours'] ?? 0),
+            'approved_hours' => (float) ($this->grantForm['approved_hours'] !== '' ? $this->grantForm['approved_hours'] : 0),
+            'weekend_holiday_hours' => (float) ($this->grantForm['weekend_holiday_hours'] !== '' ? $this->grantForm['weekend_holiday_hours'] : 0),
             'regular_hours_cap' => $this->grantForm['regular_hours_cap'] !== '' ? (float) $this->grantForm['regular_hours_cap'] : null,
             'comment' => $this->grantForm['comment'] ?: null,
         ]);
@@ -202,13 +238,16 @@ class OvertimeApprovals extends Component
         }
 
         $this->closeGrant();
-        $this->flash = 'Overtime & hour cap saved for employee.';
+        $this->flash = 'Employee overtime & hour cap saved.';
         $this->load();
     }
 
     public function openRevoke(int $id): void
     {
+        $row = collect($this->rows)->firstWhere('id', $id);
+        $this->error = null;
         $this->revokeId = $id;
+        $this->revokeEmployee = $row ? trim(($row['user']['first_name'] ?? '') . ' ' . ($row['user']['last_name'] ?? '')) : '';
         $this->showRevoke = true;
     }
 
@@ -229,8 +268,19 @@ class OvertimeApprovals extends Component
         }
 
         $this->closeRevoke();
-        $this->flash = 'Overtime pre-approval revoked.';
+        $this->flash = 'Pre-approval revoked.';
         $this->load();
+    }
+
+    public static function statusTone(string $status): string
+    {
+        return match ($status) {
+            'approved' => 'success',
+            'pending'  => 'gold',
+            'rejected' => 'red',
+            'revoked'  => 'muted',
+            default    => 'muted',
+        };
     }
 
     public function render()

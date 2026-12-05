@@ -43,19 +43,20 @@ class PRTimesheetController extends Controller
     }
 
     /**
-     * Turn UI rows into storable rows. Blank rows are dropped and a row that
-     * carries overtime_hours is split into a regular row plus an overtime row.
+     * Turn UI rows into storable rows. Blank rows are dropped and each row is
+     * split by hour_category: standard, overtime, and weekend/holiday.
      */
     private function normalizeEntries(array $entries): array
     {
         $out = [];
 
         foreach ($entries as $e) {
-            $regular = (float) ($e['hours_worked'] ?? 0);
+            $standard = (float) ($e['hours_worked'] ?? 0);
             $overtime = (float) ($e['overtime_hours'] ?? 0);
+            $weekendHoliday = (float) ($e['weekend_holiday_hours'] ?? 0);
             $legacyOvertime = filter_var($e['is_overtime'] ?? false, FILTER_VALIDATE_BOOLEAN);
 
-            if ($regular <= 0 && $overtime <= 0) {
+            if ($standard <= 0 && $overtime <= 0 && $weekendHoliday <= 0) {
                 continue;
             }
 
@@ -66,17 +67,21 @@ class PRTimesheetController extends Controller
                 'is_wfh' => filter_var($e['is_wfh'] ?? false, FILTER_VALIDATE_BOOLEAN),
             ];
 
-            if ($legacyOvertime) {
-                $out[] = $base + ['hours_worked' => $regular, 'is_overtime' => true];
+            if ($legacyOvertime && $overtime <= 0 && $weekendHoliday <= 0) {
+                $out[] = $base + ['hours_worked' => $standard, 'is_overtime' => true, 'hour_category' => 'overtime'];
                 continue;
             }
 
-            if ($regular > 0) {
-                $out[] = $base + ['hours_worked' => $regular, 'is_overtime' => false];
+            if ($standard > 0) {
+                $out[] = $base + ['hours_worked' => $standard, 'is_overtime' => false, 'hour_category' => 'standard'];
             }
 
             if ($overtime > 0) {
-                $out[] = $base + ['hours_worked' => $overtime, 'is_overtime' => true];
+                $out[] = $base + ['hours_worked' => $overtime, 'is_overtime' => true, 'hour_category' => 'overtime'];
+            }
+
+            if ($weekendHoliday > 0) {
+                $out[] = $base + ['hours_worked' => $weekendHoliday, 'is_overtime' => false, 'hour_category' => 'weekend_holiday'];
             }
         }
 
@@ -91,6 +96,8 @@ class PRTimesheetController extends Controller
             'entries.*.work_date' => 'required|date',
             'entries.*.project_id' => 'required|exists:projects,id',
             'entries.*.hours_worked' => 'required|numeric|min:0.5|max:24',
+            'entries.*.overtime_hours' => 'nullable|numeric|min:0|max:24',
+            'entries.*.weekend_holiday_hours' => 'nullable|numeric|min:0|max:24',
             'entries.*.task_description' => 'nullable|string|max:500',
             'entries.*.is_overtime' => 'nullable|boolean',
             'entries.*.is_wfh' => 'nullable|boolean',
@@ -133,9 +140,11 @@ class PRTimesheetController extends Controller
     private function refreshTotals(PRTimesheet $timesheet): void
     {
         $timesheet->total_regular_hours = (float) $timesheet->details()
-            ->where('entry_type', 'work')->where('is_overtime', false)->sum('hours_worked');
+            ->where('entry_type', 'work')->where('hour_category', 'standard')->sum('hours_worked');
         $timesheet->total_overtime_hours = (float) $timesheet->details()
-            ->where('entry_type', 'work')->where('is_overtime', true)->sum('hours_worked');
+            ->where('entry_type', 'work')->where('hour_category', 'overtime')->sum('hours_worked');
+        $timesheet->total_weekend_holiday_hours = (float) $timesheet->details()
+            ->where('entry_type', 'work')->where('hour_category', 'weekend_holiday')->sum('hours_worked');
         $timesheet->save();
     }
 
@@ -442,7 +451,14 @@ class PRTimesheetController extends Controller
         }
 
         $storedForRules = $timesheet->details()->where('entry_type', 'work')->get()
-            ->map(fn ($d) => ['work_date' => $d->work_date->format('Y-m-d'), 'project_id' => $d->project_id, 'hours_worked' => (float) $d->hours_worked])
+            ->map(fn ($d) => [
+                'work_date' => $d->work_date->format('Y-m-d'),
+                'project_id' => $d->project_id,
+                'hours_worked' => (float) $d->hours_worked,
+                'hour_category' => $d->hour_category,
+                'is_overtime' => (bool) $d->is_overtime,
+                'is_wfh' => (bool) $d->is_wfh,
+            ])
             ->all();
 
         if ($problems = $this->rules()->problems($user, $storedForRules)) {
@@ -463,11 +479,17 @@ class PRTimesheetController extends Controller
             return $this->fail('Cannot submit an empty timesheet');
         }
 
-        $totalRegular = (float) $timesheet->details()->where('entry_type', 'work')->where('is_overtime', false)->sum('hours_worked');
-        $totalOvertime = (float) $timesheet->details()->where('entry_type', 'work')->where('is_overtime', true)->sum('hours_worked');
+        // Sum by hour_category so weekend_holiday rows are never mis-counted as standard.
+        $totalRegular = (float) $timesheet->details()
+            ->where('entry_type', 'work')->where('hour_category', 'standard')->sum('hours_worked');
+        $totalOvertime = (float) $timesheet->details()
+            ->where('entry_type', 'work')->where('hour_category', 'overtime')->sum('hours_worked');
+        $totalWeekendHoliday = (float) $timesheet->details()
+            ->where('entry_type', 'work')->where('hour_category', 'weekend_holiday')->sum('hours_worked');
+
         $limits = $this->hourLimits($user, $month, $leaveDays);
 
-        if ($totalRegular > $limits['regular']) {
+        if ($limits['regular'] !== null && $totalRegular > $limits['regular']) {
             return $this->fail("Regular hours ({$totalRegular}) exceed the {$limits['regular']} hours allowed for this month.", 422, [
                 'regular_hours' => $totalRegular,
             ]);
@@ -478,7 +500,28 @@ class PRTimesheetController extends Controller
                 'overtime_hours' => $totalOvertime,
             ]);
         }
- 
+
+        if ($totalWeekendHoliday > $limits['weekend_holiday']) {
+            return $this->fail("Weekend / public holiday hours ({$totalWeekendHoliday}) exceed the {$limits['weekend_holiday']} hours allowed for this month.", 422, [
+                'weekend_holiday_hours' => $totalWeekendHoliday,
+            ]);
+        }
+
+        // 160h baseline: weekday overtime only after ordinary hours reach the monthly target.
+        $fixedMonthly = $limits['policy']['fixed_monthly_hours'] ?? null;
+        if ($fixedMonthly !== null && $totalOvertime > 0 && $limits['regular'] !== null && $totalRegular < $limits['regular']) {
+            $shortfall = round($limits['regular'] - $totalRegular, 2);
+            return $this->fail(
+                "Ordinary hours must reach the {$limits['regular']}h monthly baseline (including approved leave) before claiming weekday overtime. You are {$shortfall}h short.",
+                422,
+                [
+                    'regular_hours' => $totalRegular,
+                    'required_regular_hours' => $limits['regular'],
+                    'shortfall' => $shortfall,
+                ]
+            );
+        }
+
         $loggedPmIds = $timesheet->details()->where('entry_type', 'work')
             ->with('project:id,project_manager_id')->get()
             ->pluck('project.project_manager_id')->filter()->unique();
@@ -501,6 +544,7 @@ class PRTimesheetController extends Controller
         $timesheet->level2_approver_id = null;
         $timesheet->total_regular_hours = $totalRegular;
         $timesheet->total_overtime_hours = $totalOvertime;
+        $timesheet->total_weekend_holiday_hours = $totalWeekendHoliday;
         // Clear stale rejection and approval data so a resubmitted timesheet starts clean.
         $timesheet->level1_rejection_reason = null;
         $timesheet->level2_rejection_reason = null;
@@ -541,6 +585,7 @@ class PRTimesheetController extends Controller
             newValues: [
                 'total_regular_hours' => $totalRegular,
                 'total_overtime_hours' => $totalOvertime,
+                'total_weekend_holiday_hours' => $totalWeekendHoliday,
                 'leave_days' => $leaveDays,
                 'l1_approver_id' => $l1ApproverId,
                 'late' => $late,
@@ -556,6 +601,7 @@ class PRTimesheetController extends Controller
                 'status' => $timesheet->status,
                 'total_regular_hours' => $totalRegular,
                 'total_overtime_hours' => $totalOvertime,
+                'total_weekend_holiday_hours' => $totalWeekendHoliday,
                 'leave_days' => $leaveDays,
                 'l1_approver_id' => $l1ApproverId,
                 'late' => $late,
@@ -1143,6 +1189,7 @@ class PRTimesheetController extends Controller
                     'status' => $ts->status,
                     'total_regular_hours' => $ts->total_regular_hours,
                     'total_overtime_hours' => $ts->total_overtime_hours,
+                    'total_weekend_holiday_hours' => $ts->total_weekend_holiday_hours,
                     'submitted_at' => $ts->created_at,
                     'level1_approved_at' => $ts->level1_approved_at,
                     'level2_approved_at' => $ts->level2_approved_at,
@@ -1250,6 +1297,7 @@ class PRTimesheetController extends Controller
                 'project_id' => $entry['project_id'],
                 'hours_worked' => $entry['hours_worked'],
                 'is_overtime' => $entry['is_overtime'] ?? false,
+                'hour_category' => $entry['hour_category'] ?? 'standard',
                 'task_description' => $entry['task_description'] ?? null,
                 'is_billable' => true,
                 'is_wfh' => (bool) ($entry['is_wfh'] ?? false),

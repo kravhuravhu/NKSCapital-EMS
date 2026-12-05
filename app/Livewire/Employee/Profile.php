@@ -24,9 +24,60 @@ class Profile extends Component
     public bool $showEdit = false;
     public array $editForm = [];
 
+    public string $activeTab = 'personal';
+    public bool $showRequestUpdate = false;
+    public array $requestForm = [];
+
     public function mount(): void
     {
-        // load() fires from wire:init.
+        if (session('flash')) {
+            $this->flash = session('flash');
+        }
+        if (in_array(request()->query('tab'), ['personal', 'security'], true)) {
+            $this->activeTab = request()->query('tab');
+        }
+    }
+
+    public function switchTab(string $tab): void
+    {
+        if (in_array($tab, ['personal', 'security'], true)) {
+            $this->activeTab = $tab;
+        }
+    }
+
+    public function openRequestUpdate(): void
+    {
+        $this->error = null;
+        $this->requestForm = [
+            'field' => 'Legal Name',
+            'requested_value' => '',
+            'reason' => '',
+        ];
+        $this->showRequestUpdate = true;
+    }
+
+    public function closeRequestUpdate(): void
+    {
+        $this->showRequestUpdate = false;
+    }
+
+    public function submitRequestUpdate(): void
+    {
+        $this->error = null;
+
+        if (trim($this->requestForm['requested_value'] ?? '') === '') {
+            $this->error = 'Enter the updated details you need changed.';
+            return;
+        }
+
+        $res = Api::post('/employee/request-update', $this->requestForm);
+        if (! $res['ok']) {
+            $this->error = $res['message'] ?? 'Unable to submit update request.';
+            return;
+        }
+
+        $this->closeRequestUpdate();
+        $this->flash = $res['message'] ?? 'Update request sent to HR.';
     }
 
     public function load(): void
@@ -80,6 +131,11 @@ class Profile extends Component
 
         $this->flash = 'Photo updated.';
         $this->photo = null;
+
+        session()->flash('flash', 'Photo updated.');
+        $this->photo = null;
+        $this->redirect(route('portal.employee.profile'), navigate: true);
+        
         $this->load();
     }
 
