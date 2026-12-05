@@ -43,6 +43,15 @@ class Timesheet extends Component
     public $signedFile = null;
     public string $clientEmail = '';
 
+    public array $policy = [];
+    public ?array $overtimeAuth = null;
+    public array $overtimeHistory = [];
+
+    public bool $showRecall = false;
+
+    public bool $showOvertimeRequest = false;
+    public array $overtimeForm = [];
+
     public function mount(): void
     {
         // monthYear is always 'Y-m' so it binds to <input type="month">
@@ -63,8 +72,73 @@ class Timesheet extends Component
         $this->loadLeaveBalances();
         $this->loadLeaveDays();
         $this->loadTimesheet();
+        $this->loadOvertimeAndPolicy();
 
         $this->loading = false;
+    }
+
+    public function openRecall(): void
+    {
+        $this->error = null;
+        $this->showRecall = true;
+    }
+
+    public function closeRecall(): void
+    {
+        $this->showRecall = false;
+    }
+
+    public function confirmRecall(): void
+    {
+        $this->closeRecall();
+        $this->recallTimesheet();
+    }
+
+    public function openOvertimeRequest(): void
+    {
+        $this->error = null;
+        $this->overtimeForm = [
+            'requested_hours' => '4.00',
+            'project_id' => $this->projects[0]['id'] ?? '',
+            'reason' => '',
+        ];
+        $this->showOvertimeRequest = true;
+    }
+
+    public function closeOvertimeRequest(): void
+    {
+        $this->showOvertimeRequest = false;
+    }
+
+    public function submitOvertimeRequest(): void
+    {
+        $this->error = null;
+
+        $hours = (float) ($this->overtimeForm['requested_hours'] ?? 0);
+        if ($hours < 0.5) {
+            $this->error = 'Enter at least 0.5 overtime hours.';
+            return;
+        }
+        if (strlen(trim($this->overtimeForm['reason'] ?? '')) < 5) {
+            $this->error = 'Provide a short reason for your overtime request.';
+            return;
+        }
+
+        $response = Api::post('/timesheet/overtime/request', [
+            'month_year' => $this->monthStart()->format('Y-m-d'),
+            'requested_hours' => $hours,
+            'project_id' => $this->overtimeForm['project_id'] ?: null,
+            'reason' => $this->overtimeForm['reason'],
+        ]);
+
+        if (! $response['ok']) {
+            $this->failWith($response, 'Unable to submit overtime request.');
+            return;
+        }
+
+        $this->closeOvertimeRequest();
+        $this->loadOvertimeAndPolicy();
+        $this->flash = 'Overtime pre-approval request sent to your manager.';
     }
 
     protected function loadProjects(): void
@@ -197,12 +271,26 @@ class Timesheet extends Component
         $this->entries = $loaded;
     }
 
+    protected function loadOvertimeAndPolicy(): void
+    {
+        $response = Api::get('/timesheet/overtime/my', [
+            'month_year' => $this->monthStart()->format('Y-m-d'),
+        ]);
+
+        if ($response['ok']) {
+            $this->policy = $response['data']['policy'] ?? [];
+            $this->overtimeAuth = $response['data']['active_authorization'] ?? null;
+            $this->overtimeHistory = $response['data']['records'] ?? [];
+        }
+    }
+
     public function updatedMonthYear(): void
     {
         $this->monthYear = substr($this->monthYear, 0, 7);
         $this->error = null;
         $this->loadLeaveDays();
         $this->loadTimesheet();
+        $this->loadOvertimeAndPolicy();
     }
 
     public function updatedEntries($value, $key): void
@@ -218,9 +306,6 @@ class Timesheet extends Component
 
         if (! $valid) {
             $this->error = 'Dates must stay inside ' . $this->monthStart()->format('F Y') . '.';
-        } elseif (Carbon::parse($date)->isWeekend()) {
-            $this->error = 'Weekends are not working days.';
-            $valid = false;
         } elseif ($this->isLeaveDay($date)) {
             $this->error = Carbon::parse($date)->format('d M Y') . ' is a leave day and is recorded automatically.';
             $valid = false;
@@ -228,6 +313,12 @@ class Timesheet extends Component
 
         if (! $valid) {
             $this->entries[$index]['work_date'] = $this->nextWorkingDate($index) ?? '';
+            return;
+        }
+
+        // Weekends are overtime only: clear any regular hours
+        if (Carbon::parse($date)->isWeekend()) {
+            $this->entries[$index]['hours_worked'] = '0.00';
         }
     }
 
@@ -390,6 +481,7 @@ class Timesheet extends Component
             'task_description' => '',
             'hours_worked' => '8.00',
             'overtime_hours' => '0.00',
+            'is_wfh' => false,
         ], $overrides);
     }
 
@@ -544,10 +636,94 @@ class Timesheet extends Component
             'task_description' => $e['task_description'] ?? '',
             'hours_worked' => $this->hours($e['hours_worked']),
             'overtime_hours' => $this->hours($e['overtime_hours']),
+            'is_wfh' => (bool) ($e['is_wfh'] ?? false),
         ])->values()->all();
     }
 
-    /** Catch what the backend would reject, with messages that name the row. */
+    /** What the API would refuse for dates and daily totals, said before the round trip. */
+    protected function checkDaysLocally(): bool
+    {
+        $rules = app(TimesheetRulesService::class);
+        $limit = $rules->lastEntryDate($this->monthStart());
+
+        $cap = (float) ($this->policy['max_hours_per_day'] ?? 24);
+        $dailyRegular = (float) ($this->policy['daily_regular_hours'] ?? 8);
+        $requirePreApproval = (bool) ($this->policy['require_overtime_pre_approval'] ?? true);
+        $approvedOt = (float) ($this->preApprovedOvertime ?? 0);
+
+        $perDay = [];
+        $totalOvertime = 0.0;
+
+        foreach ($this->entries as $entry) {
+            $regular   = $this->hours($entry['hours_worked']);
+            $overtime  = $this->hours($entry['overtime_hours']);
+            $dayTotal  = $regular + $overtime;
+
+            if ($dayTotal <= 0) {
+                continue;
+            }
+
+            $date = $entry['work_date'];
+            $day  = Carbon::parse($date);
+
+            if ($day->copy()->startOfDay()->gt($limit)) {
+                $this->error = $day->format('d M Y') . ' is in the future. Log hours once the work is done.';
+                return false;
+            }
+
+            if (! isset($perDay[$date])) {
+                $perDay[$date] = [
+                    'total'    => 0.0,
+                    'regular'  => 0.0,
+                    'overtime' => 0.0,
+                    'weekend'  => $day->isWeekend(),
+                ];
+            }
+
+            $perDay[$date]['total']    += $dayTotal;
+            $perDay[$date]['regular']  += $regular;
+            $perDay[$date]['overtime'] += $overtime;
+            $totalOvertime             += $overtime;
+        }
+
+        foreach ($perDay as $date => $info) {
+            $label = Carbon::parse($date)->format('d M Y');
+
+            if ($info['total'] > $cap) {
+                $this->error = "{$label} has {$info['total']} hours across your rows. The most you can log in a day is {$cap}.";
+                return false;
+            }
+
+            if ($info['weekend'] && $info['regular'] > 0) {
+                $this->error = "{$label} is a weekend — log those hours as overtime, not regular.";
+                return false;
+            }
+
+            if (! $info['weekend'] && $info['regular'] > $dailyRegular) {
+                $this->error = "{$label}: regular hours cannot exceed {$dailyRegular} in a working day.";
+                return false;
+            }
+        }
+
+        if ($requirePreApproval && $totalOvertime > 0) {
+            if ($approvedOt <= 0) {
+                $this->error = 'You have overtime hours but no pre-approval for this month. Request manager pre-approval first.';
+                return false;
+            }
+
+            if ($totalOvertime > $approvedOt) {
+                $this->error = "This month has {$totalOvertime} overtime hours but only {$approvedOt} were pre-approved. Request more before saving.";
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * Catch what the backend would reject, with messages that name the row.
+     * Enforces per-row content rules: leave days, project, minimum hours.
+     */
     protected function validateLocally(): bool
     {
         if (! $this->checkDaysLocally()) {
@@ -555,8 +731,13 @@ class Timesheet extends Component
         }
 
         foreach ($this->entries as $entry) {
-            $total = $this->hours($entry['hours_worked']) + $this->hours($entry['overtime_hours']);
-            if ($total <= 0) continue;
+            $regular  = $this->hours($entry['hours_worked']);
+            $overtime = $this->hours($entry['overtime_hours']);
+            $total    = $regular + $overtime;
+
+            if ($total <= 0) {
+                continue;
+            }
 
             $label = Carbon::parse($entry['work_date'])->format('d M Y');
 
@@ -570,38 +751,8 @@ class Timesheet extends Component
                 return false;
             }
 
-            if ($this->hours($entry['hours_worked']) > 0 && $this->hours($entry['hours_worked']) < 0.5) {
+            if ($regular > 0 && $regular < 0.5) {
                 $this->error = "Hours on {$label} must be at least 0.5.";
-                return false;
-            }
-        }
-
-        return true;
-    }
-
-    /** What the API would refuse for dates and daily totals, said before the round trip. */
-    protected function checkDaysLocally(): bool
-    {
-        $rules = app(TimesheetRulesService::class);
-        $limit = $rules->lastEntryDate($this->monthStart());
-        $cap = $rules->config()['max_hours_per_day'];
-        $perDay = [];
-
-        foreach ($this->entries as $entry) {
-            $hours = $this->hours($entry['hours_worked']) + $this->hours($entry['overtime_hours']);
-            if ($hours <= 0) continue;
-
-            if (Carbon::parse($entry['work_date'])->startOfDay()->gt($limit)) {
-                $this->error = Carbon::parse($entry['work_date'])->format('d M Y') . ' is in the future. Log hours once the work is done.';
-                return false;
-            }
-
-            $perDay[$entry['work_date']] = ($perDay[$entry['work_date']] ?? 0) + $hours;
-        }
-
-        foreach ($perDay as $date => $hours) {
-            if ($hours > $cap) {
-                $this->error = Carbon::parse($date)->format('d M Y') . " has {$hours} hours across your rows. The most you can log in a day is {$cap}.";
                 return false;
             }
         }
@@ -964,24 +1115,26 @@ class Timesheet extends Component
         }
 
         // Sanity filter, never trust the model blindly
-        $projectIds = array_column($projectList, 'id');
+        $projectIds = array_map('intval', array_column($projectList, 'id'));
 
         $this->aiPreview = collect($entries)
-            ->filter(function ($e) use ($projectIds) {
-                $date = $e['work_date'] ?? null;
-                $pid = $e['project_id'] ?? null;
+            ->filter(function ($e) use ($projectIds, $workDays) {
+                $date = $e['work_date'] ?? $e['date'] ?? null;
+                $pid = isset($e['project_id']) ? (int) $e['project_id'] : null;
 
                 return $date
                     && in_array($date, $workDays, true)
+                    && $pid !== null
                     && in_array($pid, $projectIds, true);
             })
             ->map(fn ($e) => [
-                'work_date' => $e['work_date'],
-                'project_id' => $e['project_id'],
-                'task_description' => mb_substr((string) ($e['task_description'] ?? ''), 0, 200),
-                'hours_worked' => number_format((float) ($e['hours'] ?? 8), 2, '.', ''),
+                'work_date' => $e['work_date'] ?? $e['date'],
+                'project_id' => (int) $e['project_id'],
+                'task_description' => mb_substr((string) ($e['task_description'] ?? $e['description'] ?? ''), 0, 200),
+                'hours_worked' => number_format((float) ($e['hours'] ?? ($this->policy['daily_regular_hours'] ?? 8)), 2, '.', ''),
                 'overtime_hours' => '0.00',
                 'is_overtime' => false,
+                'is_wfh' => false,
                 'id' => null,
             ])
             ->values()
@@ -1024,6 +1177,89 @@ class Timesheet extends Component
         }
 
         return sprintf('%s%dh %02dm', $sign, $whole, $minutes);
+    }
+
+    public function getPreApprovedOvertimeProperty(): ?float
+    {
+        if (! $this->overtimeAuth) {
+            return null;
+        }
+        return (float) ($this->overtimeAuth['approved_hours'] ?? 0);
+    }
+
+    public function getCanLogOvertimeProperty(): bool
+    {
+        if (! ($this->policy['require_overtime_pre_approval'] ?? true)) {
+            return true;
+        }
+        return $this->preApprovedOvertime !== null && $this->preApprovedOvertime > 0;
+    }
+
+    public function getRegularCapProperty(): ?float
+    {
+        if ($this->overtimeAuth && isset($this->overtimeAuth['regular_hours_cap']) && $this->overtimeAuth['regular_hours_cap'] !== null) {
+            return (float) $this->overtimeAuth['regular_hours_cap'];
+        }
+        return null;
+    }
+
+    public function getWfhDaysProperty(): int
+    {
+        return collect($this->entries)
+            ->filter(fn ($e) => ! empty($e['is_wfh']) && ($this->hours($e['hours_worked']) + $this->hours($e['overtime_hours'])) > 0)
+            ->unique('work_date')
+            ->count();
+    }
+
+    public function isWeekendDate(?string $date): bool
+    {
+        return ! empty($date) && Carbon::parse($date)->isWeekend();
+    }
+
+    public function addWeekendRow(): void
+    {
+        if (! $this->guardEditable()) return;
+
+        if (! ($this->policy['allow_weekend_overtime'] ?? true)) {
+            $this->error = 'Weekend overtime is not enabled under your timesheet policy.';
+            return;
+        }
+
+        if (! $this->canLogOvertime) {
+            $this->error = 'Request manager overtime pre-approval first before adding weekend overtime.';
+            return;
+        }
+
+        $start = $this->monthStart();
+        $end = app(TimesheetRulesService::class)->lastEntryDate($this->monthStart(), null, auth()->user());
+        $used = collect($this->entries)->pluck('work_date')->all();
+
+        $chosen = null;
+        for ($d = $start->copy(); $d->lte($end); $d->addDay()) {
+            if ($d->isWeekend() && ! in_array($d->format('Y-m-d'), $used, true)) {
+                $chosen = $d->format('Y-m-d');
+                break;
+            }
+        }
+
+        if (! $chosen) {
+            for ($d = $start->copy(); $d->lte($end); $d->addDay()) {
+                if ($d->isWeekend()) {
+                    $chosen = $d->format('Y-m-d');
+                    break;
+                }
+            }
+        }
+
+        if (! $chosen) {
+            $this->error = 'No weekend dates available up to today in this month.';
+            return;
+        }
+
+        $this->entries[] = $this->blankEntry($chosen, [
+            'hours_worked' => '0.00',
+            'overtime_hours' => '2.00',
+        ]);
     }
 
     public function render()

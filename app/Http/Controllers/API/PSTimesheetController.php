@@ -60,6 +60,8 @@ class PSTimesheetController extends Controller
             'entries.*.project_id' => 'required|exists:projects,id',
             'entries.*.hours_worked' => 'required|numeric|min:0.5|max:24',
             'entries.*.task_description' => 'nullable|string|max:500',
+            'entries.*.is_wfh' => 'nullable|boolean',
+            'entries.*.is_overtime' => 'nullable|boolean',
             'notes' => 'nullable|string',
         ]);
 
@@ -151,9 +153,10 @@ class PSTimesheetController extends Controller
                 'work_date' => $entry['work_date'],
                 'project_id' => $entry['project_id'],
                 'hours_worked' => $entry['hours_worked'],
-                'is_overtime' => false,
+                'is_overtime' => (bool) ($entry['is_overtime'] ?? false),
                 'task_description' => $entry['task_description'] ?? null,
                 'is_billable' => true,
+                'is_wfh' => filter_var($entry['is_wfh'] ?? false, FILTER_VALIDATE_BOOLEAN),
             ]);
             $totalHours += $entry['hours_worked'];
         }
@@ -516,12 +519,15 @@ class PSTimesheetController extends Controller
                 continue;
             }
 
+            $isOvertime = filter_var($e['is_overtime'] ?? false, FILTER_VALIDATE_BOOLEAN);
+
             $out[] = [
                 'work_date' => $e['work_date'] ?? null,
                 'project_id' => ($e['project_id'] ?? '') === '' ? null : ($e['project_id'] ?? null),
                 'task_description' => $e['task_description'] ?? null,
                 'hours_worked' => $hours,
-                'is_overtime' => false,
+                'is_overtime' => $isOvertime,
+                'is_wfh' => filter_var($e['is_wfh'] ?? false, FILTER_VALIDATE_BOOLEAN),
             ];
         }
 
@@ -545,6 +551,8 @@ class PSTimesheetController extends Controller
             'entries.*.project_id' => 'required|exists:projects,id',
             'entries.*.hours_worked' => 'required|numeric|min:0.5|max:24',
             'entries.*.task_description' => 'nullable|string|max:500',
+            'entries.*.is_wfh' => 'nullable|boolean',
+            'entries.*.is_overtime' => 'nullable|boolean',
             'notes' => 'nullable|string|max:2000',
         ], [
             'entries.required' => 'Add at least one entry with hours.',
@@ -617,9 +625,10 @@ class PSTimesheetController extends Controller
                     'work_date' => $entry['work_date'],
                     'project_id' => $entry['project_id'],
                     'hours_worked' => $entry['hours_worked'],
-                    'is_overtime' => false,
+                    'is_overtime' => (bool) ($entry['is_overtime'] ?? false),
                     'task_description' => $entry['task_description'] ?? null,
                     'is_billable' => true,
+                    'is_wfh' => (bool) ($entry['is_wfh'] ?? false),
                 ]);
             }
 

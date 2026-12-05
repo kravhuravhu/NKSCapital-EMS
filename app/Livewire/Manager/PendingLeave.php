@@ -42,6 +42,8 @@ class PendingLeave extends Component
     public ?int $approveId = null;
     public string $approveComment = '';
 
+    public ?int $approveProofId = null;
+
     public function mount(): void
     {
         // initPage() fires from wire:init.
@@ -402,6 +404,28 @@ class PendingLeave extends Component
         $this->flash = 'Leave request approved. The employee has been notified and the days now show on their timesheet.';
         $this->closeView();
         $this->load();
+    }
+
+    public function openApproveProof(int $id): void
+    {
+        $this->error = null;
+        $this->approveProofId = $id;
+    }
+
+    public function closeApproveProof(): void
+    {
+        $this->approveProofId = null;
+    }
+
+    public function confirmApproveProof(): void
+    {
+        if (! $this->approveProofId) {
+            return;
+        }
+
+        $id = $this->approveProofId;
+        $this->closeApproveProof();
+        $this->approveProof($id);
     }
 
     public function render()

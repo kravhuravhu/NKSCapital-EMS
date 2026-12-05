@@ -60,6 +60,8 @@ use App\Livewire\Admin\SupportConsole;
 use App\Livewire\Admin\ImportEmployees;
 use App\Models\Meeting;
 use App\Services\MeetingService;
+use App\Livewire\Director\TimesheetConfigPage;
+use App\Livewire\Manager\OvertimeApprovals;
 
 Route::get('/', function () {
     return auth()->check()
@@ -136,6 +138,7 @@ Route::middleware(['auth', 'api.token', '2fa.enrolled'])->prefix('portal')->name
             Route::get('/meetings', Meetings::class)->name('meetings');
             Route::get('/team-reports', TeamReports::class)->name('team-reports');
             Route::get('/projects', ManagerProjects::class)->name('projects');
+            Route::get('/overtime-approvals', OvertimeApprovals::class)->name('overtime-approvals');
         });
 
     // director and operational manager share the same portal surface
@@ -149,6 +152,7 @@ Route::middleware(['auth', 'api.token', '2fa.enrolled'])->prefix('portal')->name
             Route::get('/company-reports', CompanyReports::class)->name('company-reports');
             Route::get('/override-approvals', OverrideApprovals::class)->name('override-approvals');
             Route::get('/leave-config', LeaveConfigPage::class)->name('leave-config');
+            Route::get('/timesheet-config', TimesheetConfigPage::class)->name('timesheet-config');
         });
 
     // admin

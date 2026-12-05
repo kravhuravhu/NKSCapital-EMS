@@ -11,25 +11,24 @@ use App\Models\User;
 use Carbon\Carbon;
 use Illuminate\Support\Collection;
 
-/**
- * Rules that keep a timesheet honest. All limits live in system_configs so they can be
- * changed without a deploy; the defaults below apply when a key is not set.
- *
- *   timesheet.max_hours_per_day            12     most hours across all rows for one day (BCEA ceiling)
- *   timesheet.allow_future_entries         false  hours on dates after today
- *   timesheet.submission_deadline_day      29     day of month a timesheet is due (capped at month end)
- *   timesheet.close_after_days             0      days after month end when the month locks (0 = never)
- */
 class TimesheetRulesService
 {
-    public function config(): array
+    public function config(?User $user = null): array
     {
+        if ($user) {
+            return app(TimesheetPolicyService::class)->forUser($user);
+        }
+
         $deadline = SystemConfig::get('timesheet.submission_deadline_day')
             ?? SystemConfig::get('timesheet.deadline_day', 29);
 
         return [
-            'max_hours_per_day' => (float) SystemConfig::get('timesheet.max_hours_per_day', 12),
+            'daily_regular_hours' => 8.0,
+            'max_hours_per_day' => (float) SystemConfig::get('timesheet.max_hours_per_day', 24),
             'allow_future_entries' => filter_var(SystemConfig::get('timesheet.allow_future_entries', false), FILTER_VALIDATE_BOOLEAN),
+            'allow_weekend_overtime' => true,
+            'allow_wfh' => true,
+            'require_overtime_pre_approval' => true,
             'deadline_day' => max(1, (int) $deadline),
             'close_after_days' => max(0, (int) SystemConfig::get('timesheet.close_after_days', 0)),
         ];
@@ -41,7 +40,6 @@ class TimesheetRulesService
             return true;
         }
 
-        // PS employees assigned to a client may log against that client's projects
         if ($user->employee_type === 'ps' && $user->client_id && (int) $project->client_id === (int) $user->client_id) {
             return true;
         }
@@ -54,12 +52,11 @@ class TimesheetRulesService
         });
     }
 
-    /** The latest date an entry may carry: today, unless future entries are allowed. */
-    public function lastEntryDate(Carbon $month, ?Carbon $today = null): Carbon
+    public function lastEntryDate(Carbon $month, ?Carbon $today = null, ?User $user = null): Carbon
     {
         $end = $month->copy()->endOfMonth()->startOfDay();
 
-        if ($this->config()['allow_future_entries']) {
+        if ($this->config($user)['allow_future_entries']) {
             return $end;
         }
 
@@ -67,14 +64,11 @@ class TimesheetRulesService
     }
 
     /**
-     * Everything wrong with these rows, as readable sentences. Empty means acceptable.
-     * Rows with no hours are ignored.
-     *
      * @return string[]
      */
     public function problems(User $user, array $entries, ?Carbon $today = null): array
     {
-        $cfg = $this->config();
+        $cfg = $this->config($user);
         $today = ($today ?? now())->copy()->startOfDay();
         $problems = [];
 
@@ -100,21 +94,74 @@ class TimesheetRulesService
 
         $problems = array_merge($problems, $this->projectProblems($user, $work));
 
-        $perDay = [];
+        $regularByDay = [];
+        $totalByDay = [];
+        $overtimeTotal = 0.0;
+        $month = Carbon::parse($work[0]['work_date'])->startOfMonth();
+
         foreach ($work as $e) {
-            $key = Carbon::parse($e['work_date'])->format('Y-m-d');
-            $perDay[$key] = ($perDay[$key] ?? 0) + (float) $e['hours_worked'];
-        }
+            $dateObj = Carbon::parse($e['work_date'])->startOfDay();
+            $key = $dateObj->format('Y-m-d');
+            $hours = (float) $e['hours_worked'];
+            $isOvertime = filter_var($e['is_overtime'] ?? false, FILTER_VALIDATE_BOOLEAN);
+            $isWfh = filter_var($e['is_wfh'] ?? false, FILTER_VALIDATE_BOOLEAN);
 
-        ksort($perDay);
+            if ($isWfh && ! $cfg['allow_wfh']) {
+                $msg = 'Work from home is not enabled under your timesheet policy.';
+                $problems[$msg] = $msg;
+            }
 
-        foreach ($perDay as $date => $hours) {
-            if ($hours > $cfg['max_hours_per_day']) {
-                $problems[] = Carbon::parse($date)->format('d M Y') . " has {$hours} hours across your rows. The most you can log in a day is {$cfg['max_hours_per_day']}.";
+            if ($dateObj->isWeekend()) {
+                if (! $isOvertime) {
+                    $msg = $dateObj->format('d M Y') . ' is a weekend. Log weekend hours in the Overtime column only.';
+                    $problems[$msg] = $msg;
+                } elseif (! $cfg['allow_weekend_overtime']) {
+                    $msg = $dateObj->format('d M Y') . ' is a weekend and weekend overtime is disabled.';
+                    $problems[$msg] = $msg;
+                }
+            }
+
+            $totalByDay[$key] = ($totalByDay[$key] ?? 0.0) + $hours;
+
+            if ($isOvertime) {
+                $overtimeTotal += $hours;
+            } else {
+                $regularByDay[$key] = ($regularByDay[$key] ?? 0.0) + $hours;
             }
         }
 
-        return $problems;
+        ksort($totalByDay);
+
+        foreach ($regularByDay as $date => $hours) {
+            if ($hours > $cfg['daily_regular_hours']) {
+                $problems[] = Carbon::parse($date)->format('d M Y')
+                    . " has {$hours} regular hours. Regular hours are capped at {$cfg['daily_regular_hours']} per day; log additional hours as Overtime.";
+            }
+        }
+
+        foreach ($totalByDay as $date => $hours) {
+            if ($hours > $cfg['max_hours_per_day']) {
+                $problems[] = Carbon::parse($date)->format('d M Y')
+                    . " has {$hours} hours across your rows. The most you can log in a day is {$cfg['max_hours_per_day']}.";
+            }
+        }
+
+        if ($overtimeTotal > 0) {
+            $policyService = app(TimesheetPolicyService::class);
+            $auth = $policyService->approvedAuthorization($user, $month);
+
+            if ($cfg['require_overtime_pre_approval']) {
+                if (! $auth || (float) $auth->approved_hours <= 0) {
+                    $problems[] = 'Overtime requires manager pre-approval before you can log overtime hours for ' . $month->format('F Y') . '.';
+                } elseif ($overtimeTotal > (float) $auth->approved_hours) {
+                    $problems[] = "Overtime hours ({$overtimeTotal}) exceed your pre-approved limit of {$auth->approved_hours} hours for " . $month->format('F Y') . '.';
+                }
+            } elseif ($auth && $auth->approved_hours !== null && $overtimeTotal > (float) $auth->approved_hours) {
+                $problems[] = "Overtime hours ({$overtimeTotal}) exceed your manager-capped limit of {$auth->approved_hours} hours for " . $month->format('F Y') . '.';
+            }
+        }
+
+        return array_values($problems);
     }
 
     private function projectProblems(User $user, array $work): array
@@ -133,7 +180,7 @@ class TimesheetRulesService
             $project = $projects[$e['project_id'] ?? null] ?? null;
 
             if (! $project) {
-                continue; // the exists rule reports unknown projects
+                continue;
             }
 
             $date = Carbon::parse($e['work_date'])->startOfDay();
@@ -158,19 +205,17 @@ class TimesheetRulesService
         return array_values($problems);
     }
 
-    /** End of the day the timesheet for this month is due. */
-    public function deadline(Carbon $month): Carbon
+    public function deadline(Carbon $month, ?User $user = null): Carbon
     {
         $start = $month->copy()->startOfMonth();
 
-        return $start->copy()->day(min($this->config()['deadline_day'], $start->daysInMonth))->endOfDay();
+        return $start->copy()->day(min($this->config($user)['deadline_day'], $start->daysInMonth))->endOfDay();
     }
 
-    /** @return array{0: bool, 1: int} [late, whole days late] */
-    public function lateness(Carbon $month, ?Carbon $at = null): array
+    public function lateness(Carbon $month, ?Carbon $at = null, ?User $user = null): array
     {
         $at = $at ?? now();
-        $deadline = $this->deadline($month);
+        $deadline = $this->deadline($month, $user);
 
         if ($at->lte($deadline)) {
             return [false, 0];
@@ -179,10 +224,9 @@ class TimesheetRulesService
         return [true, max(1, (int) $deadline->copy()->startOfDay()->diffInDays($at->copy()->startOfDay()))];
     }
 
-    /** Why the month can no longer be changed, or null while it is open. */
-    public function closedReason(Carbon $month, ?Carbon $now = null): ?string
+    public function closedReason(Carbon $month, ?Carbon $now = null, ?User $user = null): ?string
     {
-        $days = $this->config()['close_after_days'];
+        $days = $this->config($user)['close_after_days'];
 
         if ($days <= 0) {
             return null;
@@ -197,7 +241,6 @@ class TimesheetRulesService
         return null;
     }
 
-    /** Which reminder, if any, is due today for the month's deadline. */
     public function reminderStage(Carbon $today, Carbon $month): ?string
     {
         $days = (int) $today->copy()->startOfDay()->diffInDays($this->deadline($month)->startOfDay(), false);
@@ -212,7 +255,6 @@ class TimesheetRulesService
         };
     }
 
-    /** Active employees who worked that month and have not got a timesheet in the approval chain yet. */
     public function unsubmittedEmployees(Carbon $month): Collection
     {
         $first = $month->copy()->startOfMonth();

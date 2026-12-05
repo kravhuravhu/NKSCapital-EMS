@@ -47,6 +47,8 @@ class Leave extends Component
     public bool $showHalfDay = false;
     public array $halfDayForm = [];
 
+    public ?int $cancelLeaveId = null;
+
     public function mount(): void
     {
         $this->startDate = now()->addDay()->format('Y-m-d');
@@ -437,6 +439,28 @@ class Leave extends Component
         $this->flash = 'Half-day notice sent to your manager.';
         $this->closeHalfDay();
         $this->loadMyHalfDays();
+    }
+
+    public function openCancelModal(int $id): void
+    {
+        $this->error = null;
+        $this->cancelLeaveId = $id;
+    }
+
+    public function closeCancelModal(): void
+    {
+        $this->cancelLeaveId = null;
+    }
+
+    public function confirmCancelRequest(): void
+    {
+        if (! $this->cancelLeaveId) {
+            return;
+        }
+
+        $id = $this->cancelLeaveId;
+        $this->closeCancelModal();
+        $this->cancelRequest($id);
     }
 
     public function render()

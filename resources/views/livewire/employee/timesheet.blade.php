@@ -127,14 +127,15 @@
             <div class="ts-table-wrapper">
                 <table class="ts-table">
                     <colgroup>
-                        <col style="width: 10%">
-                        <col style="width: 5%">
-                        <col style="width: 16%">
-                        <col style="width: 26%">
-                        <col style="width: 10%">
-                        <col style="width: 11%">
-                        <col style="width: 10%">
-                        <col style="width: 12%">
+                        <col style="width: 8%">   {{-- Date --}}
+                        <col style="width: 5%">   {{-- Day --}}
+                        <col style="width: 14%">  {{-- Project --}}
+                        <col style="width: 20%">  {{-- Description --}}
+                        <col style="width: 8%">   {{-- WFH --}}
+                        <col style="width: 10%">  {{-- Hours --}}
+                        <col style="width: 10%">  {{-- Overtime --}}
+                        <col style="width: 10%">  {{-- Total --}}
+                        <col style="width: 15%">  {{-- Actions --}}
                     </colgroup>
                     <thead>
                         <tr>
@@ -142,6 +143,7 @@
                             <th>Day</th>
                             <th>Task / Project</th>
                             <th>Task Description</th>
+                            <th>Worked F. Home</th>
                             <th>Hours</th>
                             <th>Overtime</th>
                             <th>Total</th>
@@ -154,7 +156,7 @@
                                 <tr class="is-leave-row" wire:key="leave-{{ $row['date'] }}">
                                     <td class="ts-td-date">{{ \Carbon\Carbon::parse($row['date'])->format('d M Y') }}</td>
                                     <td class="ts-td-day">{{ \Carbon\Carbon::parse($row['date'])->format('D') }}</td>
-                                    <td colspan="4">
+                                    <td colspan="5">
                                         <span class="ts-leave-badge">
                                             <i class="fa-solid fa-umbrella-beach" aria-hidden="true"></i>
                                             {{ $row['info']['label'] ?? 'On leave' }}
@@ -167,7 +169,7 @@
                                 <tr class="is-holiday-row" wire:key="holiday-{{ $row['date'] }}">
                                     <td class="ts-td-date">{{ \Carbon\Carbon::parse($row['date'])->format('d M Y') }}</td>
                                     <td class="ts-td-day">{{ \Carbon\Carbon::parse($row['date'])->format('D') }}</td>
-                                    <td colspan="4">
+                                    <td colspan="5">
                                         <span class="ts-leave-badge">
                                             <i class="fa-solid fa-calendar-day" aria-hidden="true"></i>
                                             Public holiday: {{ $row['name'] }}
@@ -177,8 +179,12 @@
                                     <td></td>
                                 </tr>
                             @else
-                                @php $index = $row['index']; $entry = $entries[$index]; @endphp
-                                <tr wire:key="entry-{{ $index }}">
+                                @php
+                                    $index = $row['index'];
+                                    $entry = $entries[$index];
+                                    $isWeekend = $this->isWeekendDate($entry['work_date'] ?? null);
+                                @endphp
+                                <tr wire:key="entry-{{ $index }}" class="{{ $isWeekend ? 'is-weekend-row' : '' }}">
                                     <td class="ts-td-date">
                                         @if ($this->isEditable)
                                             <input type="date"
@@ -212,19 +218,40 @@
                                                placeholder="What did you work on?"
                                                @disabled(! $this->isEditable)>
                                     </td>
+                                    <td style="text-align: center;">
+                                        <input type="checkbox"
+                                               wire:model="entries.{{ $index }}.is_wfh"
+                                               class="ts-wfh-check"
+                                               title="Worked from home"
+                                               @disabled(! $this->isEditable || ! ($policy['allow_wfh'] ?? true))>
+                                    </td>
                                     <td>
-                                        <input type="text"
-                                               wire:model.live.debounce.400ms="entries.{{ $index }}.hours_worked"
-                                               class="ts-cell-input ts-cell-input--hours"
-                                               placeholder="0.00"
-                                               @disabled(! $this->isEditable)>
+                                        @if ($isWeekend)
+                                            <div class="ts-weekend-lock"
+                                                 title="Weekends are overtime only — enter your hours in the Overtime column.">
+                                                <input type="text"
+                                                       value="0.00"
+                                                       disabled
+                                                       class="ts-cell-input ts-cell-input--hours ts-cell-input--disabled"
+                                                       aria-label="Regular hours disabled on weekends">
+                                                <i class="fa-solid fa-circle-info ts-cell-info" aria-hidden="true"></i>
+                                            </div>
+                                        @else
+                                            <input type="text"
+                                                   wire:model.live.debounce.400ms="entries.{{ $index }}.hours_worked"
+                                                   class="ts-cell-input ts-cell-input--hours"
+                                                   placeholder="0.00"
+                                                   @disabled(! $this->isEditable)>
+                                        @endif
                                     </td>
                                     <td>
                                         <input type="text"
                                                wire:model.live.debounce.400ms="entries.{{ $index }}.overtime_hours"
-                                               class="ts-cell-input ts-cell-input--hours"
+                                               class="ts-cell-input ts-cell-input--hours {{ ! $this->canLogOvertime ? 'ts-cell-input--disabled' : '' }}"
                                                placeholder="0.00"
-                                               @disabled(! $this->isEditable)>
+                                               wire:click="openOvertimeRequest"
+                                               title="{{ ! $this->canLogOvertime ? 'Overtime requires manager pre-approval. Click Request Overtime below.' : 'Overtime hours' }}"
+                                               @disabled(! $this->isEditable || ! $this->canLogOvertime)>
                                     </td>
                                     <td class="ts-td-total">
                                         {{ self::formatHours((float) str_replace(',', '.', $entry['hours_worked']) + (float) str_replace(',', '.', $entry['overtime_hours'])) }}
@@ -251,7 +278,7 @@
                             @endif
                         @empty
                             <tr>
-                                <td colspan="8" class="ts-empty">
+                                <td colspan="9" class="ts-empty">
                                     <i class="fa-solid fa-circle-info"></i>
                                     No entries yet. Click <strong>Add Row</strong>, <strong>Fill working days</strong> or try <strong>Fill with AI</strong>.
                                 </td>
@@ -273,9 +300,19 @@
                         Fill working days
                     </button>
 
+                    <button type="button" wire:click="addWeekendRow" class="nks-btn nks-btn--outline nks-btn--sm">
+                        <i class="fa-solid fa-moon"></i>
+                        Add Weekend OT
+                    </button>
+
                     <button type="button" wire:click="openAiFill" class="nks-btn nks-btn--outline nks-btn--sm">
                         <i class="fa-solid fa-wand-magic-sparkles"></i>
                         Fill with AI
+                    </button>
+
+                    <button type="button" wire:click="openOvertimeRequest" class="nks-btn nks-btn--outline nks-btn--sm">
+                        <i class="fa-solid fa-paper-plane"></i>
+                        Request Overtime
                     </button>
                 @endif
 
@@ -384,10 +421,8 @@
                                 @endif
 
                                 @if (in_array($psStatus, ['draft', 'template_generated', 'external_pending'], true) && $psStatus !== 'draft')
-                                    <button type="button" wire:click="recallTimesheet"
-                                            wire:confirm="Recall this timesheet? The template and any signed copy are cleared."
-                                            class="nks-btn nks-btn--outline nks-btn--sm"
-                                            wire:loading.attr="disabled" wire:target="recallTimesheet">
+                                    <button type="button" wire:click="openRecall"
+                                            class="nks-btn nks-btn--outline nks-btn--sm">
                                         <i class="fa-solid fa-rotate-left"></i>
                                         Recall
                                     </button>
@@ -411,18 +446,80 @@
                                     Submit for Approval
                                 </button>
                             @elseif ($timesheet && in_array($timesheet['status'], ['pending_l1', 'pending_l2'], true))
-                                <button type="button" wire:click="recallTimesheet"
-                                        wire:confirm="Recall this timesheet? It returns to draft and the approver is no longer asked to review it."
-                                        class="nks-btn nks-btn--outline nks-btn--sm"
-                                        wire:loading.attr="disabled" wire:target="recallTimesheet">
-                                    <i class="fa-solid fa-rotate-left" wire:loading.remove wire:target="recallTimesheet"></i>
-                                    <span class="nks-btn-spinner" wire:loading wire:target="recallTimesheet"></span>
+                                <button type="button" wire:click="openRecall"
+                                        class="nks-btn nks-btn--outline nks-btn--sm">
+                                    <i class="fa-solid fa-rotate-left"></i>
                                     Recall
                                 </button>
                             @endif
                         @endif
                     </div>
                 </div>
+            </div>
+
+            <div class="ts-preapproval-card">
+                <div class="ts-preapproval-head">
+                    <i class="fa-solid fa-clock-rotate-left" aria-hidden="true"></i>
+                    <div>
+                        <strong>Overtime Pre-Approval &amp; Hour Caps</strong>
+                        <span>
+                            @if ($overtimeAuth)
+                                Pre-approved by
+                                <strong>{{ $overtimeAuth['approved_by']['first_name'] ?? 'Manager' }} {{ $overtimeAuth['approved_by']['last_name'] ?? '' }}</strong>
+                                @if (! empty($overtimeAuth['approved_at']))
+                                    on {{ \Carbon\Carbon::parse($overtimeAuth['approved_at'])->format('d M Y') }}
+                                @endif
+                            @elseif (collect($overtimeHistory)->contains('status', 'pending'))
+                                Overtime request is pending manager approval
+                            @elseif ($policy['require_overtime_pre_approval'] ?? true)
+                                Overtime is locked until pre-approved by your manager
+                            @else
+                                Pre-approval not required (monthly cap: {{ $policy['max_overtime_hours_monthly'] ?? 15 }}h)
+                            @endif
+                        </span>
+                    </div>
+                    @if ($this->isEditable)
+                        <button type="button" wire:click="openOvertimeRequest" class="nks-btn nks-btn--outline nks-btn--sm">
+                            <i class="fa-solid fa-paper-plane"></i>
+                            Request Overtime
+                        </button>
+                    @endif
+                </div>
+
+                <div class="ts-preapproval-meta">
+                    <div>
+                        <span>Pre-approved OT</span>
+                        <strong>{{ $this->preApprovedOvertime !== null ? self::formatHours($this->preApprovedOvertime) : '0h 00m' }}</strong>
+                    </div>
+                    <div>
+                        <span>OT Logged</span>
+                        <strong>{{ self::formatHours($this->overtimeHours) }}</strong>
+                    </div>
+                    <div>
+                        <span>OT Remaining</span>
+                        <strong>
+                            {{ $this->preApprovedOvertime !== null ? self::formatHours(max(0, $this->preApprovedOvertime - $this->overtimeHours)) : '0h 00m' }}
+                        </strong>
+                    </div>
+                    <div>
+                        <span>Daily Policy</span>
+                        <strong>{{ (float) ($policy['daily_regular_hours'] ?? 8) }}h reg / {{ (float) ($policy['max_hours_per_day'] ?? 24) }}h max</strong>
+                    </div>
+                    <div>
+                        <span>WFH Days</span>
+                        <strong>{{ $this->wfhDays }}</strong>
+                    </div>
+                    @if ($this->regularCap !== null)
+                        <div>
+                            <span>Manager Regular Cap</span>
+                            <strong>{{ self::formatHours($this->regularCap) }}</strong>
+                        </div>
+                    @endif
+                </div>
+
+                @if (! empty($overtimeAuth['manager_comment']))
+                    <p class="ts-preapproval-note">Manager note: {{ $overtimeAuth['manager_comment'] }}</p>
+                @endif
             </div>
 
             <div class="ts-notice">
@@ -438,7 +535,7 @@
         </div>
     @endif
 
-    {{-- History modal unchanged from previous version --}}
+    {{-- History modal --}}
     @if ($showHistory)
         <div class="nks-modal-backdrop" wire:click.self="closeHistory" @keydown.escape.window="$wire.closeHistory()">
             <div class="nks-modal nks-modal--md" role="dialog" aria-modal="true" x-trap>
@@ -493,7 +590,7 @@
         </div>
     @endif
 
-    {{-- Preview modal unchanged --}}
+    {{-- Preview modal — WFH column added --}}
     @if ($showPreview)
         <div class="nks-modal-backdrop" wire:click.self="closePreview" @keydown.escape.window="$wire.closePreview()">
             <div class="nks-modal nks-modal--lg" role="dialog" aria-modal="true" x-trap>
@@ -526,6 +623,7 @@
                                     <th>Day</th>
                                     <th>Project / Task</th>
                                     <th>Description</th>
+                                    <th>WFH</th>
                                     <th style="text-align: right;">Hours</th>
                                     <th style="text-align: right;">Overtime</th>
                                     <th style="text-align: right;">Total</th>
@@ -537,7 +635,7 @@
                                         <tr>
                                             <td>{{ \Carbon\Carbon::parse($row['date'])->format('d M Y') }}</td>
                                             <td>{{ \Carbon\Carbon::parse($row['date'])->format('D') }}</td>
-                                            <td colspan="2"><strong>{{ $row['info']['label'] ?? 'On leave' }}</strong></td>
+                                            <td colspan="3"><strong>{{ $row['info']['label'] ?? 'On leave' }}</strong></td>
                                             <td style="text-align: right;">&mdash;</td>
                                             <td style="text-align: right;">&mdash;</td>
                                             <td style="text-align: right;">&mdash;</td>
@@ -546,7 +644,7 @@
                                         <tr>
                                             <td>{{ \Carbon\Carbon::parse($row['date'])->format('d M Y') }}</td>
                                             <td>{{ \Carbon\Carbon::parse($row['date'])->format('D') }}</td>
-                                            <td colspan="2"><strong>Public holiday: {{ $row['name'] }}</strong></td>
+                                            <td colspan="3"><strong>Public holiday: {{ $row['name'] }}</strong></td>
                                             <td style="text-align: right;">&mdash;</td>
                                             <td style="text-align: right;">&mdash;</td>
                                             <td style="text-align: right;">&mdash;</td>
@@ -558,6 +656,7 @@
                                             <td>{{ \Carbon\Carbon::parse($entry['work_date'])->format('D') }}</td>
                                             <td>{{ $this->projectLabel($entry['project_id']) ?: '-' }}</td>
                                             <td>{{ $entry['task_description'] ?: '-' }}</td>
+                                            <td>{{ ! empty($entry['is_wfh']) ? 'Yes' : '—' }}</td>
                                             <td style="text-align: right;">{{ number_format((float) $entry['hours_worked'], 2) }}</td>
                                             <td style="text-align: right;">{{ number_format((float) $entry['overtime_hours'], 2) }}</td>
                                             <td style="text-align: right;">
@@ -569,7 +668,7 @@
                             </tbody>
                             <tfoot>
                                 <tr>
-                                    <td colspan="4" style="font-weight: 700;">Totals</td>
+                                    <td colspan="5" style="font-weight: 700;">Totals</td>
                                     <td style="text-align: right; font-weight: 700;">{{ number_format($this->regularHours, 2) }}</td>
                                     <td style="text-align: right; font-weight: 700;">{{ number_format($this->overtimeHours, 2) }}</td>
                                     <td style="text-align: right; font-weight: 700;">{{ number_format($this->totalHours, 2) }}</td>
@@ -596,7 +695,7 @@
         </div>
     @endif
 
-    {{-- AI Fill modal unchanged except button spinners --}}
+    {{-- AI Fill modal --}}
     @if ($showAiFill)
         <div class="nks-modal-backdrop" wire:click.self="closeAiFill" @keydown.escape.window="$wire.closeAiFill()">
             <div class="nks-modal nks-modal--lg" role="dialog" aria-modal="true" x-trap>
@@ -662,6 +761,88 @@
                             Apply {{ count($aiPreview) }} {{ \Illuminate\Support\Str::plural('entry', count($aiPreview)) }}
                         </button>
                     @endif
+                </footer>
+            </div>
+        </div>
+    @endif
+
+    {{-- Recall confirmation modal --}}
+    @if ($showRecall)
+        <div class="nks-modal-backdrop" wire:click.self="closeRecall" @keydown.escape.window="$wire.closeRecall()">
+            <div class="nks-modal nks-modal--sm" role="dialog" aria-modal="true" x-trap>
+                <header class="nks-modal-head">
+                    <h3>Recall timesheet?</h3>
+                    <button type="button" wire:click="closeRecall" class="nks-modal-close">
+                        <i class="fa-solid fa-xmark"></i>
+                    </button>
+                </header>
+                <div class="nks-modal-body">
+                    @if ($workflow === 'ps')
+                        <p style="font-size: 13px; line-height: 1.55;">
+                            Recalling this timesheet moves it back to <strong>Draft</strong> so you can edit it.
+                            Any generated client template and uploaded signed PDF will be cleared.
+                        </p>
+                    @else
+                        <p style="font-size: 13px; line-height: 1.55;">
+                            Recalling this timesheet moves it back to <strong>Draft</strong>.
+                            Your approver will no longer see it in their queue until you submit it again.
+                        </p>
+                    @endif
+                </div>
+                <footer class="nks-modal-foot">
+                    <button type="button" wire:click="closeRecall" class="nks-btn nks-btn--outline">Keep submitted</button>
+                    <button type="button" wire:click="confirmRecall" class="nks-btn nks-btn--primary"
+                            wire:loading.attr="disabled" wire:target="confirmRecall">
+                        <i class="fa-solid fa-rotate-left" wire:loading.remove wire:target="confirmRecall"></i>
+                        <span class="nks-btn-spinner" wire:loading wire:target="confirmRecall"></span>
+                        Yes, recall timesheet
+                    </button>
+                </footer>
+            </div>
+        </div>
+    @endif
+
+    {{-- Overtime request modal --}}
+    @if ($showOvertimeRequest)
+        <div class="nks-modal-backdrop" wire:click.self="closeOvertimeRequest" @keydown.escape.window="$wire.closeOvertimeRequest()">
+            <div class="nks-modal nks-modal--md" role="dialog" aria-modal="true" x-trap>
+                <header class="nks-modal-head">
+                    <h3>Request overtime pre-approval</h3>
+                    <button type="button" wire:click="closeOvertimeRequest" class="nks-modal-close">
+                        <i class="fa-solid fa-xmark"></i>
+                    </button>
+                </header>
+                <div class="nks-modal-body">
+                    <p style="font-size: 12px; color: var(--nks-muted); margin-bottom: 14px;">
+                        Overtime for {{ \Carbon\Carbon::parse($monthYear)->format('F Y') }} must be pre-approved by your manager before you can log overtime hours.
+                    </p>
+                    <div class="nks-field" style="margin-bottom: 14px;">
+                        <label class="nks-label">Requested overtime hours <span class="nks-required">*</span></label>
+                        <input type="number" step="0.5" min="0.5" max="200" wire:model="overtimeForm.requested_hours" class="nks-input">
+                    </div>
+                    <div class="nks-field" style="margin-bottom: 14px;">
+                        <label class="nks-label">Project (optional)</label>
+                        <select wire:model="overtimeForm.project_id" class="nks-select">
+                            <option value="">All assigned projects</option>
+                            @foreach ($projects as $p)
+                                <option value="{{ $p['id'] }}">{{ $p['name'] ?: $p['project_code'] }}</option>
+                            @endforeach
+                        </select>
+                    </div>
+                    <div class="nks-field">
+                        <label class="nks-label">Reason <span class="nks-required">*</span></label>
+                        <textarea wire:model="overtimeForm.reason" class="nks-textarea"
+                                  placeholder="Example: Weekend deployment support and evening production incident calls."></textarea>
+                    </div>
+                </div>
+                <footer class="nks-modal-foot">
+                    <button type="button" wire:click="closeOvertimeRequest" class="nks-btn nks-btn--outline">Cancel</button>
+                    <button type="button" wire:click="submitOvertimeRequest" class="nks-btn nks-btn--primary"
+                            wire:loading.attr="disabled" wire:target="submitOvertimeRequest">
+                        <i class="fa-solid fa-paper-plane" wire:loading.remove wire:target="submitOvertimeRequest"></i>
+                        <span class="nks-btn-spinner" wire:loading wire:target="submitOvertimeRequest"></span>
+                        Send request
+                    </button>
                 </footer>
             </div>
         </div>

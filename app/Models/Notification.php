@@ -69,6 +69,10 @@ class Notification extends Model
         'LEAVE_PROOF_APPROVED' => ['portal.employee.leave', 'View leave'],
         'PS_TIMESHEET_SENT' => ['portal.employee.timesheet', 'View timesheet'],
         'PAYROLL_READY' => ['portal.director.payroll-export', 'Open payroll export'],
+        'OVERTIME_REQUESTED' => ['portal.manager.overtime-approvals', 'Review overtime'],
+        'OVERTIME_APPROVED' => ['portal.employee.timesheet', 'Open timesheet'],
+        'OVERTIME_REJECTED' => ['portal.employee.timesheet', 'Open timesheet'],
+        'OVERTIME_REVOKED' => ['portal.employee.timesheet', 'Open timesheet'],
     ];
 
     /** Types that only make sense on the admin pages, shown only to people who can open them. */

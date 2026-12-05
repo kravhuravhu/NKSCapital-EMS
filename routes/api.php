@@ -40,6 +40,8 @@ use App\Http\Controllers\API\LeaveReasonsController;
 use App\Http\Controllers\API\SupportController;
 use App\Http\Controllers\API\OnboardingController;
 use App\Http\Controllers\API\EmployeeImportController;
+use App\Http\Controllers\API\OvertimeController;
+use App\Http\Controllers\API\TimesheetConfigController;
 
 Route::get('/user', function (Request $request) {
     return $request->user();
@@ -201,6 +203,22 @@ Route::prefix('v1')->middleware(['auth:sanctum'])->group(function () {
         Route::get('list', [PRTimesheetController::class, 'list']);
         Route::get('history', [PRTimesheetController::class, 'history']);
         Route::get('{id}', [PRTimesheetController::class, 'show']);
+    });
+
+    Route::prefix('timesheet/overtime')->group(function () {
+        Route::get('my', [OvertimeController::class, 'my']);
+        Route::post('request', [OvertimeController::class, 'requestOvertime']);
+        Route::post('cancel/{id}', [OvertimeController::class, 'cancel'])->whereNumber('id');
+        Route::get('team', [OvertimeController::class, 'team']);
+        Route::post('approve', [OvertimeController::class, 'approve']);
+        Route::post('reject', [OvertimeController::class, 'reject']);
+        Route::post('grant', [OvertimeController::class, 'grant']);
+        Route::post('revoke/{id}', [OvertimeController::class, 'revoke'])->whereNumber('id');
+    });
+
+    Route::prefix('admin/timesheet-config')->group(function () {
+        Route::get('', [TimesheetConfigController::class, 'index']);
+        Route::put('update', [TimesheetConfigController::class, 'update']);
     });
     
     // ========================================

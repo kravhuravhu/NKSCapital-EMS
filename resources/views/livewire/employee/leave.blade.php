@@ -277,9 +277,7 @@
                                             @endif
                                             @if ($this->canCancelRow($request))
                                                 <button type="button"
-                                                        wire:click="cancelRequest({{ $request['id'] }})"
-                                                        wire:confirm="Cancel this leave request?"
-                                                        wire:loading.attr="disabled" wire:target="cancelRequest"
+                                                        wire:click="openCancelModal({{ $request['id'] }})"
                                                         class="nks-btn nks-btn--outline nks-btn--sm">
                                                     <i class="fa-solid fa-ban"></i>
                                                     Cancel
@@ -380,6 +378,7 @@
             </div>
         </div>
     @endif
+
     @if ($proofForId)
         <div class="nks-modal-backdrop" wire:click.self="closeProof">
             <div class="nks-modal nks-modal--md">
@@ -403,6 +402,34 @@
                         <i class="fa-solid fa-cloud-arrow-up" wire:loading.remove wire:target="uploadProof"></i>
                         <span class="nks-btn-spinner" wire:loading wire:target="uploadProof"></span>
                         Upload
+                    </button>
+                </footer>
+            </div>
+        </div>
+    @endif
+    
+    @if ($cancelLeaveId)
+        <div class="nks-modal-backdrop" wire:click.self="closeCancelModal" @keydown.escape.window="$wire.closeCancelModal()">
+            <div class="nks-modal nks-modal--sm" role="dialog" aria-modal="true" x-trap>
+                <header class="nks-modal-head">
+                    <h3>Cancel leave request?</h3>
+                    <button type="button" wire:click="closeCancelModal" class="nks-modal-close">
+                        <i class="fa-solid fa-xmark"></i>
+                    </button>
+                </header>
+                <div class="nks-modal-body">
+                    <p style="font-size: 13px; line-height: 1.55;">
+                        This will cancel the leave request and return any deducted days to your balance.
+                        You cannot undo this.
+                    </p>
+                </div>
+                <footer class="nks-modal-foot">
+                    <button type="button" wire:click="closeCancelModal" class="nks-btn nks-btn--outline">Keep it</button>
+                    <button type="button" wire:click="confirmCancelRequest" class="nks-btn nks-btn--danger"
+                            wire:loading.attr="disabled" wire:target="confirmCancelRequest">
+                        <i class="fa-solid fa-ban" wire:loading.remove wire:target="confirmCancelRequest"></i>
+                        <span class="nks-btn-spinner" wire:loading wire:target="confirmCancelRequest"></span>
+                        Yes, cancel request
                     </button>
                 </footer>
             </div>
