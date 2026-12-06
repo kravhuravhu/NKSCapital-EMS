@@ -28,12 +28,10 @@
 // font awesome
 @import '@fortawesome/fontawesome-free/css/all.min.css';
 
-// global reusable style
-@import 'modal';
-
 // NKS layers
 @import 'base';
 @import 'shell';
+@import 'notif-dropdown';
 @import 'components';
 @import 'spinner';
 @import 'toast';
@@ -65,6 +63,9 @@
 
 // Recruiter
 @import 'recruiter';
+
+// global reusable style (after module layers so unified modal polish wins)
+@import 'modal';
 
 // Global layout system (spacing, rhythm, mobile shell)
 @import 'layout';

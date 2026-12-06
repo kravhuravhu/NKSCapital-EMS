@@ -518,12 +518,12 @@
                     <div>
                         <strong>Overtime &amp; Weekend / Holiday Pre-Approval</strong>
                         <span>
-                            <strong>{{ $this->arrangementLabel }}</strong>
+                            <strong>{{ $this->arrangementLabel }} </strong>
                             @if ($overtimeAuth)
-                                &middot; pre-approved by
-                                <strong>{{ $overtimeAuth['approved_by']['first_name'] ?? 'Manager' }} {{ $overtimeAuth['approved_by']['last_name'] ?? '' }}</strong>
+                                &middot; pre-approved by 
+                                <strong> {{ $overtimeAuth['approved_by']['first_name'] ?? 'Manager' }} {{ $overtimeAuth['approved_by']['last_name'] ?? '' }}</strong>
                                 @if (! empty($overtimeAuth['approved_at']))
-                                    on {{ \Carbon\Carbon::parse($overtimeAuth['approved_at'])->format('d M Y') }}
+                                    on  {{ \Carbon\Carbon::parse($overtimeAuth['approved_at'])->format('d M Y') }}
                                 @endif
                             @elseif (collect($overtimeHistory)->contains('status', 'pending'))
                                 &middot; pre-approval request is pending manager review

@@ -372,6 +372,7 @@
     padding: 10px 24px;
     background: var(--nks-surface);
     border-bottom: 1px solid var(--nks-border);
+    box-shadow: var(--nks-shadow-xs);
     transition: background-color 200ms ease, border-color 200ms ease;
 }
 
@@ -526,6 +527,7 @@
     box-shadow: var(--nks-shadow-lg);
     overflow: hidden;
     z-index: 60;
+    animation: nks-fade-in 140ms ease;
 }
 
 .nks-user-dropdown-head {

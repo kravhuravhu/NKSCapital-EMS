@@ -2,12 +2,15 @@
     background: var(--nks-surface);
     border-radius: var(--nks-radius);
     border: 1px solid var(--nks-border);
-    padding: 18px 20px;
+    padding: 20px 24px;
+    box-shadow: var(--nks-shadow-xs);
+    transition: border-color var(--nks-transition), box-shadow var(--nks-transition);
 
     .panel-title {
-        font-size: 14px;
+        font-size: 15px;
         font-weight: 700;
         color: var(--nks-ink);
+        letter-spacing: -0.01em;
         margin-bottom: 14px;
         display: flex;
         align-items: center;
@@ -17,9 +20,10 @@
     }
 
     h2 {
-        font-size: 14px;
+        font-size: 15px;
         font-weight: 700;
         color: var(--nks-ink);
+        letter-spacing: -0.01em;
         margin: 0 0 14px;
     }
 }
@@ -29,17 +33,19 @@
     align-items: center;
     justify-content: center;
     gap: 8px;
-    height: 34px;
+    height: 36px;
     padding: 0 14px;
     border-radius: var(--nks-radius-sm);
     font-size: 13px;
-    font-weight: 500;
+    font-weight: 600;
     border: 1px solid transparent;
     cursor: pointer;
-    transition: background var(--nks-transition), color var(--nks-transition), border-color var(--nks-transition), filter var(--nks-transition);
+    transition: background var(--nks-transition), color var(--nks-transition), border-color var(--nks-transition), filter var(--nks-transition), transform var(--nks-transition), box-shadow var(--nks-transition);
     white-space: nowrap;
 
     i { font-size: 12px; }
+
+    &:active:not(:disabled) { transform: translateY(1px); }
 
     &:disabled,
     &.is-busy {
@@ -52,6 +58,7 @@
         background: var(--nks-gold);
         color: #141B28;
         border-color: var(--nks-gold);
+        box-shadow: var(--nks-shadow-xs);
 
         &:hover:not(:disabled) { filter: brightness(0.95); }
     }
@@ -76,13 +83,14 @@
         background: var(--nks-danger);
         color: #FFFFFF;
         border-color: var(--nks-danger);
+        box-shadow: var(--nks-shadow-xs);
 
         &:hover:not(:disabled) { filter: brightness(0.95); }
     }
 
     &.nks-btn--sm {
-        height: 28px;
-        padding: 0 10px;
+        height: 30px;
+        padding: 0 11px;
         font-size: 12px;
     }
 
@@ -99,12 +107,14 @@
     display: inline-flex;
     align-items: center;
     gap: 4px;
-    height: 20px;
-    padding: 0 8px;
+    height: 22px;
+    padding: 0 9px;
     border-radius: var(--nks-radius-pill);
     font-size: 11px;
     font-weight: 600;
+    letter-spacing: 0.01em;
     line-height: 1;
+    white-space: nowrap;
 
     &--success { background: var(--nks-mint); color: #1F6B45; }
     &--gold    { background: var(--nks-gold-tint); color: var(--nks-gold-deep); }
@@ -119,6 +129,7 @@
     align-items: flex-start;
     gap: 12px;
     padding: 12px 16px;
+    margin: 20px 0;
     border-radius: var(--nks-radius);
     background: var(--nks-gold-tint);
     color: var(--nks-body);
@@ -144,20 +155,24 @@
 
 .nks-tabs {
     display: flex;
-    gap: 4px;
+    gap: 6px;
     border-bottom: 1px solid var(--nks-border);
     margin-bottom: 16px;
 }
 
 .nks-tab {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
     padding: 10px 14px;
     font-size: 13px;
-    font-weight: 500;
+    font-weight: 600;
     color: var(--nks-muted);
     background: transparent;
     border: 0;
     cursor: pointer;
     position: relative;
+    white-space: nowrap;
     transition: color var(--nks-transition);
 
     &:hover { color: var(--nks-ink); }
@@ -206,6 +221,10 @@
     transition: border-color var(--nks-transition), box-shadow var(--nks-transition);
 
     &::placeholder { color: var(--nks-muted); }
+
+    &:hover:not(:disabled):not(:focus) {
+        border-color: var(--nks-border-strong);
+    }
 
     &:focus {
         outline: none;
@@ -277,6 +296,7 @@
     background: var(--nks-surface);
     border-radius: var(--nks-radius);
     border: 1px solid var(--nks-border);
+    box-shadow: var(--nks-shadow-xs);
     overflow: hidden;
 }
 
@@ -287,25 +307,25 @@
 
     thead th {
         background: var(--nks-elevated);
-        color: var(--nks-body);
+        color: var(--nks-muted);
         font-size: 11px;
         font-weight: 700;
         text-transform: uppercase;
-        letter-spacing: 0.03em;
+        letter-spacing: 0.05em;
         text-align: left;
-        padding: 10px 14px;
+        padding: 11px 16px;
         border-bottom: 1px solid var(--nks-border);
         white-space: nowrap;
     }
 
     tbody td {
-        padding: 10px 14px;
+        padding: 12px 16px;
         border-bottom: 1px solid var(--nks-border);
         color: var(--nks-body);
         vertical-align: middle;
-
-        &:last-child { border-bottom: 0; }
     }
+
+    tbody tr:last-child td { border-bottom: 0; }
 
     tbody tr:hover td { background: var(--nks-elevated); }
 }
