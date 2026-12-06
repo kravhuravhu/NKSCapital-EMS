@@ -1068,13 +1068,15 @@
             display: block;
             font-size: 13px;
             color: var(--nks-ink);
+            margin: 0 5px;
         }
 
         span {
-            display: block;
+            display: inline-flex;
             font-size: 12px;
             color: var(--nks-muted);
             margin-top: 2px;
+            margin-right: 6px;
         }
     }
 }

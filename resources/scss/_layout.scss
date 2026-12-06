@@ -1,6 +1,6 @@
 // =============================================================
-// Layout system: one source of truth for page gutters, vertical
-// rhythm, panels, tables, modals and the mobile shell.
+// Layout & HRIS Polish: unified gutters, vertical rhythm, headers,
+// KPI strips, filters, cards, tables, modals and mobile shell.
 // Imported after the page-scoped files so it wins ties, and
 // before _responsive.
 // =============================================================
@@ -15,14 +15,13 @@ $nks-page-roots: '.nks-dashboard, .page-admin-assets, .page-admin-clients, .page
 // ---------- Content area ----------
 .nks-content {
     width: 100%;
-    max-width: 1680px;
-    margin-inline: auto;
-    padding: 24px $nks-gutter 48px;
+    max-width: 1440px;
+    padding: 28px $nks-gutter 48px;
 }
 
 // Topbar lines up with the content gutter
 .nks-topbar {
-    padding: 10px $nks-gutter;
+    padding: 12px $nks-gutter;
     gap: 16px;
 }
 
@@ -34,7 +33,7 @@ $nks-page-roots: '.nks-dashboard, .page-admin-assets, .page-admin-clients, .page
     flex-direction: column;
     gap: $nks-gap;
     width: 100%;
-    max-width: none; // some pages capped themselves at 1280px, others did not; .nks-content now caps all of them
+    max-width: none;
     margin-inline: 0;
     min-width: 0;
 
@@ -51,9 +50,63 @@ $nks-page-roots: '.nks-dashboard, .page-admin-assets, .page-admin-clients, .page
     > :empty { display: none; }
 }
 
+// Remove leftover inner 1280px caps so KPI strips & grids align edge-to-edge
+.nks-app .nks-dashboard-grid,
+.nks-app .page-dashboard .dash-stats,
+.nks-app .page-dashboard .dash-grid,
+.nks-app .page-leave .lv-layout,
+.nks-app .page-security .sc-layout,
+.nks-app .page-notifications .nf-layout,
+.nks-app .page-timesheets .ts-panel {
+    max-width: none;
+}
+
+// ---------- KPI & Stat strips ----------
+.nks-app .nks-kpi-grid,
+.nks-app .page-dashboard .dash-stats {
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    justify-content: stretch;
+}
+
+.nks-app .nks-kpi,
+.nks-app .page-dashboard .dash-stat,
+.nks-app .nks-card {
+    box-shadow: var(--nks-shadow-xs);
+    transition: border-color var(--nks-transition), box-shadow var(--nks-transition);
+}
+
+.nks-app .nks-kpi:hover,
+.nks-app .page-dashboard .dash-stat:hover {
+    box-shadow: var(--nks-shadow-sm);
+}
+
+$nks-stat-grids: '.aa-stats, .al-stats, .dl-stats, .px-stats, .cr-stats, .rp-stats, .qm-stats, .oa-stats, .rr-stats, .ac-stats, .ap-stats, .rq-stats, .as-stats, .dc-stats, .tsh-stats, .pl-page-stats, .ta-stats';
+$nks-stat-cards: '.aa-stat, .al-stat, .dl-stat, .px-stat, .cr-stat, .rp-stat, .qm-stat, .oa-stat, .rr-stat, .ac-stat, .ap-stat, .rq-stat, .as-stat, .dc-stat, .tsh-stat, .pl-page-stat, .ta-stat';
+
+.nks-content {
+    #{$nks-stat-grids} {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+        gap: 14px;
+        margin-bottom: 0;
+    }
+
+    #{$nks-stat-cards} {
+        border-radius: var(--nks-radius);
+        box-shadow: var(--nks-shadow-xs);
+        transition: border-color var(--nks-transition), box-shadow var(--nks-transition);
+        font-variant-numeric: tabular-nums;
+
+        &:hover {
+            border-color: var(--nks-border-strong);
+            box-shadow: var(--nks-shadow-sm);
+        }
+    }
+}
+
 // ---------- Panels ----------
 .panel {
-    padding: 20px 24px;
+    padding: 22px 24px;
     min-width: 0;
 
     > :last-child { margin-bottom: 0; }
@@ -61,7 +114,102 @@ $nks-page-roots: '.nks-dashboard, .page-admin-assets, .page-admin-clients, .page
 
 .page-toolbar {
     margin-bottom: 18px;
-    padding-bottom: 0;
+    padding-bottom: 16px;
+    border-bottom: 1px solid var(--nks-border);
+
+    h2 {
+        font-size: 16px;
+        font-weight: 700;
+        letter-spacing: -0.01em;
+    }
+}
+
+// ---------- Unified HR Section Headers ----------
+$nks-module-headers: '.em-header, .et-header, .rl-header, .ct-header, .aa-header, .qm-header, .br-header, .l1-header, .tt-header, .pl-header, .cal-header, .mt-header, .rp-header, .mp-header, .l2-header, .al-header, .dl-header, .cr-header, .ov-header, .lc-header, .cd-header, .iv-header, .of-header, .rr-header, .cv-header, .oa-header, .tc-header';
+$nks-module-header-icons: '.em-header-icon, .et-header-icon, .rl-header-icon, .ct-header-icon, .aa-header-icon, .qm-header-icon, .br-header-icon, .l1-header-icon, .tt-header-icon, .pl-header-icon, .cal-header-icon, .mt-header-icon, .rp-header-icon, .mp-header-icon, .l2-header-icon, .al-header-icon, .dl-header-icon, .cr-header-icon, .ov-header-icon, .lc-header-icon, .cd-header-icon, .iv-header-icon, .of-header-icon, .rr-header-icon, .cv-header-icon, .oa-header-icon, .tc-header-icon';
+
+.nks-content {
+    #{$nks-module-headers} {
+        padding-bottom: 16px;
+        border-bottom: 1px solid var(--nks-border);
+        margin-bottom: 18px;
+        gap: 14px;
+        flex-wrap: wrap;
+
+        h2 {
+            font-size: 16px;
+            font-weight: 700;
+            letter-spacing: -0.01em;
+            color: var(--nks-ink);
+        }
+
+        p {
+            font-size: 12px;
+            color: var(--nks-muted);
+            margin-top: 2px;
+        }
+    }
+
+    #{$nks-module-header-icons} {
+        width: 38px;
+        height: 38px;
+        border-radius: var(--nks-radius);
+        background: var(--nks-gold-tint);
+        color: var(--nks-gold-deep);
+        font-size: 16px;
+        display: grid;
+        place-items: center;
+        flex-shrink: 0;
+    }
+
+    .page-timesheets .ts-header,
+    .page-leave .lv-form-header {
+        border-bottom: 1px solid var(--nks-border);
+    }
+}
+
+// ---------- Unified Filter Bars ----------
+$nks-filter-bars: '.em-filters, .aa-filters, .ct-filters, .ac-filters, .ap-filters, .rq-filters, .cd-filters, .iv-filters, .of-filters, .al-filters, .cr-filters, .rp-filters, .rr-filters';
+
+.nks-content #{$nks-filter-bars} {
+    background: var(--nks-elevated);
+    border: 1px solid var(--nks-border);
+    border-radius: var(--nks-radius);
+    padding: 14px 18px;
+    margin-bottom: 18px;
+}
+
+// ---------- Unified Card Grids & Cards ----------
+$nks-card-grids: '.et-grid, .rl-grid, .mp-grid, .lc-grid, .tc-grid';
+$nks-cards: '.et-card, .rl-card, .mp-card, .lc-card, .tc-card, .pj-card, .as-card, .ap-card, .ta-card, .mt-card, .pl-card';
+
+.nks-content {
+    #{$nks-card-grids} {
+        grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+        gap: 16px;
+    }
+
+    #{$nks-cards} {
+        box-shadow: var(--nks-shadow-xs);
+        transition: border-color var(--nks-transition), box-shadow var(--nks-transition), transform var(--nks-transition);
+
+        &:hover {
+            border-color: var(--nks-border-strong);
+            box-shadow: var(--nks-shadow-sm);
+        }
+    }
+}
+
+// ---------- Detail grids inside View modals ----------
+$nks-detail-grids: '.em-detail-grid, .aa-detail-grid, .ct-detail-grid, .ac-detail-grid, .ap-detail-grid, .rq-detail-grid, .cd-detail-grid, .iv-detail-grid, .of-detail-grid, .al-detail-grid, .dl-detail-grid, .l1-detail-meta, .l2-detail-meta, .tt-detail-meta, .pl-detail-meta, .ov-detail-meta, .mt-view-meta, .mp-detail-meta, .tsh-detail-meta, .ta-detail-grid';
+
+.nks-app #{$nks-detail-grids} {
+    gap: 14px 18px;
+    padding: 14px 16px;
+    background: var(--nks-elevated);
+    border: 1px solid var(--nks-border);
+    border-radius: var(--nks-radius-sm);
+    margin-bottom: 4px;
 }
 
 // Two-column page layouts share one gap
@@ -76,19 +224,95 @@ $nks-page-roots: '.nks-dashboard, .page-admin-assets, .page-admin-clients, .page
     align-items: start;
 }
 
+// ---------- Specific module alignment & dark-mode fixes ----------
+.nks-content {
+    // Sticky system config header clears the topbar cleanly
+    .page-system-config .sc-header-strip {
+        top: calc(var(--nks-topbar-h) + 12px);
+        box-shadow: var(--nks-shadow-sm);
+    }
+
+    // Dark-mode safe weekend cells on team & interview calendars
+    .page-team-calendar .cal-day.is-weekend,
+    .page-interviews .iv-cal-day.is-weekend {
+        background: var(--nks-elevated);
+    }
+
+    // Keyboard & click accessibility on EmployeeManagement action dropdown
+    .page-employees .em-more:focus-within .em-more-menu {
+        display: flex;
+    }
+
+    .page-employees .em-more-menu {
+        box-shadow: var(--nks-shadow-lg);
+        border-radius: var(--nks-radius);
+        padding: 4px;
+    }
+
+    .page-employees .em-more-item {
+        border-radius: var(--nks-radius-sm);
+    }
+
+    // Prevent timesheet columns from crushing on 1024-1280px laptops
+    .page-timesheets .ts-table-wrapper {
+        overflow-x: auto;
+    }
+
+    .page-timesheets .ts-table {
+        min-width: 960px;
+    }
+
+    .page-timesheets .ts-preapproval-card {
+        border-left: 3px solid var(--nks-gold);
+        box-shadow: var(--nks-shadow-xs);
+    }
+
+    // Executive avatar ring on profile hero
+    .page-profile .pf-avatar {
+        border: 3px solid var(--nks-gold-soft);
+        box-shadow: var(--nks-shadow-sm);
+    }
+
+    // Pipeline Kanban column & card polish
+    .page-pipeline .pl-column {
+        border: 1px solid var(--nks-border);
+        box-shadow: var(--nks-shadow-xs);
+    }
+}
+
 // ---------- Tables ----------
 [class*='-table-wrapper'] {
     width: 100%;
     max-width: 100%;
     overflow-x: auto;
     -webkit-overflow-scrolling: touch;
+    border-radius: var(--nks-radius);
 }
 
 [class*='-table-wrapper'] table {
     width: 100%;
+    font-variant-numeric: tabular-nums;
 
-    th, td { padding: 12px 16px; vertical-align: middle; }
-    th { white-space: nowrap; }
+    thead th {
+        padding: 11px 16px;
+        font-size: 11px;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+        color: var(--nks-muted);
+        background: var(--nks-elevated);
+        border-bottom: 1px solid var(--nks-border);
+        white-space: nowrap;
+    }
+
+    tbody td {
+        padding: 13px 16px;
+        border-bottom: 1px solid var(--nks-border);
+        vertical-align: middle;
+    }
+
+    tbody tr:last-child td { border-bottom: 0; }
+    tbody tr:hover td { background: var(--nks-elevated); }
 }
 
 // ---------- Modals ----------
@@ -113,8 +337,10 @@ $nks-page-roots: '.nks-dashboard, .page-admin-assets, .page-admin-clients, .page
 }
 
 // ---------- Empty states ----------
-.nks-card-empty {
-    padding: 40px 20px;
+$nks-empty-states: '.nks-card-empty, .em-empty, .et-empty, .rl-empty, .ct-empty, .aa-empty, .qm-empty, .br-empty, .l1-empty, .tt-empty, .pl-empty, .mt-empty, .rp-empty, .mp-empty, .al-empty, .dl-empty, .px-empty, .ov-empty, .lc-empty, .cd-empty, .iv-empty, .of-empty, .cv-empty, .oa-empty, .tc-empty';
+
+.nks-content #{$nks-empty-states} {
+    padding: 48px 24px;
 }
 
 // ---------- Sidebar: employee categories ----------
@@ -166,62 +392,4 @@ $nks-page-roots: '.nks-dashboard, .page-admin-assets, .page-admin-clients, .page
     backdrop-filter: blur(2px);
 
     &.is-open { display: block; }
-}
-
-// ---------- Tablet and phone shell ----------
-@media (max-width: 1023px) {
-    .nks-hamburger { display: inline-flex; flex-shrink: 0; }
-
-    .nks-sidebar {
-        position: fixed;
-        top: 0;
-        bottom: 0;
-        left: 0;
-        height: 100dvh;
-        --side-w: min(86vw, 288px);
-        transform: translateX(-102%);
-        transition: transform 220ms cubic-bezier(0.4, 0, 0.2, 1);
-        z-index: 40;
-        box-shadow: none;
-
-        &.is-mobile-open {
-            transform: translateX(0);
-            box-shadow: 8px 0 32px rgba(0, 0, 0, 0.3);
-        }
-    }
-
-    .nks-content { padding: 20px $nks-gutter-md 40px; }
-
-    .nks-topbar {
-        padding: 10px $nks-gutter-md;
-        gap: 12px;
-    }
-
-    .nks-topbar-breadcrumb { display: none; }
-    .nks-topbar-search { max-width: none; }
-    .nks-user-menu .nks-user-info,
-    .nks-user-menu > i { display: none; }
-    .nks-user-menu { padding: 2px; }
-}
-
-@media (max-width: 767px) {
-    .nks-content { padding: 16px $nks-gutter-sm 32px; }
-
-    .nks-topbar { padding: 8px $nks-gutter-sm; gap: 8px; }
-    .nks-topbar-search { display: none; }
-    .nks-topbar-heading { flex: 1; }
-    .nks-topbar-heading h1 { font-size: 15px; }
-
-    #{$nks-page-roots} { gap: 16px; }
-
-    .panel { padding: 16px; }
-
-    .nks-modal-head,
-    .nks-modal-body,
-    .nks-modal-foot {
-        padding-left: 16px;
-        padding-right: 16px;
-    }
-
-    .nks-modal-foot > .nks-btn { flex: 1 1 auto; }
 }

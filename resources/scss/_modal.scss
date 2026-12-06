@@ -1,9 +1,32 @@
-.nks-modal-backdrop {
+$nks-modal-prefixes: nks, em, et, rl, ct, aa, sc, qm, br, l1, tt, pl, cal, mt, l2, ov, dl, px, lc, cd, iv, of, cv;
+
+$nks-backdrops: ();
+$nks-modals: ();
+$nks-modals-lg: ();
+$nks-modal-heads: ();
+$nks-modal-subs: ();
+$nks-modal-closes: ();
+$nks-modal-bodies: ();
+$nks-modal-foots: ();
+
+@each $p in $nks-modal-prefixes {
+    $scope: if($p == nks, '', '.nks-app ');
+    $nks-backdrops: append($nks-backdrops, unquote("#{$scope}.#{$p}-modal-backdrop"), comma);
+    $nks-modals: append($nks-modals, unquote("#{$scope}.#{$p}-modal"), comma);
+    $nks-modals-lg: append($nks-modals-lg, unquote("#{$scope}.#{$p}-modal--lg"), comma);
+    $nks-modal-heads: append($nks-modal-heads, unquote("#{$scope}.#{$p}-modal-head"), comma);
+    $nks-modal-subs: append($nks-modal-subs, unquote("#{$scope}.#{$p}-modal-sub"), comma);
+    $nks-modal-closes: append($nks-modal-closes, unquote("#{$scope}.#{$p}-modal-close"), comma);
+    $nks-modal-bodies: append($nks-modal-bodies, unquote("#{$scope}.#{$p}-modal-body"), comma);
+    $nks-modal-foots: append($nks-modal-foots, unquote("#{$scope}.#{$p}-modal-foot"), comma);
+}
+
+#{$nks-backdrops} {
     position: fixed;
     inset: 0;
-    background: rgba(11, 18, 32, 0.5);
-    backdrop-filter: blur(2px);
-    z-index: 100;
+    background: rgba(11, 18, 32, 0.52);
+    backdrop-filter: blur(4px);
+    z-index: 220;
     display: flex;
     align-items: center;
     justify-content: center;
@@ -11,13 +34,15 @@
     animation: nks-fade-in 150ms ease;
 }
 
-.nks-modal {
+#{$nks-modals} {
     background: var(--nks-surface);
     border-radius: var(--nks-radius-lg);
     border: 1px solid var(--nks-border);
+    border-top: 3px solid var(--nks-gold);
     box-shadow: var(--nks-shadow-lg);
     width: 100%;
-    max-height: 92vh;
+    max-width: 540px;
+    max-height: 90vh;
     display: flex;
     flex-direction: column;
     overflow: hidden;
@@ -25,41 +50,53 @@
 
     &--sm { max-width: 420px; }
     &--md { max-width: 560px; }
-    &--lg { max-width: 760px; }
+    &--lg { max-width: 800px; }
     &--xl { max-width: 960px; }
 }
 
-.nks-modal-head {
+#{$nks-modals-lg} {
+    max-width: 800px;
+}
+
+#{$nks-modal-heads} {
+    flex-shrink: 0;
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 12px;
+    gap: 16px;
     padding: 18px 24px;
     border-bottom: 1px solid var(--nks-border);
+    background: var(--nks-surface);
 
     h3 {
-        font-size: 15px;
+        font-size: 16px;
         font-weight: 700;
         color: var(--nks-ink);
+        letter-spacing: -0.01em;
         margin: 0;
     }
 }
 
-.nks-modal-sub {
+#{$nks-modal-subs} {
     display: block;
-    font-size: 11px;
+    font-size: 12px;
     color: var(--nks-muted);
-    margin-top: 2px;
+    margin-top: 3px;
 }
 
-.nks-modal-close {
+#{$nks-modal-closes} {
+    width: 32px;
+    height: 32px;
+    display: inline-grid;
+    place-items: center;
+    flex-shrink: 0;
     background: transparent;
     border: 0;
     color: var(--nks-muted);
     cursor: pointer;
-    font-size: 16px;
-    padding: 4px;
-    border-radius: var(--nks-radius-sm);
+    font-size: 15px;
+    padding: 0;
+    border-radius: 50%;
     transition: background var(--nks-transition), color var(--nks-transition);
 
     &:hover {
@@ -68,17 +105,32 @@
     }
 }
 
-.nks-modal-body {
-    flex: 1;
+#{$nks-modal-bodies} {
+    flex: 1 1 auto;
     overflow-y: auto;
-    padding: 20px 24px;
+    padding: 22px 24px;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
 }
 
-.nks-modal-foot {
+// Align confirmation password fields placed outside modal-body
+.nks-app .rl-modal > .nks-field,
+.nks-app .lc-modal > .nks-field,
+.nks-app .px-modal > .nks-field {
+    padding: 0 24px 18px;
+    margin-top: 0 !important;
+    flex-shrink: 0;
+}
+
+#{$nks-modal-foots} {
+    flex-shrink: 0;
     display: flex;
     justify-content: flex-end;
+    align-items: center;
+    flex-wrap: wrap;
     gap: 10px;
-    padding: 16px 24px;
+    padding: 14px 24px;
     border-top: 1px solid var(--nks-border);
     background: var(--nks-elevated);
 }
@@ -94,13 +146,8 @@
 }
 
 @media print {
-    .nks-modal-backdrop { position: static; background: white; padding: 0; }
-    .nks-modal { box-shadow: none; border: 0; max-height: none; }
-    .nks-modal-head .nks-modal-close,
-    .nks-modal-foot { display: none; }
-}
-
-@media (max-width: 640px) {
-    .nks-modal-backdrop { padding: 0; align-items: flex-end; }
-    .nks-modal { border-radius: var(--nks-radius-lg) var(--nks-radius-lg) 0 0; max-height: 92vh; }
+    #{$nks-backdrops} { position: static; background: white; padding: 0; backdrop-filter: none; }
+    #{$nks-modals} { box-shadow: none; border: 0; max-height: none; }
+    #{$nks-modal-closes},
+    #{$nks-modal-foots} { display: none; }
 }

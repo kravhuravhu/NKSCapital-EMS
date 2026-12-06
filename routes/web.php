@@ -119,6 +119,12 @@ Route::middleware(['auth', 'api.token', '2fa.enrolled'])->prefix('portal')->name
         Route::get('/half-day-notices', HalfDayNotices::class)->name('half-day-notices');
     });
 
+    // Delegation: the nav (config/portal-nav.php) and the API both include managers,
+    // so the page must too. Kept under the director URL so existing links keep working.
+    Route::middleware('role:manager,director,operational_manager,admin,super_admin')
+        ->get('/director/delegation', Delegations::class)
+        ->name('director.delegation');
+
     // employee
     Route::middleware('role:employee,recruiter,manager,director,operational_manager,admin,super_admin')
         ->prefix('employee')->name('employee.')->group(function () {
@@ -155,7 +161,6 @@ Route::middleware(['auth', 'api.token', '2fa.enrolled'])->prefix('portal')->name
             Route::get('/dashboard', DirectorDashboard::class)->name('dashboard');
             Route::get('/pending-l2', PendingL2::class)->name('pending-l2');
             Route::get('/audit-log', AuditLog::class)->name('audit-log');
-            Route::get('/delegation', Delegations::class)->name('delegation');
             Route::get('/payroll-export', PayrollExport::class)->name('payroll-export');
             Route::get('/company-reports', CompanyReports::class)->name('company-reports');
             Route::get('/override-approvals', OverrideApprovals::class)->name('override-approvals');

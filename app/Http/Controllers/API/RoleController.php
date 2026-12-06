@@ -11,9 +11,45 @@ use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Facades\Hash;
 use App\Services\AuditService;
 use Illuminate\Support\Facades\Auth;
+use App\Support\Access;
+use App\Support\RoleCheck;
 
 class RoleController extends Controller
 {
+    /** The seven built-in roles. The application's route and controller checks are written against these names. */
+    private const SYSTEM_ROLES = ['super_admin', 'admin', 'director', 'operational_manager', 'manager', 'recruiter', 'employee'];
+
+    /** Values users.role (enum) can hold. */
+    private const COLUMN_ROLES = ['employee', 'manager', 'director', 'operational_manager', 'recruiter', 'admin', 'super_admin'];
+
+    /**
+     * Same rule EmployeeController applies: only a super admin may grant or take away
+     * super_admin / admin, and nobody changes their own roles.
+     */
+    private function denyRoleChange(User $target, string $role): ?\Illuminate\Http\JsonResponse
+    {
+        $actor = Auth::user();
+
+        if ($target->id === $actor->id) {
+            return response()->json(['status' => 'error', 'message' => 'You cannot change your own roles.'], 403);
+        }
+
+        if (! Access::canGrantRole($actor, $role)
+            || (RoleCheck::has($target, Access::PRIVILEGED_ROLES) && ! RoleCheck::has($actor, ['super_admin']))) {
+            AuditService::logWarning('ROLE_CHANGE_FORBIDDEN', 'users', $target->id, [
+                'actor_id' => $actor->id,
+                'role' => $role,
+            ]);
+
+            return response()->json([
+                'status' => 'error',
+                'message' => 'Only a super admin can change the admin or super admin roles.',
+            ], 403);
+        }
+
+        return null;
+    }
+
     /**
      * POST /api/v1/admin/roles/create
      */
@@ -64,6 +100,13 @@ class RoleController extends Controller
     {
         $role = Role::findOrFail($id);
 
+        if (in_array($role->name, self::SYSTEM_ROLES, true)) {
+            return response()->json([
+                'status' => 'error',
+                'message' => 'System roles cannot be renamed.',
+            ], 400);
+        }
+
         $validator = Validator::make($request->all(), [
             'name' => 'required|string|unique:roles,name,' . $id,
             'guard_name' => 'nullable|string|in:web,api',
@@ -97,7 +140,7 @@ class RoleController extends Controller
         $role = Role::findOrFail($id);
 
         // Prevent deleting critical roles
-        if (in_array($role->name, ['super_admin', 'admin', 'employee'])) {
+        if (in_array($role->name, self::SYSTEM_ROLES, true)) {
             return response()->json([
                 'status' => 'error',
                 'message' => 'Cannot delete system role'
@@ -131,9 +174,13 @@ class RoleController extends Controller
             ], 422);
         }
 
+        if ($denied = $this->denyRoleChange($user, $request->role)) {
+            return $denied;
+        }
+
         $user->assignRole($request->role);
 
-        if (in_array($request->role, ['employee', 'manager', 'director', 'admin', 'recruiter', 'operational_manager'], true)) {
+        if (in_array($request->role, self::COLUMN_ROLES, true)) {
             $user->role = $request->role;
             $user->save();
         }
@@ -168,13 +215,22 @@ class RoleController extends Controller
             ], 422);
         }
 
+        if ($denied = $this->denyRoleChange($user, $request->role)) {
+            return $denied;
+        }
+
+        if ($request->role === 'super_admin' && $user->hasRole('super_admin')
+            && User::role('super_admin')->where('is_active', true)->where('id', '!=', $user->id)->count() === 0) {
+            return response()->json(['status' => 'error', 'message' => 'This is the only super admin. Appoint another first.'], 422);
+        }
+
         $user->removeRole($request->role);
 
         $remaining = $user->getRoleNames()->toArray();
 
         if ($user->role === $request->role) {
             $candidate = in_array('employee', $remaining, true) ? 'employee' : ($remaining[0] ?? 'employee');
-            if (!in_array($candidate, ['employee', 'manager', 'director', 'admin', 'recruiter', 'operational_manager'], true)) {
+            if (!in_array($candidate, self::COLUMN_ROLES, true)) {
                 $candidate = 'employee';
             }
             $user->role = $candidate;
@@ -233,6 +289,13 @@ class RoleController extends Controller
                 'actor_id' => Auth::id(),
             ]);
             return response()->json(['status' => 'error', 'message' => 'Password is incorrect'], 422);
+        }
+
+        if (in_array($request->role, Access::PRIVILEGED_ROLES, true) && ! RoleCheck::has(Auth::user(), ['super_admin'])) {
+            return response()->json([
+                'status' => 'error',
+                'message' => 'Only a super admin can change the permissions of the admin roles.',
+            ], 403);
         }
 
         $role = Role::findByName($request->role);

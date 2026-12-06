@@ -50,7 +50,32 @@ class TimesheetConfigPage extends Component
             return;
         }
 
-        $this->configs = $res['data'] ?? [];
+        $this->configs = collect($res['data'] ?? [])
+            ->map(function ($cfg) {
+                return array_merge([
+                    'id' => null,
+                    'scope_key' => '',
+                    'client_id' => null,
+                    'employee_type' => 'all',
+                    'service_type' => 'all',
+                    'timesheet_arrangement' => 'permanent',
+                    'label' => 'Unnamed Policy',
+                    'fixed_monthly_hours' => null,
+                    'daily_regular_hours' => 8.00,
+                    'max_hours_per_day' => 24.00,
+                    'max_overtime_hours_monthly' => 15.00,
+                    'require_overtime_pre_approval' => true,
+                    'require_weekend_holiday_pre_approval' => true,
+                    'allow_wfh' => true,
+                    'allow_future_entries' => false,
+                    'submission_deadline_day' => 29,
+                    'close_after_days' => 0,
+                    'description' => null,
+                ], (array) $cfg);
+            })
+            ->values()
+            ->all();
+
         $this->loading = false;
     }
 

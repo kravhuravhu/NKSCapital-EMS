@@ -50,10 +50,10 @@
                             <div>
                                 <dt>Monthly Baseline</dt>
                                 <dd>
-                                    @if ($arr === 'general_contractor' || $cfg['fixed_monthly_hours'] === null)
+                                    @if ($arr === 'general_contractor' || ($cfg['fixed_monthly_hours'] ?? null) === null)
                                         Actual hours
                                     @else
-                                        {{ number_format((float) $cfg['fixed_monthly_hours'], 0) }}h fixed
+                                        {{ number_format((float) ($cfg['fixed_monthly_hours'] ?? 0), 0) }}h fixed
                                     @endif
                                 </dd>
                             </div>
