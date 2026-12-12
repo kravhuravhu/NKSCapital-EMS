@@ -80,7 +80,7 @@ jobs:
           MYSQL_PWD: root
         run: |
           echo "Importing database structure..."
-          mysql -h 127.0.0.1 -u root -D laravel_test < tests/database/structure.sql
+          mysql -h 127.0.0.1 -u root -D laravel_test < tests/database/schema.sql
           if [ $? -eq 0 ]; then
             echo "✅ Database structure imported successfully"
           else
