@@ -9,6 +9,7 @@ use Livewire\Component;
 use Livewire\WithFileUploads;
 use App\Livewire\Concerns\HasFlashMessages;
 use Illuminate\Support\Str;
+use Illuminate\Support\Facades\Validator;
 
 class Leave extends Component
 {
@@ -121,9 +122,6 @@ class Leave extends Component
 
     public function updatedStartDate(): void
     {
-        if (Carbon::parse($this->endDate)->lt(Carbon::parse($this->startDate))) {
-            $this->endDate = $this->startDate;
-        }
         $this->checkConflicts();
     }
 
@@ -134,9 +132,10 @@ class Leave extends Component
 
     protected function checkConflicts(): void
     {
-        if (! $this->startDate || ! $this->endDate) {
-            $this->conflicts = [];
-            $this->selfConflicts = [];
+        $this->conflicts = [];
+        $this->selfConflicts = [];
+
+        if ($this->dateRangeError !== null) {
             return;
         }
 
@@ -156,14 +155,36 @@ class Leave extends Component
         return (bool) ($selected['is_other'] ?? false);
     }
 
+    public function getDateRangeErrorProperty(): ?string
+    {
+        $validator = Validator::make([
+            'start_date' => $this->startDate,
+            'end_date' => $this->endDate,
+        ], [
+            'start_date' => 'required|date_format:Y-m-d',
+            'end_date' => 'required|date_format:Y-m-d',
+        ], [
+            'start_date.required' => 'Choose a start date.',
+            'end_date.required' => 'Choose an end date.',
+            'start_date.date_format' => 'Choose a valid start date.',
+            'end_date.date_format' => 'Choose a valid end date.',
+        ]);
+
+        if ($validator->fails()) {
+            return $validator->errors()->first();
+        }
+
+        return $this->endDate < $this->startDate
+            ? 'The end date must be on or after the start date.'
+            : null;
+    }
+
     public function getDaysTakenProperty(): float
     {
-        if (! $this->startDate || ! $this->endDate) return 0;
+        if ($this->dateRangeError !== null) return 0;
 
         $start = Carbon::parse($this->startDate);
         $end = Carbon::parse($this->endDate);
-
-        if ($end->lt($start)) return 0;
 
         // No weekends, no public holidays
         return (float) app(WorkingDayService::class)->workingDaysBetween($start, $end);
@@ -172,12 +193,12 @@ class Leave extends Component
     /** Public holidays inside the chosen dates, shown so the day count is no surprise. */
     public function getHolidaysInRangeProperty(): array
     {
-        if (! $this->startDate || ! $this->endDate) return [];
+        if ($this->dateRangeError !== null) return [];
 
         $start = Carbon::parse($this->startDate);
         $end = Carbon::parse($this->endDate);
 
-        return $end->lt($start) ? [] : app(WorkingDayService::class)->weekdayHolidaysBetween($start, $end);
+        return app(WorkingDayService::class)->weekdayHolidaysBetween($start, $end);
     }
 
     public function getLeaveTypesProperty(): array
@@ -268,6 +289,11 @@ class Leave extends Component
     {
         $this->error = null;
         $this->flash = null;
+
+        if (($dateError = $this->dateRangeError) !== null) {
+            $this->error = $dateError;
+            return;
+        }
 
         if (empty($this->reasonOption)) {
             $this->error = 'Select a reason for leave.';

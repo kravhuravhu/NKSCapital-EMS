@@ -19,7 +19,7 @@ class HalfDayNotice extends Model
     ];
 
     protected $casts = [
-        'notice_date' => 'date',
+        'notice_date' => 'date:Y-m-d',
         'responded_at' => 'datetime',
     ];
 

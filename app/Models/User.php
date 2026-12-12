@@ -112,7 +112,7 @@ class User extends Authenticatable implements PasskeyUser
             'email_verified_at' => 'datetime',
             'password_changed_at' => 'datetime',
             'two_factor_confirmed_at' => 'datetime',
-            'hire_date' => 'date',
+            'hire_date' => 'date:Y-m-d',
             'termination_date' => 'date',
             'last_login_at' => 'datetime',
             'is_active' => 'boolean',
