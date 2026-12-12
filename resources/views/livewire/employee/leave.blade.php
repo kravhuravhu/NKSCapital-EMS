@@ -43,7 +43,7 @@
         @if ($tab === 'apply')
             <div class="lv-layout">
                 <div class="lv-left">
-                    <div class="panel lv-form">
+                    <div class="panel lv-form" x-data="nksUploadStatus('attachment')">
                         <div class="lv-form-header">
                             <i class="fa-solid fa-umbrella-beach lv-form-icon"></i>
                             <div>
@@ -111,7 +111,7 @@
                             <div class="nks-field lv-full">
                                 <label class="nks-label">Supporting Document <span class="lv-optional">(Optional)</span></label>
                                 <label class="lv-upload">
-                                    <input type="file" wire:model="attachment" accept=".pdf,.jpg,.jpeg,.png" class="lv-file-input">
+                                    <input type="file" x-ref="uploadInput" x-bind:disabled="uploadInProgress" wire:model="attachment" accept=".pdf,.jpg,.jpeg,.png" class="lv-file-input">
                                     <i class="fa-solid fa-cloud-arrow-up"></i>
                                     <div class="lv-upload-text">
                                         @if ($attachment)
@@ -122,6 +122,7 @@
                                         <small>PDF, JPG, PNG up to 10MB</small>
                                     </div>
                                 </label>
+                                <x-nks.upload-status :optional="true" />
                             </div>
                         </div>
 
@@ -154,9 +155,9 @@
                         @endif
 
                         <div class="lv-actions">
-                            <button type="button" wire:click="resetForm" class="nks-btn nks-btn--outline">Cancel</button>
+                            <button type="button" wire:click="resetForm" class="nks-btn nks-btn--outline" x-bind:disabled="uploadInProgress">Cancel</button>
                             <button type="button" wire:click="submit" wire:loading.attr="disabled" wire:target="submit"
-                                    class="nks-btn nks-btn--primary">
+                                    class="nks-btn nks-btn--primary" x-bind:disabled="uploadBlocked">
                                 <i class="fa-solid fa-paper-plane" wire:loading.remove wire:target="submit"></i>
                                 <span class="nks-btn-spinner" wire:loading wire:target="submit"></span>
                                 Submit Leave Request
@@ -380,25 +381,26 @@
     @endif
 
     @if ($proofForId)
-        <div class="nks-modal-backdrop" wire:click.self="closeProof">
+        <div class="nks-modal-backdrop" x-data="nksUploadStatus('proofFile')" x-on:click.self="if (! uploadInProgress) $wire.closeProof()">
             <div class="nks-modal nks-modal--md">
                 <header class="nks-modal-head">
                     <h3>Upload proof</h3>
-                    <button type="button" wire:click="closeProof" class="nks-modal-close">
+                    <button type="button" wire:click="closeProof" class="nks-modal-close" x-bind:disabled="uploadInProgress">
                         <i class="fa-solid fa-xmark"></i>
                     </button>
                 </header>
                 <div class="nks-modal-body">
                     <div class="nks-field">
                         <label class="nks-label">Supporting document</label>
-                        <input type="file" wire:model="proofFile" accept=".pdf,.jpg,.jpeg,.png,.zip" class="nks-input">
+                        <input type="file" x-ref="uploadInput" x-bind:disabled="uploadInProgress" wire:model="proofFile" accept=".pdf,.jpg,.jpeg,.png,.zip" class="nks-input">
+                        <x-nks.upload-status />
                         <span class="nks-help">PDF, JPG, PNG or ZIP up to 10MB.</span>
                     </div>
                 </div>
                 <footer class="nks-modal-foot">
-                    <button type="button" wire:click="closeProof" class="nks-btn nks-btn--outline">Cancel</button>
+                    <button type="button" wire:click="closeProof" class="nks-btn nks-btn--outline" x-bind:disabled="uploadInProgress">Cancel</button>
                     <button type="button" wire:click="uploadProof" class="nks-btn nks-btn--primary"
-                            wire:loading.attr="disabled" wire:target="uploadProof,proofFile">
+                            wire:loading.attr="disabled" wire:target="uploadProof,proofFile" x-bind:disabled="uploadBlocked">
                         <i class="fa-solid fa-cloud-arrow-up" wire:loading.remove wire:target="uploadProof"></i>
                         <span class="nks-btn-spinner" wire:loading wire:target="uploadProof"></span>
                         Upload

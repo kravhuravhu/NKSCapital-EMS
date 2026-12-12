@@ -439,11 +439,12 @@
                                         Download
                                     </a>
 
-                                    <div class="ts-upload-row">
-                                        <input type="file" wire:model="signedFile" accept="application/pdf" class="ts-file-input">
+                                    <div class="ts-upload-row" x-data="nksUploadStatus('signedFile')">
+                                        <input type="file" x-ref="uploadInput" x-bind:disabled="uploadInProgress" wire:model="signedFile" accept="application/pdf" class="ts-file-input">
+                                        <x-nks.upload-status />
                                         <button type="button" wire:click="uploadSigned"
                                                 class="nks-btn nks-btn--outline nks-btn--sm"
-                                                wire:loading.attr="disabled" wire:target="uploadSigned,signedFile">
+                                                wire:loading.attr="disabled" wire:target="uploadSigned,signedFile" x-bind:disabled="uploadBlocked">
                                             <i class="fa-solid fa-cloud-arrow-up" wire:loading.remove wire:target="uploadSigned"></i>
                                             <span class="nks-btn-spinner" wire:loading wire:target="uploadSigned"></span>
                                             Upload Signed

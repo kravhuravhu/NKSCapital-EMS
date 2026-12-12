@@ -389,11 +389,11 @@
 
     {{-- create --}}
     @if ($showCreate)
-        <div class="cd-modal-backdrop" wire:click.self="closeCreate">
+        <div class="cd-modal-backdrop" x-data="nksUploadStatus('resumeFile')" x-on:click.self="if (! uploadInProgress) $wire.closeCreate()">
             <div class="cd-modal cd-modal--lg">
                 <header class="cd-modal-head">
                     <h3>Add Candidate</h3>
-                    <button type="button" wire:click="closeCreate" class="cd-modal-close">
+                    <button type="button" wire:click="closeCreate" class="cd-modal-close" x-bind:disabled="uploadInProgress">
                         <i class="fa-solid fa-xmark"></i>
                     </button>
                 </header>
@@ -434,18 +434,19 @@
                         <div class="nks-field cd-form-full">
                             <label class="nks-label">Resume (PDF, DOCX, TXT)</label>
                             <div class="cd-resume-row">
-                                <input type="file" wire:model="resumeFile"
+                                <input type="file" x-ref="uploadInput" x-bind:disabled="uploadInProgress" wire:model="resumeFile"
                                        accept=".pdf,.docx,.txt"
                                        class="nks-input" style="height: auto; padding: 8px;">
                                 <button type="button"
                                         wire:click="parseResume"
                                         wire:loading.attr="disabled"
                                         wire:target="parseResume"
-                                        class="nks-btn nks-btn--outline nks-btn--sm">
+                                        class="nks-btn nks-btn--outline nks-btn--sm" x-bind:disabled="uploadBlocked">
                                     <i class="fa-solid fa-wand-magic-sparkles"></i>
                                     {{ $parsing ? 'Parsing…' : 'Auto-fill from Resume' }}
                                 </button>
                             </div>
+                            <x-nks.upload-status :optional="true" />
                             <span class="nks-help">
                                 Attach a resume and click Auto-fill to extract name, email, phone, skills, and experience.
                                 Fields you have already typed are never overwritten.
@@ -503,10 +504,10 @@
                     </div>
                 </div>
                 <footer class="cd-modal-foot">
-                    <button type="button" wire:click="closeCreate" class="nks-btn nks-btn--outline">Cancel</button>
+                    <button type="button" wire:click="closeCreate" class="nks-btn nks-btn--outline" x-bind:disabled="uploadInProgress">Cancel</button>
                     <button type="button" wire:click="submitCreate"
                             wire:loading.attr="disabled" wire:target="submitCreate"
-                            class="nks-btn nks-btn--primary">
+                            class="nks-btn nks-btn--primary" x-bind:disabled="uploadBlocked">
                         <i class="fa-solid fa-check"></i> Add Candidate
                     </button>
                 </footer>

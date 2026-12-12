@@ -115,11 +115,11 @@
     @endif
 
     @if ($showUpload)
-        <div class="nks-modal-backdrop" wire:click.self="closeUpload" @keydown.escape.window="$wire.closeUpload()">
+        <div class="nks-modal-backdrop" x-data="nksUploadStatus('uploadFile')" x-on:click.self="if (! uploadInProgress) $wire.closeUpload()" @keydown.escape.window="if (! uploadInProgress) $wire.closeUpload()">
             <div class="nks-modal nks-modal--md" role="dialog" aria-modal="true" x-trap>
                 <header class="nks-modal-head">
                     <h3>Upload document</h3>
-                    <button type="button" wire:click="closeUpload" class="nks-modal-close">
+                    <button type="button" wire:click="closeUpload" class="nks-modal-close" x-bind:disabled="uploadInProgress">
                         <i class="fa-solid fa-xmark"></i>
                     </button>
                 </header>
@@ -143,8 +143,9 @@
 
                     <div class="nks-field">
                         <label class="nks-label">File</label>
-                        <input type="file" wire:model="uploadFile" accept=".pdf,.jpg,.jpeg,.png"
+                        <input type="file" x-ref="uploadInput" x-bind:disabled="uploadInProgress" wire:model="uploadFile" accept=".pdf,.jpg,.jpeg,.png"
                                class="nks-input" style="height: auto; padding: 8px;">
+                        <x-nks.upload-status />
                         @if ($uploadFile)
                             <span class="nks-help">{{ $uploadFile->getClientOriginalName() }}</span>
                         @endif
@@ -164,7 +165,7 @@
                         <span class="nks-help">Not sure what to describe? Let AI read the file and summarize it.</span>
                         <button type="button" wire:click="summarizeDraft"
                                 wire:loading.attr="disabled" wire:target="summarizeDraft"
-                                class="nks-btn nks-btn--outline nks-btn--sm">
+                                class="nks-btn nks-btn--outline nks-btn--sm" x-bind:disabled="uploadBlocked">
                             <i class="fa-solid fa-wand-magic-sparkles" wire:loading.remove wire:target="summarizeDraft"></i>
                             <span class="nks-btn-spinner" wire:loading wire:target="summarizeDraft"></span>
                             Summarize
@@ -177,9 +178,9 @@
                     </label>
                 </div>
                 <footer class="nks-modal-foot">
-                    <button type="button" wire:click="closeUpload" class="nks-btn nks-btn--outline">Cancel</button>
+                    <button type="button" wire:click="closeUpload" class="nks-btn nks-btn--outline" x-bind:disabled="uploadInProgress">Cancel</button>
                     <button type="button" wire:click="submitUpload" class="nks-btn nks-btn--primary"
-                            wire:loading.attr="disabled" wire:target="submitUpload">
+                            wire:loading.attr="disabled" wire:target="submitUpload" x-bind:disabled="uploadBlocked">
                         <i class="fa-solid fa-cloud-arrow-up" wire:loading.remove wire:target="submitUpload"></i>
                         <span class="nks-btn-spinner" wire:loading wire:target="submitUpload"></span>
                         Upload

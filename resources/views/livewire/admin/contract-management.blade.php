@@ -216,11 +216,11 @@
 
     {{-- Upload modal --}}
     @if ($showUpload)
-        <div class="nks-modal-backdrop" wire:click.self="closeUpload" @keydown.escape.window="$wire.closeUpload()">
+        <div class="nks-modal-backdrop" x-data="nksUploadStatus('uploadFile')" x-on:click.self="if (! uploadInProgress) $wire.closeUpload()" @keydown.escape.window="if (! uploadInProgress) $wire.closeUpload()">
             <div class="nks-modal nks-modal--lg" role="dialog" aria-modal="true" x-trap>
                 <header class="nks-modal-head">
                     <h3>Upload contract</h3>
-                    <button type="button" wire:click="closeUpload" class="nks-modal-close">
+                    <button type="button" wire:click="closeUpload" class="nks-modal-close" x-bind:disabled="uploadInProgress">
                         <i class="fa-solid fa-xmark"></i>
                     </button>
                 </header>
@@ -239,8 +239,9 @@
                         </div>
                         <div class="nks-field ct-form-full">
                             <label class="nks-label">Contract PDF <span class="nks-required">*</span></label>
-                            <input type="file" wire:model="uploadFile" accept="application/pdf"
+                            <input type="file" x-ref="uploadInput" x-bind:disabled="uploadInProgress" wire:model="uploadFile" accept="application/pdf"
                                    class="nks-input" style="height: auto; padding: 8px;">
+                            <x-nks.upload-status />
                             <span class="nks-help">PDF only, up to 20MB. File is hashed on upload for chain of custody.</span>
                         </div>
                         <div class="nks-field">
@@ -287,9 +288,9 @@
                     </div>
                 </div>
                 <footer class="nks-modal-foot">
-                    <button type="button" wire:click="closeUpload" class="nks-btn nks-btn--outline">Cancel</button>
+                    <button type="button" wire:click="closeUpload" class="nks-btn nks-btn--outline" x-bind:disabled="uploadInProgress">Cancel</button>
                     <button type="button" wire:click="submitUpload" class="nks-btn nks-btn--primary"
-                            wire:loading.attr="disabled" wire:target="submitUpload">
+                            wire:loading.attr="disabled" wire:target="submitUpload" x-bind:disabled="uploadBlocked">
                         <i class="fa-solid fa-cloud-arrow-up" wire:loading.remove wire:target="submitUpload"></i>
                         <span class="nks-btn-spinner" wire:loading wire:target="submitUpload"></span>
                         Upload contract

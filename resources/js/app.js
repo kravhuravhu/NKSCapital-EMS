@@ -1,5 +1,6 @@
 import './bootstrap';
 import './api';
+import './upload-status';
 import './approval-signature';
 import { Passkeys, NotSupportedError, UserCancelledError, PasskeyExistsError, ServerError } from '@laravel/passkeys';
 

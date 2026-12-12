@@ -145,11 +145,11 @@
     </div>
 
     @if ($showUpload)
-        <div class="ct-modal-backdrop" wire:click.self="closeUpload">
+        <div class="ct-modal-backdrop" x-data="nksUploadStatus('uploadFile')" x-on:click.self="if (! uploadInProgress) $wire.closeUpload()">
             <div class="ct-modal">
                 <header class="ct-modal-head">
                     <h3>Upload Template</h3>
-                    <button type="button" wire:click="closeUpload" class="ct-modal-close">
+                    <button type="button" wire:click="closeUpload" class="ct-modal-close" x-bind:disabled="uploadInProgress">
                         <i class="fa-solid fa-xmark"></i>
                     </button>
                 </header>
@@ -171,9 +171,10 @@
                     </div>
                     <div class="nks-field">
                         <label class="nks-label">File <span class="nks-required">*</span></label>
-                        <input type="file" wire:model="uploadFile"
+                        <input type="file" x-ref="uploadInput" x-bind:disabled="uploadInProgress" wire:model="uploadFile"
                                accept=".pdf,.doc,.docx"
                                class="nks-input" style="height: auto; padding: 8px;">
+                        <x-nks.upload-status />
                         <span class="nks-help">PDF, DOC, or DOCX — up to 10MB</span>
                     </div>
                     <div class="nks-field">
@@ -183,9 +184,9 @@
                     </div>
                 </div>
                 <footer class="ct-modal-foot">
-                    <button type="button" wire:click="closeUpload" class="nks-btn nks-btn--outline">Cancel</button>
+                    <button type="button" wire:click="closeUpload" class="nks-btn nks-btn--outline" x-bind:disabled="uploadInProgress">Cancel</button>
                     <button type="button" wire:click="submitUpload" wire:loading.attr="disabled" wire:target="submitUpload"
-                            class="nks-btn nks-btn--primary">
+                            class="nks-btn nks-btn--primary" x-bind:disabled="uploadBlocked">
                         <i class="fa-solid fa-cloud-arrow-up"></i>
                         Upload
                     </button>
@@ -195,11 +196,11 @@
     @endif
 
     @if ($showUpdate && $updateId)
-        <div class="ct-modal-backdrop" wire:click.self="closeUpdate">
+        <div class="ct-modal-backdrop" x-data="nksUploadStatus('updateFile')" x-on:click.self="if (! uploadInProgress) $wire.closeUpdate()">
             <div class="ct-modal">
                 <header class="ct-modal-head">
                     <h3>Update Template</h3>
-                    <button type="button" wire:click="closeUpdate" class="ct-modal-close">
+                    <button type="button" wire:click="closeUpdate" class="ct-modal-close" x-bind:disabled="uploadInProgress">
                         <i class="fa-solid fa-xmark"></i>
                     </button>
                 </header>
@@ -210,9 +211,10 @@
                     </div>
                     <div class="nks-field">
                         <label class="nks-label">Replace File (optional)</label>
-                        <input type="file" wire:model="updateFile"
+                        <input type="file" x-ref="uploadInput" x-bind:disabled="uploadInProgress" wire:model="updateFile"
                             accept=".pdf,.doc,.docx"
                             class="nks-input" style="height: auto; padding: 8px;">
+                        <x-nks.upload-status :optional="true" />
                         <span class="nks-help">Leave blank to keep the existing file.</span>
                     </div>
                     <div class="nks-field">
@@ -229,8 +231,8 @@
                     </div>
                 </div>
                 <footer class="ct-modal-foot">
-                    <button type="button" wire:click="closeUpdate" class="nks-btn nks-btn--outline">Cancel</button>
-                    <button type="button" wire:click="submitUpdate" class="nks-btn nks-btn--primary">
+                    <button type="button" wire:click="closeUpdate" class="nks-btn nks-btn--outline" x-bind:disabled="uploadInProgress">Cancel</button>
+                    <button type="button" wire:click="submitUpdate" class="nks-btn nks-btn--primary" x-bind:disabled="uploadBlocked">
                         <i class="fa-solid fa-check"></i>
                         Save Changes
                     </button>

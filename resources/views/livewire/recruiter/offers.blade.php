@@ -346,11 +346,11 @@
 
     {{-- accept --}}
     @if ($showAccept)
-        <div class="of-modal-backdrop" wire:click.self="closeAccept">
+        <div class="of-modal-backdrop" x-data="nksUploadStatus('signedCopy')" x-on:click.self="if (! uploadInProgress) $wire.closeAccept()">
             <div class="of-modal">
                 <header class="of-modal-head">
                     <h3>Accept Offer</h3>
-                    <button type="button" wire:click="closeAccept" class="of-modal-close">
+                    <button type="button" wire:click="closeAccept" class="of-modal-close" x-bind:disabled="uploadInProgress">
                         <i class="fa-solid fa-xmark"></i>
                     </button>
                 </header>
@@ -361,18 +361,19 @@
                     </p>
                     <div class="nks-field">
                         <label class="nks-label">Signed Copy (optional)</label>
-                        <input type="file" wire:model="signedCopy" accept="application/pdf"
+                        <input type="file" x-ref="uploadInput" x-bind:disabled="uploadInProgress" wire:model="signedCopy" accept="application/pdf"
                                class="nks-input" style="height: auto; padding: 8px;">
+                        <x-nks.upload-status :optional="true" />
                         <span class="nks-help">
                             If provided, the file is stored and its SHA-256 is captured. Only PDF, up to 20MB.
                         </span>
                     </div>
                 </div>
                 <footer class="of-modal-foot">
-                    <button type="button" wire:click="closeAccept" class="nks-btn nks-btn--outline">Cancel</button>
+                    <button type="button" wire:click="closeAccept" class="nks-btn nks-btn--outline" x-bind:disabled="uploadInProgress">Cancel</button>
                     <button type="button" wire:click="submitAccept"
                             wire:loading.attr="disabled" wire:target="submitAccept"
-                            class="nks-btn nks-btn--primary">
+                            class="nks-btn nks-btn--primary" x-bind:disabled="uploadBlocked">
                         <i class="fa-solid fa-check"></i> Accept Offer
                     </button>
                 </footer>
