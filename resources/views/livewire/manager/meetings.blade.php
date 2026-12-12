@@ -94,9 +94,9 @@
                                 </header>
                                 <p class="mt-card-meta">
                                     <i class="fa-solid fa-clock"></i>
-                                    {{ \Carbon\Carbon::parse($meeting['start_time'])->format('d M Y H:i') }}
+                                    {{ \App\Support\MeetingTime::local($meeting['start_time'])->format('d M Y H:i') }}
                                     &ndash;
-                                    {{ \Carbon\Carbon::parse($meeting['end_time'])->format('H:i') }}
+                                    {{ \App\Support\MeetingTime::local($meeting['end_time'])->format('H:i') }}
                                 </p>
                                 @if (!empty($meeting['location']))
                                     <p class="mt-card-meta">
@@ -201,7 +201,7 @@
 
                         <div class="nks-field">
                             <label class="nks-label">
-                                Start <span class="nks-required">*</span>
+                                Start ({{ config('app.timezone') }}) <span class="nks-required">*</span>
                             </label>
                             <input type="datetime-local"
                                    wire:model="form.start_time"
@@ -210,7 +210,7 @@
 
                         <div class="nks-field">
                             <label class="nks-label">
-                                End <span class="nks-required">*</span>
+                                End ({{ config('app.timezone') }}) <span class="nks-required">*</span>
                             </label>
                             <input type="datetime-local"
                                    wire:model="form.end_time"
@@ -282,8 +282,8 @@
             $vstatus = $viewData['status'] ?? 'scheduled';
             $acceptingCheckin = in_array($vstatus, ['scheduled', 'ongoing'], true)
                 && now()->between(
-                    \Carbon\Carbon::parse($viewData['start_time'])->subMinutes(15),
-                    \Carbon\Carbon::parse($viewData['end_time'])
+                    \App\Support\MeetingTime::local($viewData['start_time'])->subMinutes(15),
+                    \App\Support\MeetingTime::local($viewData['end_time'])
                 );
         @endphp
         <div class="mt-modal-backdrop" wire:click.self="closeView">
@@ -311,13 +311,13 @@
                         <div>
                             <span class="mt-view-label">Start</span>
                             <span class="mt-view-value">
-                                {{ \Carbon\Carbon::parse($viewData['start_time'])->format('d M Y H:i') }}
+                                {{ \App\Support\MeetingTime::local($viewData['start_time'])->format('d M Y H:i') }}
                             </span>
                         </div>
                         <div>
                             <span class="mt-view-label">End</span>
                             <span class="mt-view-value">
-                                {{ \Carbon\Carbon::parse($viewData['end_time'])->format('d M Y H:i') }}
+                                {{ \App\Support\MeetingTime::local($viewData['end_time'])->format('d M Y H:i') }}
                             </span>
                         </div>
                     </div>
@@ -500,7 +500,7 @@
                                                 </div>
                                             </td>
                                             <td>
-                                                {{ !empty($rec['check_in_time']) ? \Carbon\Carbon::parse($rec['check_in_time'])->format('d M Y H:i') : '—' }}
+                                                {{ !empty($rec['check_in_time']) ? \App\Support\MeetingTime::local($rec['check_in_time'])->format('d M Y H:i') : '—' }}
                                             </td>
                                             <td>{{ (int) ($rec['minutes_late'] ?? 0) }}</td>
                                             <td>

@@ -313,12 +313,12 @@
                             @foreach (array_slice($upcomingMeetings, 0, 4) as $meeting)
                                 <div class="nks-meeting-item">
                                     <div class="nks-meeting-date">
-                                        <strong>{{ \Carbon\Carbon::parse($meeting['start_time'])->format('d') }}</strong>
-                                        <span>{{ \Carbon\Carbon::parse($meeting['start_time'])->format('M') }}</span>
+                                        <strong>{{ \App\Support\MeetingTime::local($meeting['start_time'])->format('d') }}</strong>
+                                        <span>{{ \App\Support\MeetingTime::local($meeting['start_time'])->format('M') }}</span>
                                     </div>
                                     <div class="nks-meeting-body">
                                         <strong>{{ $meeting['title'] }}</strong>
-                                        <span>{{ \Carbon\Carbon::parse($meeting['start_time'])->format('H:i') }}</span>
+                                        <span>{{ \App\Support\MeetingTime::local($meeting['start_time'])->format('H:i') }}</span>
                                     </div>
                                 </div>
                             @endforeach

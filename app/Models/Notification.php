@@ -86,6 +86,7 @@ class Notification extends Model
         'ATTENDANCE_OVERRIDDEN' => ['portal.employee.timesheet', 'Open timesheet'],
         'EXCESSIVE_LATE_MANAGER' => ['portal.manager.team-timesheets', 'Open team timesheets'],
         'MEETING_SCHEDULED' => ['portal.employee.dashboard', 'Open dashboard'],
+        'MEETING_RESCHEDULED' => ['portal.employee.dashboard', 'Open dashboard'],
         'MEETING_CANCELLED' => ['portal.employee.dashboard', 'Open dashboard'],
         'DELEGATION_ASSIGNED' => ['portal.director.delegation', 'Open delegations'],
         'DELEGATION_ACTIVATED' => ['portal.director.delegation', 'Open delegations'],

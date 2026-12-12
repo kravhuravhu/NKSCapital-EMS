@@ -6,7 +6,7 @@ use App\Models\Meeting;
 use App\Models\MeetingAttendance;
 use App\Models\Notification;
 use App\Models\User;
-use Carbon\Carbon;
+use App\Support\MeetingTime;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use SimpleSoftwareIO\QrCode\Facades\QrCode;
@@ -29,8 +29,8 @@ class MeetingService
                 'excessive_late_threshold_minutes' => $data['excessive_late_threshold_minutes'] ?? 20,
                 'department' => $data['department'] ?? $actor->department,
                 'description' => $data['description'] ?? null,
-                'start_time' => Carbon::parse($data['start_time']),
-                'end_time' => Carbon::parse($data['end_time']),
+                'start_time' => MeetingTime::local($data['start_time']),
+                'end_time' => MeetingTime::local($data['end_time']),
                 'location' => $data['location'] ?? null,
                 'meeting_link' => $data['meeting_link'] ?? null,
                 'qr_code_secret' => $secret,
@@ -63,7 +63,7 @@ class MeetingService
             );
 
             // Notify attendees (department-based)
-            $this->notifyAttendees($meeting, $actor);
+            $this->notifyAttendees($meeting);
 
             return $meeting;
         });
@@ -93,10 +93,15 @@ class MeetingService
                 'meeting_link' => $data['meeting_link'] ?? $meeting->meeting_link,
             ]);
 
-            if (isset($data['start_time'])) $meeting->start_time = Carbon::parse($data['start_time']);
-            if (isset($data['end_time'])) $meeting->end_time = Carbon::parse($data['end_time']);
+            if (isset($data['start_time'])) $meeting->start_time = MeetingTime::local($data['start_time']);
+            if (isset($data['end_time'])) $meeting->end_time = MeetingTime::local($data['end_time']);
+
+            if (! $meeting->end_time->gt($meeting->start_time)) {
+                throw new \RuntimeException('The end time must be after the start time.');
+            }
 
             $meeting->save();
+            $rescheduled = $meeting->wasChanged(['start_time', 'end_time']);
 
             AuditService::log(
                 action: 'MEETING_UPDATED',
@@ -106,6 +111,10 @@ class MeetingService
                 newValues: $meeting->fresh()->toArray(),
                 logType: 'success'
             );
+
+            if ($rescheduled) {
+                $this->notifyAttendees($meeting, rescheduled: true);
+            }
 
             return $meeting->fresh();
         });
@@ -276,18 +285,21 @@ class MeetingService
     }
 
     /**
-     * Notify attendees when meeting is scheduled.
+     * Notify attendees when a meeting is scheduled or its times change.
      */
-    protected function notifyAttendees(Meeting $meeting, User $actor): void
+    protected function notifyAttendees(Meeting $meeting, bool $rescheduled = false): void
     {
         $attendees = $this->resolveAttendees($meeting);
+        $start = MeetingTime::local($meeting->start_time)->format('d M Y H:i T');
+        $end = MeetingTime::local($meeting->end_time)->format('d M Y H:i T');
+        $action = $rescheduled ? 'rescheduled' : 'scheduled';
 
         foreach ($attendees as $user) {
             Notification::create([
                 'user_id' => $user->id,
-                'type' => 'MEETING_SCHEDULED',
-                'title' => 'New Meeting: ' . $meeting->title,
-                'message' => "Meeting scheduled for {$meeting->start_time->format('d M Y H:i')}. Location: " . ($meeting->location ?? 'TBC'),
+                'type' => $rescheduled ? 'MEETING_RESCHEDULED' : 'MEETING_SCHEDULED',
+                'title' => ($rescheduled ? 'Meeting Rescheduled: ' : 'New Meeting: ') . $meeting->title,
+                'message' => "Meeting {$action} for {$start} to {$end}. Location: " . ($meeting->location ?? 'TBC'),
                 'reference_id' => $meeting->id,
                 'reference_type' => Meeting::class,
             ]);

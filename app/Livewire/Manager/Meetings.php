@@ -3,7 +3,8 @@
 namespace App\Livewire\Manager;
 
 use App\Support\Api;
-use Carbon\Carbon;
+use App\Support\MeetingTime;
+use Illuminate\Support\Facades\Validator;
 use Livewire\Component;
 use App\Livewire\Concerns\HasFlashMessages;
 
@@ -145,8 +146,8 @@ class Meetings extends Component
             'excessive_late_threshold_minutes' => (int) ($meeting['excessive_late_threshold_minutes'] ?? 20),
             'department' => $meeting['department'] ?? '',
             'description' => $meeting['description'] ?? '',
-            'start_time' => Carbon::parse($meeting['start_time'])->format('Y-m-d\TH:i'),
-            'end_time' => Carbon::parse($meeting['end_time'])->format('Y-m-d\TH:i'),
+            'start_time' => MeetingTime::local($meeting['start_time'])->format('Y-m-d\TH:i'),
+            'end_time' => MeetingTime::local($meeting['end_time'])->format('Y-m-d\TH:i'),
             'location' => $meeting['location'] ?? '',
             'meeting_link' => $meeting['meeting_link'] ?? '',
         ];
@@ -170,9 +171,18 @@ class Meetings extends Component
 
         $payload = $this->form;
 
-        // datetime-local to API date format
-        $payload['start_time'] = Carbon::parse($payload['start_time'])->format('Y-m-d H:i:s');
-        $payload['end_time'] = Carbon::parse($payload['end_time'])->format('Y-m-d H:i:s');
+        $validator = Validator::make($payload, [
+            'start_time' => 'required|date_format:Y-m-d\TH:i',
+            'end_time' => 'required|date_format:Y-m-d\TH:i|after:start_time',
+        ]);
+
+        if ($validator->fails()) {
+            $this->error = $validator->errors()->first();
+            return;
+        }
+
+        $payload['start_time'] = MeetingTime::local($payload['start_time'])->toIso8601String();
+        $payload['end_time'] = MeetingTime::local($payload['end_time'])->toIso8601String();
 
         // drop empty optional fields so validation doesn't trip on blank strings
         $payload = array_filter($payload, fn ($v) => $v !== '' && $v !== null);
@@ -246,7 +256,7 @@ class Meetings extends Component
 
     protected function buildIcal(array $meeting): string
     {
-        $format = fn ($dt) => Carbon::parse($dt)->utc()->format('Ymd\THis\Z');
+        $format = fn ($dt) => MeetingTime::local($dt)->utc()->format('Ymd\THis\Z');
         $uid = 'meeting-' . $meeting['id'] . '@nkscapital.co.za';
 
         $summary = addslashes($meeting['title'] ?? '');

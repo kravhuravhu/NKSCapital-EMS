@@ -283,7 +283,7 @@ class MeetingController extends Controller
             'department' => 'nullable|string|max:255',
             'description' => 'nullable|string|max:2000',
             'start_time' => 'sometimes|date',
-            'end_time' => 'sometimes|date|after:start_time',
+            'end_time' => 'sometimes|date',
             'location' => 'nullable|string|max:255',
             'meeting_link' => 'nullable|url|max:500',
         ]);
