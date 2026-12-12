@@ -126,7 +126,7 @@
                 <div class="rp-stat rp-stat--gold">
                     <div class="rp-stat-icon"><i class="fa-solid fa-umbrella-beach"></i></div>
                     <div class="rp-stat-body">
-                        <div class="rp-stat-label">Leave Days</div>
+                        <div class="rp-stat-label">Requested Leave Days</div>
                         <div class="rp-stat-value">
                             {{ \App\Livewire\Manager\TeamReports::formatDays((float) ($summary['total_leave_days'] ?? 0)) }}
                         </div>
@@ -142,7 +142,7 @@
                         <div class="rp-empty">
                             <i class="fa-solid fa-users-slash"></i>
                             <strong>No team activity</strong>
-                            <span>No timesheets or leave requests were submitted in this period.</span>
+                            <span>There are no timesheets or leave requests in this period.</span>
                         </div>
                     @else
                         <div class="rp-table-wrapper">
@@ -155,6 +155,7 @@
                                         <th>Pending</th>
                                         <th>Regular</th>
                                         <th>Overtime</th>
+                                        <th>Requested Leave Days</th>
                                         <th>Approval Rate</th>
                                     </tr>
                                 </thead>
@@ -178,6 +179,7 @@
                                             <td><span class="rp-num rp-num--warning">{{ $emp['pending'] ?? 0 }}</span></td>
                                             <td>{{ \App\Livewire\Employee\Timesheet::formatHours((float) ($emp['total_regular_hours'] ?? 0)) }}</td>
                                             <td>{{ \App\Livewire\Employee\Timesheet::formatHours((float) ($emp['total_overtime_hours'] ?? 0)) }}</td>
+                                            <td>{{ \App\Livewire\Manager\TeamReports::formatDays((float) ($emp['leave_days'] ?? 0)) }}</td>
                                             <td>
                                                 <div class="rp-rate">
                                                     <div class="rp-rate-bar">
@@ -204,6 +206,9 @@
                                 'sick'   => ['label' => 'Sick',   'icon' => 'fa-thermometer-half', 'tone' => 'red'],
                                 'family' => ['label' => 'Family', 'icon' => 'fa-users',            'tone' => 'blue'],
                                 'unpaid' => ['label' => 'Unpaid', 'icon' => 'fa-coins',            'tone' => 'gold'],
+                                'study' => ['label' => 'Study', 'icon' => 'fa-book', 'tone' => 'blue'],
+                                'maternity' => ['label' => 'Maternity', 'icon' => 'fa-baby', 'tone' => 'success'],
+                                'paternity' => ['label' => 'Paternity', 'icon' => 'fa-baby', 'tone' => 'success'],
                             ] as $key => $meta)
                                 <li>
                                     <span class="rp-leave-icon rp-leave-icon--{{ $meta['tone'] }}">
@@ -218,7 +223,7 @@
                         </ul>
 
                         <div class="rp-leave-total">
-                            <span>Total leave days</span>
+                            <span>Total requested leave days</span>
                             <strong>
                                 {{ \App\Livewire\Manager\TeamReports::formatDays((float) ($summary['total_leave_days'] ?? 0)) }}
                             </strong>

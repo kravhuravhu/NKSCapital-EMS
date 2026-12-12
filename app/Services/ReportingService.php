@@ -84,36 +84,48 @@ class ReportingService
     // ============================================================
     public function teamPerformanceReport(User $manager, Carbon $from, Carbon $to): array
     {
-        $teamIds = User::where('manager_id', $manager->id)->pluck('id');
+        $team = User::where('manager_id', $manager->id)
+            ->get(['id', 'first_name', 'last_name', 'employee_number', 'position']);
+        $teamIds = $team->modelKeys();
+        $period = [$from->toDateString(), $to->toDateString()];
 
         $timesheets = PRTimesheet::whereIn('user_id', $teamIds)
-            ->whereBetween('month_year', [$from->format('Y-m-d'), $to->format('Y-m-d')])
-            ->with('user:id,first_name,last_name,employee_number,position')
+            ->whereBetween('month_year', $period)
             ->get();
 
         $leaves = LeaveRequest::whereIn('user_id', $teamIds)
-            ->whereBetween('start_date', [$from, $to])
+            ->whereBetween('start_date', $period)
             ->get();
 
-        $byEmployee = $timesheets->groupBy('user_id')->map(function ($group) {
-            $user = $group->first()->user;
-            return [
-                'employee' => $user->only(['id', 'first_name', 'last_name', 'employee_number', 'position']),
-                'timesheets_submitted' => $group->count(),
-                'approved' => $group->where('status', 'approved')->count(),
-                'rejected' => $group->where('status', 'rejected')->count(),
-                'pending' => $group->whereIn('status', ['pending_l1', 'pending_l2', 'draft'])->count(),
-                'total_regular_hours' => round($group->sum('total_regular_hours'), 2),
-                'total_overtime_hours' => round($group->sum('total_overtime_hours'), 2),
-                'approval_rate' => $group->count() > 0
-                    ? round(($group->where('status', 'approved')->count() / $group->count()) * 100, 2) : 0,
-            ];
-        })->values();
+        $timesheetsByEmployee = $timesheets->groupBy('user_id');
+        $leaveByEmployee = $leaves->groupBy('user_id');
+
+        $byEmployee = $team->toBase()
+            ->filter(fn (User $employee) => $timesheetsByEmployee->has($employee->id) || $leaveByEmployee->has($employee->id))
+            ->map(function (User $employee) use ($timesheetsByEmployee, $leaveByEmployee) {
+                $group = $timesheetsByEmployee->get($employee->id, collect());
+                $requests = $leaveByEmployee->get($employee->id, collect());
+                $count = $group->count();
+                $approved = $group->where('status', 'approved')->count();
+
+                return [
+                    'employee' => $employee->only(['id', 'first_name', 'last_name', 'employee_number', 'position']),
+                    'timesheets_submitted' => $count,
+                    'approved' => $approved,
+                    'rejected' => $group->where('status', 'rejected')->count(),
+                    'pending' => $group->whereIn('status', ['pending_l1', 'pending_l2', 'draft'])->count(),
+                    'total_regular_hours' => round($group->sum('total_regular_hours'), 2),
+                    'total_overtime_hours' => round($group->sum('total_overtime_hours'), 2),
+                    'approval_rate' => $count > 0 ? round($approved / $count * 100, 2) : 0,
+                    'leave_requests' => $requests->count(),
+                    'leave_days' => round($requests->sum('days_taken'), 2),
+                ];
+            })->values();
 
         return [
             'period' => ['from' => $from->toDateString(), 'to' => $to->toDateString()],
             'manager' => $manager->only(['id', 'first_name', 'last_name']),
-            'team_size' => $teamIds->count(),
+            'team_size' => $team->count(),
             'summary' => [
                 'total_timesheets' => $timesheets->count(),
                 'total_approved' => $timesheets->where('status', 'approved')->count(),
@@ -129,6 +141,9 @@ class ReportingService
                 'sick' => round($leaves->where('leave_type', 'sick')->sum('days_taken'), 2),
                 'family' => round($leaves->where('leave_type', 'family')->sum('days_taken'), 2),
                 'unpaid' => round($leaves->where('leave_type', 'unpaid')->sum('days_taken'), 2),
+                'study' => round($leaves->where('leave_type', 'study')->sum('days_taken'), 2),
+                'maternity' => round($leaves->where('leave_type', 'maternity')->sum('days_taken'), 2),
+                'paternity' => round($leaves->where('leave_type', 'paternity')->sum('days_taken'), 2),
             ],
         ];
     }
