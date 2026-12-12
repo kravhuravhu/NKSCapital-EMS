@@ -71,6 +71,7 @@ trait MakesFixtures
             'project_id' => null,
             'hours_worked' => $hours,
             'is_overtime' => $overtime,
+            'hour_category' => $overtime ? 'overtime' : 'standard',
             'is_billable' => true,
             'task_description' => 'Test work',
         ]);
