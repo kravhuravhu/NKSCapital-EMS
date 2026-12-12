@@ -307,7 +307,7 @@
                             wire:target="submitOverride"
                             class="nks-btn nks-btn--primary">
                         <i class="fa-solid fa-check-double"></i>
-                        Confirm Override
+                        Sign and override
                     </button>
                 </footer>
             </div>

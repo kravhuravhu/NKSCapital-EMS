@@ -9,10 +9,12 @@ use App\Models\Project;
 use App\Models\User;
 use App\Models\Notification;
 use App\Services\AuditService;
+use App\Services\ApprovalSignatureService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Carbon\Carbon;
 use App\Models\LeaveCalendar;
@@ -176,7 +178,7 @@ class PRTimesheetController extends Controller
     }
 
     /** Render and store the approved PDF; totals are recomputed so the PDF, payroll and screens agree. */
-    private function storeApprovedPdf(PRTimesheet $timesheet): array
+    private function storeApprovedPdf(PRTimesheet $timesheet, ?string &$writtenPdf): array
     {
         $this->refreshTotals($timesheet);
 
@@ -185,7 +187,7 @@ class PRTimesheetController extends Controller
         $overtimeAuth = app(TimesheetPolicyService::class)->approvedAuthorization($timesheet->user, $timesheet->month_year);
 
         $pdf = Pdf::loadView('pdf.pr-timesheet', [
-            'timesheet' => $timesheet->fresh(),
+            'timesheet' => $timesheet,
             'user' => $timesheet->user,
             'details' => $details,
             'overtime_authorization' => $overtimeAuth,
@@ -193,10 +195,75 @@ class PRTimesheetController extends Controller
         ]);
 
         $output = $pdf->output();
-        $path = 'pr-timesheets/pr-timesheet-' . $timesheet->user_id . '-' . $timesheet->month_year->format('Y-m') . '.pdf';
-        Storage::disk('public')->put($path, $output);
+        $writtenPdf = 'pr-timesheets/final/' . Str::uuid() . '.pdf';
+        if (! Storage::disk('local')->put($writtenPdf, $output)) {
+            throw new \RuntimeException('Unable to store the approved timesheet PDF.');
+        }
 
-        return [$path, hash('sha256', $output)];
+        return [$writtenPdf, hash('sha256', $output)];
+    }
+
+    /** Run approval side effects with the row locked, and discard a new file on rollback. */
+    private function approvalTransaction(callable $callback)
+    {
+        $writtenPdf = null;
+
+        try {
+            return DB::transaction(function () use ($callback, &$writtenPdf) {
+                return $callback($writtenPdf);
+            });
+        } catch (\Throwable $exception) {
+            // An after-commit notification failure may be raised after the
+            // approved row has already committed.
+            if ($writtenPdf !== null && ! PRTimesheet::where('pdf_path', $writtenPdf)->exists()) {
+                Storage::disk('local')->delete($writtenPdf);
+            }
+
+            throw $exception;
+        }
+    }
+
+    private function signatureFor(User $user): ?object
+    {
+        $signatures = app(ApprovalSignatureService::class);
+
+        return $signatures->canManageOwnSignature($user) ? $signatures->current($user) : null;
+    }
+
+    private function finalizeSigned(
+        PRTimesheet $timesheet,
+        User $actor,
+        object $signature,
+        string $level,
+        ?string $comment,
+        ?string &$writtenPdf
+    ): void {
+        $approvedAt = now('UTC');
+        $timesheet->status = 'approved';
+        $timesheet->final_approver_id = $actor->id;
+        $timesheet->final_approver_name = $actor->full_name;
+        $timesheet->final_approval_level = $level;
+        $timesheet->final_approved_at = $approvedAt->format('Y-m-d H:i:s.u');
+        $timesheet->final_signature_source = $signature->signature_source;
+        $timesheet->final_signature_png = $signature->signature_png;
+
+        if ($level === 'l1') {
+            $timesheet->level1_approved_at = $approvedAt;
+            $timesheet->level1_approval_comment = $comment;
+        } else {
+            $timesheet->level2_approver_id = $actor->id;
+            $timesheet->level2_approved_at = $approvedAt;
+            $timesheet->level2_rejection_reason = null;
+            $timesheet->level2_approval_comment = $comment;
+        }
+
+        [$timesheet->pdf_path, $timesheet->pdf_hash] = $this->storeApprovedPdf($timesheet, $writtenPdf);
+        $timesheet->save();
+    }
+
+    private function signedPdfUrl(PRTimesheet $timesheet): string
+    {
+        return route('portal.timesheets.approved-pdf', ['timesheet' => $timesheet->id], false);
     }
 
     /** Everyone who can run the payroll export page. */
@@ -211,6 +278,8 @@ class PRTimesheetController extends Controller
             Notification::create([
                 'user_id' => $recipient->id,
                 'type' => 'PAYROLL_READY',
+                'action_url' => $this->signedPdfUrl($timesheet),
+                'action_label' => 'View approved timesheet',
                 'title' => 'Timesheet Ready for Payroll',
                 'message' => "Timesheet for {$timesheet->user->full_name} ({$timesheet->month_year->format('F Y')}) is approved and ready for payroll export.",
                 'reference_id' => $timesheet->id,
@@ -313,9 +382,14 @@ class PRTimesheetController extends Controller
             ]);
         }
 
+        return DB::transaction(fn () => $this->saveDraftLocked($request));
+    }
+
+    private function saveDraftLocked(Request $request)
+    {
         $user = Auth::user();
 
-        $timesheet = PRTimesheet::where('user_id', $user->id)
+        $timesheet = PRTimesheet::where('user_id', $user->id)->lockForUpdate()
             ->findOrFail($request->timesheet_id);
 
         if (!in_array($timesheet->status, ['draft', 'rejected'], true)) {
@@ -430,8 +504,13 @@ class PRTimesheetController extends Controller
             return $this->fail('Validation failed', 422, ['errors' => $validator->errors()]);
         }
 
+        return DB::transaction(fn () => $this->submitLocked($request));
+    }
+
+    private function submitLocked(Request $request)
+    {
         $user = Auth::user();
-        $timesheet = PRTimesheet::where('user_id', $user->id)->findOrFail($request->timesheet_id);
+        $timesheet = PRTimesheet::where('user_id', $user->id)->lockForUpdate()->findOrFail($request->timesheet_id);
 
         if (! $timesheet->canSubmit()) {
             return $this->fail('Timesheet cannot be submitted in current status', 422, [
@@ -618,6 +697,7 @@ class PRTimesheetController extends Controller
         $validator = Validator::make($request->all(), [
             'timesheet_id' => 'required|exists:pr_timesheets,id',
             'comment' => 'nullable|string|max:500',
+            'approval_route' => 'sometimes|required|in:final,forward',
         ]);
 
         if ($validator->fails()) {
@@ -628,9 +708,14 @@ class PRTimesheetController extends Controller
             ], 422);
         }
 
+        return $this->approvalTransaction(fn (&$writtenPdf) => $this->approveL1Locked($request, $writtenPdf));
+    }
+
+    private function approveL1Locked(Request $request, ?string &$writtenPdf)
+    {
         $user = Auth::user();
 
-        $timesheet = PRTimesheet::findOrFail($request->timesheet_id);
+        $timesheet = PRTimesheet::lockForUpdate()->findOrFail($request->timesheet_id);
 
         if (
             !Access::actsAs(
@@ -654,8 +739,53 @@ class PRTimesheetController extends Controller
             ], 422);
         }
 
+        $final = $request->input('approval_route', 'forward') === 'final';
+        $signature = $final ? $this->signatureFor($user) : null;
+        if ($final && ! $signature) {
+            return $this->fail('Save your own approval signature in My Profile before finalizing a timesheet.');
+        }
+
         if ($error = $this->leaveGuard($timesheet)) {
             return $error;
+        }
+
+        if ($final) {
+            $timesheet->level2_approver_id = null;
+            $timesheet->level2_approved_at = null;
+            $this->finalizeSigned($timesheet, $user, $signature, 'l1', $request->comment, $writtenPdf);
+
+            Notification::create([
+                'user_id' => $timesheet->user_id,
+                'type' => 'TIMESHEET_APPROVED',
+                'title' => 'Timesheet Fully Approved',
+                'message' => "Your timesheet for {$timesheet->month_year->format('F Y')} was finalized at L1."
+                        . ($request->comment ? " Note: {$request->comment}" : ''),
+                'reference_id' => $timesheet->id,
+                'reference_type' => PRTimesheet::class,
+                'action_url' => $this->signedPdfUrl($timesheet),
+                'action_label' => 'View approved timesheet',
+            ]);
+
+            $this->notifyPayrollTeam($timesheet);
+            AuditService::log(
+                action: 'PR_L1_FINAL_APPROVED',
+                tableName: 'pr_timesheets',
+                recordId: $timesheet->id,
+                oldValues: ['status' => 'pending_l1'],
+                newValues: ['status' => 'approved', 'final_approver_id' => $user->id, 'pdf_hash' => $timesheet->pdf_hash],
+            );
+
+            return response()->json([
+                'status' => 'success',
+                'message' => 'Timesheet finalized at L1.',
+                'data' => [
+                    'timesheet_id' => $timesheet->id,
+                    'status' => $timesheet->status,
+                    'final_approval_level' => $timesheet->final_approval_level,
+                    'pdf_url' => $this->signedPdfUrl($timesheet),
+                    'pdf_hash' => $timesheet->pdf_hash,
+                ],
+            ]);
         }
 
         // Find all active L2 approvers.
@@ -750,8 +880,13 @@ class PRTimesheetController extends Controller
             ], 422);
         }
 
+        return DB::transaction(fn () => $this->rejectL1Locked($request));
+    }
+
+    private function rejectL1Locked(Request $request)
+    {
         $user = Auth::user();
-        $timesheet = PRTimesheet::findOrFail($request->timesheet_id);
+        $timesheet = PRTimesheet::lockForUpdate()->findOrFail($request->timesheet_id);
 
         if (! Access::actsAs($user, $timesheet->level1_approver_id, 'timesheet') || $timesheet->user_id === $user->id) {
             return response()->json([
@@ -819,10 +954,15 @@ class PRTimesheetController extends Controller
             ], 422);
         }
 
+        return $this->approvalTransaction(fn (&$writtenPdf) => $this->approveL2Locked($request, $writtenPdf));
+    }
+
+    private function approveL2Locked(Request $request, ?string &$writtenPdf)
+    {
         $user = Auth::user();
 
         // Load the timesheet before performing authorization.
-        $timesheet = PRTimesheet::findOrFail($request->timesheet_id);
+        $timesheet = PRTimesheet::lockForUpdate()->findOrFail($request->timesheet_id);
 
         if (!$timesheet->canApproveL2()) {
             return response()->json([
@@ -869,6 +1009,11 @@ class PRTimesheetController extends Controller
             ], 403);
         }
 
+        $signature = $this->signatureFor($user);
+        if (! $signature) {
+            return $this->fail('Save your own approval signature in My Profile before finalizing a timesheet.');
+        }
+
         try {
             $verifiedUser = app(OtpService::class)->verify(
                 $request->input('challenge_token'),
@@ -893,18 +1038,8 @@ class PRTimesheetController extends Controller
             return $error;
         }
 
-        // Generate the approved PDF.
-        [$path, $pdfHash] = $this->storeApprovedPdf($timesheet);
-
-        // Record the actual L2 approver.
-        $timesheet->level2_approver_id = $user->id;
-        $timesheet->status = 'approved';
-        $timesheet->level2_approved_at = now();
-        $timesheet->pdf_path = $path;
-        $timesheet->pdf_hash = $pdfHash;
-        $timesheet->level2_approval_comment = $request->comment;
-
-        $timesheet->save();
+        $this->finalizeSigned($timesheet, $user, $signature, 'l2', $request->comment, $writtenPdf);
+        $pdfHash = $timesheet->pdf_hash;
 
         // Notify employee.
         Notification::create([
@@ -915,6 +1050,8 @@ class PRTimesheetController extends Controller
                 . ($request->comment ? " Note: {$request->comment}" : ''),
             'reference_id' => $timesheet->id,
             'reference_type' => PRTimesheet::class,
+            'action_url' => $this->signedPdfUrl($timesheet),
+            'action_label' => 'View approved timesheet',
         ]);
 
         // Notify payroll team.
@@ -944,7 +1081,7 @@ class PRTimesheetController extends Controller
                 'status' => $timesheet->status,
                 'level2_approver_id' => $timesheet->level2_approver_id,
                 'level2_approved_at' => $timesheet->level2_approved_at,
-                'pdf_url' => Storage::url($path),
+                'pdf_url' => $this->signedPdfUrl($timesheet),
                 'pdf_hash' => $pdfHash,
             ],
         ], 200);
@@ -968,9 +1105,14 @@ class PRTimesheetController extends Controller
             ], 422);
         }
 
+        return DB::transaction(fn () => $this->rejectL2Locked($request));
+    }
+
+    private function rejectL2Locked(Request $request)
+    {
         $user = Auth::user();
 
-        $timesheet = PRTimesheet::findOrFail($request->timesheet_id);
+        $timesheet = PRTimesheet::lockForUpdate()->findOrFail($request->timesheet_id);
 
         if (!$timesheet->canApproveL2()) {
             return response()->json([
@@ -1067,8 +1209,13 @@ class PRTimesheetController extends Controller
             ], 422);
         }
 
+        return DB::transaction(fn () => $this->recallLocked($request));
+    }
+
+    private function recallLocked(Request $request)
+    {
         $user = Auth::user();
-        $timesheet = PRTimesheet::where('user_id', $user->id)
+        $timesheet = PRTimesheet::where('user_id', $user->id)->lockForUpdate()
             ->findOrFail($request->timesheet_id);
 
         if (!$timesheet->canRecall()) {
@@ -1112,6 +1259,29 @@ class PRTimesheetController extends Controller
         ], 200);
     }
 
+    public function approvedPdf(Request $request, PRTimesheet $timesheet)
+    {
+        abort_unless($this->canViewTimesheet($request->user(), $timesheet), 403);
+        abort_unless($timesheet->isApproved() && $timesheet->pdf_path, 404);
+
+        $disk = Storage::disk($timesheet->hasSignedFinalPdf() ? 'local' : 'public');
+        abort_unless($disk->exists($timesheet->pdf_path), 404);
+
+        return $disk->response(
+            $timesheet->pdf_path,
+            'approved-timesheet-' . $timesheet->month_year->format('Y-m') . '.pdf',
+            ['Cache-Control' => 'private, no-store', 'Content-Type' => 'application/pdf'],
+        );
+    }
+
+    private function canViewTimesheet(User $user, PRTimesheet $timesheet): bool
+    {
+        return (int) $user->id === (int) $timesheet->user_id
+            || Access::actsAs($user, $timesheet->level1_approver_id, 'timesheet')
+            || Access::actsAs($user, $timesheet->level2_approver_id, 'timesheet')
+            || Access::canManageEmployee($user, $timesheet->user_id, 'timesheet');
+    }
+
     /**
      * GET /api/v1/timesheet/pr/{id}
      */
@@ -1127,10 +1297,7 @@ class PRTimesheetController extends Controller
 
         $overtimeAuth = app(TimesheetPolicyService::class)->approvedAuthorization($timesheet->user, $timesheet->month_year);
 
-        if ($user->id !== $timesheet->user_id
-            && ! Access::actsAs($user, $timesheet->level1_approver_id, 'timesheet')
-            && ! Access::actsAs($user, $timesheet->level2_approver_id, 'timesheet')
-            && ! Access::canManageEmployee($user, $timesheet->user_id, 'timesheet')) {
+        if (! $this->canViewTimesheet($user, $timesheet)) {
             return response()->json([
                 'status' => 'error',
                 'message' => 'Unauthorized to view this timesheet'
@@ -1141,6 +1308,7 @@ class PRTimesheetController extends Controller
             'status' => 'success',
             'data' => [
                 'timesheet' => $timesheet,
+                'pdf_url' => $timesheet->isApproved() && $timesheet->pdf_path ? $this->signedPdfUrl($timesheet) : null,
                 'total_hours' => $timesheet->total_hours,
                 'overtime_authorization' => $overtimeAuth,
             ]
@@ -1193,6 +1361,7 @@ class PRTimesheetController extends Controller
                     'submitted_at' => $ts->created_at,
                     'level1_approved_at' => $ts->level1_approved_at,
                     'level2_approved_at' => $ts->level2_approved_at,
+                    'final_approved_at' => $ts->approvedAt()?->toIso8601String(),
                     'rejection_reason' => $ts->level1_rejection_reason ?? $ts->level2_rejection_reason,
                 ];
             })
@@ -1329,6 +1498,11 @@ class PRTimesheetController extends Controller
             ], 422);
         }
 
+        return $this->approvalTransaction(fn (&$writtenPdf) => $this->overrideL2Locked($request, $writtenPdf));
+    }
+
+    private function overrideL2Locked(Request $request, ?string &$writtenPdf)
+    {
         $user = Auth::user();
 
         // Only authorized senior management can override.
@@ -1354,35 +1528,11 @@ class PRTimesheetController extends Controller
             ], 403);
         }
 
-        // Require 2FA.
-        if (!$user->two_factor_enabled) {
-            return response()->json([
-                'status' => 'error',
-                'message' => '2FA is not enabled. Enable Email OTP on your security page first.',
-                'requires_2fa_setup' => true,
-            ], 403);
-        }
+        $timesheet = PRTimesheet::lockForUpdate()->findOrFail($request->timesheet_id);
 
-        try {
-            $verifiedUser = app(OtpService::class)->verify(
-                $request->input('challenge_token'),
-                $request->input('2fa_code')
-            );
-        } catch (\RuntimeException $e) {
-            return response()->json([
-                'status' => 'error',
-                'message' => $e->getMessage(),
-            ], 422);
+        if ((int) $timesheet->user_id === (int) $user->id) {
+            return $this->fail('You cannot override your own timesheet.', 403);
         }
-
-        if ((int) $verifiedUser->id !== (int) $user->id) {
-            return response()->json([
-                'status' => 'error',
-                'message' => 'Verification code does not match your account.',
-            ], 403);
-        }
-
-        $timesheet = PRTimesheet::findOrFail($request->timesheet_id);
 
         if ($timesheet->status !== 'rejected') {
             return response()->json([
@@ -1419,6 +1569,39 @@ class PRTimesheetController extends Controller
             ], 403);
         }
 
+        // Require 2FA.
+        if (!$user->two_factor_enabled) {
+            return response()->json([
+                'status' => 'error',
+                'message' => '2FA is not enabled. Enable Email OTP on your security page first.',
+                'requires_2fa_setup' => true,
+            ], 403);
+        }
+
+        $signature = $this->signatureFor($user);
+        if (! $signature) {
+            return $this->fail('Save your own approval signature in My Profile before finalizing a timesheet.');
+        }
+
+        try {
+            $verifiedUser = app(OtpService::class)->verify(
+                $request->input('challenge_token'),
+                $request->input('2fa_code')
+            );
+        } catch (\RuntimeException $e) {
+            return response()->json([
+                'status' => 'error',
+                'message' => $e->getMessage(),
+            ], 422);
+        }
+
+        if ((int) $verifiedUser->id !== (int) $user->id) {
+            return response()->json([
+                'status' => 'error',
+                'message' => 'Verification code does not match your account.',
+            ], 403);
+        }
+
         $originalReason = $timesheet->level2_rejection_reason
             ?? $timesheet->level1_rejection_reason
             ?? null;
@@ -1428,21 +1611,8 @@ class PRTimesheetController extends Controller
             return $error;
         }
 
-        // Generate the approved PDF only after validation passes.
-        [$path, $pdfHash] = $this->storeApprovedPdf($timesheet);
-
-        // Record override approval.
-        $timesheet->status = 'approved';
-        $timesheet->level2_approver_id = $user->id;
-        $timesheet->level2_approved_at = now();
-
-        $timesheet->level2_rejection_reason = null;
-        $timesheet->level2_approval_comment = $request->comment;
-
-        $timesheet->pdf_path = $path;
-        $timesheet->pdf_hash = $pdfHash;
-
-        $timesheet->save();
+        $this->finalizeSigned($timesheet, $user, $signature, 'l2', $request->comment, $writtenPdf);
+        $pdfHash = $timesheet->pdf_hash;
 
         AuditService::log(
             action: 'PR_OVERRIDE_APPROVED',
@@ -1469,6 +1639,8 @@ class PRTimesheetController extends Controller
             'message' => "Your timesheet for {$timesheet->month_year->format('F Y')} has been approved by the Director. Note: {$request->comment}",
             'reference_id' => $timesheet->id,
             'reference_type' => PRTimesheet::class,
+            'action_url' => $this->signedPdfUrl($timesheet),
+            'action_label' => 'View approved timesheet',
         ]);
 
         $this->notifyPayrollTeam($timesheet);
@@ -1481,7 +1653,7 @@ class PRTimesheetController extends Controller
                 'status' => $timesheet->status,
                 'level2_approver_id' => $timesheet->level2_approver_id,
                 'level2_approved_at' => $timesheet->level2_approved_at,
-                'pdf_url' => Storage::url($path),
+                'pdf_url' => $this->signedPdfUrl($timesheet),
                 'pdf_hash' => $pdfHash,
                 'original_rejection_reason' => $originalReason,
             ],

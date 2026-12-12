@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\MorphMany;
@@ -9,6 +10,8 @@ use Illuminate\Database\Eloquent\Relations\MorphMany;
 class PRTimesheet extends Model
 {
     protected $table = 'pr_timesheets';
+
+    protected $hidden = ['final_signature_png'];
 
     protected $fillable = [
         'user_id',
@@ -41,6 +44,18 @@ class PRTimesheet extends Model
         'total_overtime_hours' => 'decimal:2',
         'total_weekend_holiday_hours' => 'decimal:2',
     ];
+
+    public function approvedAt(): ?Carbon
+    {
+        $final = $this->getRawOriginal('final_approved_at');
+
+        return $final ? Carbon::parse($final, 'UTC') : $this->level2_approved_at;
+    }
+
+    public function hasSignedFinalPdf(): bool
+    {
+        return str_starts_with((string) $this->pdf_path, 'pr-timesheets/final/');
+    }
 
     public function user(): BelongsTo
     {

@@ -94,7 +94,7 @@ class PayrollExportService
                 'total_amount' => round($lineTotal, 2),
                 'l1_approver' => $timesheet->level1Approver?->full_name,
                 'l2_approver' => $timesheet->level2Approver?->full_name,
-                'approved_date' => $timesheet->level2_approved_at?->format('Y-m-d H:i'),
+                'approved_date' => $timesheet->approvedAt()?->format('Y-m-d H:i'),
                 'pdf_hash' => $timesheet->pdf_hash,
             ];
         }
