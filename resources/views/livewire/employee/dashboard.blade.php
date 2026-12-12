@@ -290,13 +290,13 @@
                             @foreach (array_slice($upcomingMeetings, 0, 4) as $meeting)
                                 <div class="nks-meeting-item">
                                     <div class="nks-meeting-date">
-                                        <strong>{{ isset($meeting['start_time']) ? \Carbon\Carbon::parse($meeting['start_time'])->format('d') : '-' }}</strong>
-                                        <span>{{ isset($meeting['start_time']) ? \Carbon\Carbon::parse($meeting['start_time'])->format('M') : '' }}</span>
+                                        <strong>{{ isset($meeting['start_time']) ? \App\Support\MeetingTime::local($meeting['start_time'])->format('d') : '-' }}</strong>
+                                        <span>{{ isset($meeting['start_time']) ? \App\Support\MeetingTime::local($meeting['start_time'])->format('M') : '' }}</span>
                                     </div>
                                     <div class="nks-meeting-body">
                                         <strong>{{ $meeting['title'] ?? 'Meeting' }}</strong>
                                         <span>
-                                            {{ isset($meeting['start_time']) ? \Carbon\Carbon::parse($meeting['start_time'])->format('H:i') : '' }}
+                                            {{ isset($meeting['start_time']) ? \App\Support\MeetingTime::local($meeting['start_time'])->format('H:i') : '' }}
                                             @if (!empty($meeting['location']))
                                                 &middot; {{ $meeting['location'] }}
                                             @endif
