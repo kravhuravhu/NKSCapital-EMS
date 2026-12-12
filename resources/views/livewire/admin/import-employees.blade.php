@@ -1,4 +1,4 @@
-<div class="page-import-employees">
+<div class="page-import-employees" x-data="nksUploadStatus('csvFile')">
     <x-nks.loading-overlay targets="previewImport,executeImport" />
     <x-nks.notice-stack :error="$error" :success="$flash" />
 
@@ -17,22 +17,23 @@
         @if (! $imported)
             <div class="nks-field" style="margin-bottom: 16px;">
                 <label class="nks-label">CSV file <span class="nks-required">*</span></label>
-                <input type="file" wire:model="csvFile" accept=".csv,text/csv" class="nks-input"
+                <input type="file" x-ref="uploadInput" x-bind:disabled="uploadInProgress" wire:model="csvFile" accept=".csv,text/csv" class="nks-input"
                        style="height: auto; padding: 8px;">
+                <x-nks.upload-status />
                 <span class="nks-help">Max 10 MB. First row must be the header. Use the template as a starting point.</span>
             </div>
 
             <div style="display: flex; gap: 8px; margin-bottom: 20px;">
                 <button type="button" wire:click="previewImport"
                         wire:loading.attr="disabled" wire:target="previewImport"
-                        class="nks-btn nks-btn--primary">
+                        class="nks-btn nks-btn--primary" x-bind:disabled="uploadBlocked">
                     <i class="fa-solid fa-eye" wire:loading.remove wire:target="previewImport"></i>
                     <span class="nks-btn-spinner" wire:loading wire:target="previewImport"></span>
                     Preview
                 </button>
 
                 @if ($hasPreviewed && $previewCreated > 0)
-                    <button type="button" wire:click="openConfirm" class="nks-btn nks-btn--primary">
+                    <button type="button" wire:click="openConfirm" class="nks-btn nks-btn--primary" x-bind:disabled="uploadBlocked">
                         <i class="fa-solid fa-cloud-arrow-up"></i>
                         Import {{ $previewCreated }} {{ \Illuminate\Support\Str::plural('row', $previewCreated) }}
                     </button>
@@ -117,7 +118,7 @@
                     <button type="button" wire:click="closeConfirm" class="nks-btn nks-btn--outline">Cancel</button>
                     <button type="button" wire:click="executeImport"
                             wire:loading.attr="disabled" wire:target="executeImport"
-                            class="nks-btn nks-btn--primary">
+                            class="nks-btn nks-btn--primary" x-bind:disabled="uploadBlocked">
                         <i class="fa-solid fa-cloud-arrow-up" wire:loading.remove wire:target="executeImport"></i>
                         <span class="nks-btn-spinner" wire:loading wire:target="executeImport"></span>
                         Import now
