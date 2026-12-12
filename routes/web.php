@@ -12,6 +12,7 @@ use App\Livewire\Employee\Leave;
 use App\Livewire\Employee\Assets;
 use App\Livewire\Employee\Documents;
 use App\Http\Controllers\API\DocumentController;
+use App\Http\Controllers\API\PRTimesheetController;
 use App\Livewire\Employee\Projects;
 use App\Livewire\Employee\Profile;
 use App\Livewire\Employee\Security;
@@ -95,6 +96,10 @@ Route::middleware(['auth', 'api.token', '2fa.enrolled'])->get('/meetings/checkin
 })->name('meeting.checkin.perform');
 
 Route::middleware(['auth', 'api.token', '2fa.enrolled'])->prefix('portal')->name('portal.')->group(function () {
+    Route::get('/timesheets/pr/{timesheet}/approved-pdf', [PRTimesheetController::class, 'approvedPdf'])
+        ->whereNumber('timesheet')
+        ->name('timesheets.approved-pdf');
+
 
     Route::get('/dashboard', function () {
         return redirect()->route(RouteRole::dashboardRouteForUser(auth()->user()));

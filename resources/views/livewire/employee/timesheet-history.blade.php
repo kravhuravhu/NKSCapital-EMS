@@ -128,7 +128,8 @@
                                         : null;
                                     $regular = (float) ($row['total_regular_hours'] ?? $row['total_hours'] ?? 0);
                                     $overtime = (float) ($row['total_overtime_hours'] ?? 0);
-                                    $approvedAt = $row['level2_approved_at']
+                                    $approvedAt = $row['final_approved_at']
+                                        ?? $row['level2_approved_at']
                                         ?? $row['client_signature_date']
                                         ?? null;
                                 @endphp
@@ -354,8 +355,8 @@
                     @endif
 
                     <div class="tsh-detail-actions">
-                        @if (! empty($ts['pdf_path']))
-                            <a href="{{ \Illuminate\Support\Facades\Storage::disk('public')->url($ts['pdf_path']) }}"
+                        @if (! empty($detailData['pdf_url']) || ($workflow === 'ps' && ! empty($ts['pdf_path'])))
+                            <a href="{{ $detailData['pdf_url'] ?? \Illuminate\Support\Facades\Storage::disk('public')->url($ts['pdf_path']) }}"
                                target="_blank"
                                class="nks-btn nks-btn--primary nks-btn--sm">
                                 <i class="fa-solid fa-file-pdf"></i>

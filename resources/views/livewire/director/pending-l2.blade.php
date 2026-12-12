@@ -263,7 +263,7 @@
                     </button>
                     <button type="button" wire:click="submitApprove" class="nks-btn nks-btn--primary">
                         <i class="fa-solid fa-check-double"></i>
-                        Confirm Approval
+                        Sign and approve
                     </button>
                 </footer>
             </div>

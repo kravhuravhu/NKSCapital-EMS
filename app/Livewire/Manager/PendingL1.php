@@ -27,6 +27,7 @@ class PendingL1 extends Component
     public bool $showApprove = false;
     public ?int $approveId = null;
     public string $approveComment = '';
+    public string $approvalRoute = 'forward';
 
     use HandlesOnboarding;
 
@@ -79,6 +80,7 @@ class PendingL1 extends Component
     {
         $this->approveId = $id;
         $this->approveComment = '';
+        $this->approvalRoute = 'forward';
         $this->error = null;
         $this->showApprove = true;
     }
@@ -88,6 +90,7 @@ class PendingL1 extends Component
         $this->showApprove = false;
         $this->approveId = null;
         $this->approveComment = '';
+        $this->approvalRoute = 'forward';
     }
 
     public function submitApprove(): void
@@ -98,6 +101,7 @@ class PendingL1 extends Component
         $response = Api::post('/timesheet/pr/approve/l1', [
             'timesheet_id' => $this->approveId,
             'comment' => $this->approveComment ?: null,
+            'approval_route' => $this->approvalRoute,
         ]);
 
         if (! $response['ok']) {
@@ -105,7 +109,9 @@ class PendingL1 extends Component
             return;
         }
 
-        $this->flash = 'Timesheet approved and forwarded to L2.';
+        $this->flash = ($response['data']['status'] ?? null) === 'approved'
+            ? 'Timesheet finalized and ready for payroll.'
+            : 'Timesheet approved and forwarded to L2.';
         $this->closeApprove();
         $this->closeView();
         $this->load();

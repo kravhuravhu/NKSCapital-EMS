@@ -74,7 +74,7 @@ class ReportingService
                 'status' => $t->status,
                 'regular_hours' => $t->total_regular_hours,
                 'overtime_hours' => $t->total_overtime_hours,
-                'approved_at' => $t->level2_approved_at,
+                'approved_at' => $t->approvedAt(),
             ]),
         ];
     }

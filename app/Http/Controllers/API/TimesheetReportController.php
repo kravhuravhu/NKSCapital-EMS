@@ -182,10 +182,11 @@ class TimesheetReportController extends Controller
             : 0;
 
         // Average approval cycle time
-        $approvedTs = $timesheets->where('status', 'approved');
+        $approvedTs = $timesheets->where('status', 'approved')
+            ->filter(fn ($ts) => $ts->approvedAt() && $ts->created_at);
         if ($approvedTs->count() > 0) {
             $totalCycleTime = $approvedTs->sum(function ($ts) {
-                return $ts->level2_approved_at->diffInHours($ts->created_at);
+                return $ts->created_at->diffInHours($ts->approvedAt());
             });
             $stats['avg_approval_cycle_hours'] = round($totalCycleTime / $approvedTs->count(), 2);
         } else {
@@ -218,7 +219,7 @@ class TimesheetReportController extends Controller
                         'regular_hours' => (float) $ts->total_regular_hours,
                         'overtime_hours' => (float) $ts->total_overtime_hours,
                         'submitted_at' => $ts->created_at->format('Y-m-d H:i'),
-                        'approved_at' => $ts->level2_approved_at?->format('Y-m-d H:i'),
+                        'approved_at' => $ts->approvedAt()?->format('Y-m-d H:i'),
                     ];
                 }),
             ]

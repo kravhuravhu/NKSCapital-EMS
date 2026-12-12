@@ -18,7 +18,7 @@ class ApprovalSignatureService
     {
         return $actor && $actor->is_active
             && ! session()->has('impersonated_by_user_id')
-            && RoleCheck::has($actor, ['manager', 'director', 'operational_manager']);
+            && RoleCheck::has($actor, ['manager', 'director', 'operational_manager', 'admin', 'super_admin']);
     }
 
     public function current(User $actor): ?object

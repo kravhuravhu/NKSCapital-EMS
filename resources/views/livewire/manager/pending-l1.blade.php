@@ -232,6 +232,14 @@
                 </header>
                 <div class="l1-modal-body">
                     <div class="nks-field">
+                        <label class="nks-label" for="l1-approval-route">Approval decision</label>
+                        <select id="l1-approval-route" wire:model="approvalRoute" class="nks-select">
+                            <option value="forward">Approve and send to L2</option>
+                            <option value="final">Approve as final using my saved signature</option>
+                        </select>
+                        <p>The Operational Manager is notified either way. Final approval makes the timesheet available to payroll.</p>
+                    </div>
+                    <div class="nks-field">
                         <label class="nks-label">Comment to employee (optional)</label>
                         <textarea wire:model="approveComment"
                                   class="nks-textarea"

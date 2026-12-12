@@ -598,7 +598,7 @@
                     @if ($workflow === 'ps')
                         Your timesheet must be signed by the client. Once uploaded, it is emailed to the client manager and stored for the Operational Manager.
                     @else
-                        Your timesheet goes through two approvals, first the Project Manager then the Operational Manager. Payroll receives the final approved copy automatically.
+                        Your manager can finalize your timesheet or send it to the Operational Manager for final approval. Payroll receives the approved copy.
                     @endif
                 </span>
             </div>
