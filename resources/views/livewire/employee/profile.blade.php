@@ -329,6 +329,10 @@
                     </a>
                 </div>
             </div>
+
+            @if ($canManageSignature)
+                @include('livewire.employee.approval-signature')
+            @endif
         @else
             @livewire('employee.security', ['embedded' => true])
         @endif

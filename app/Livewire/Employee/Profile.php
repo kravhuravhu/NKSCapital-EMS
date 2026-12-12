@@ -2,10 +2,12 @@
 
 namespace App\Livewire\Employee;
 
+use App\Services\ApprovalSignatureService;
 use App\Support\Api;
 use Carbon\Carbon;
 use Livewire\Component;
 use Livewire\WithFileUploads;
+use Illuminate\Validation\ValidationException;
 use App\Livewire\Concerns\HasFlashMessages;
 
 class Profile extends Component
@@ -198,9 +200,35 @@ class Profile extends Component
         return trim("{$years}y {$months}m");
     }
 
+    public function saveApprovalSignature(string $source, string $png): void
+    {
+        $service = app(ApprovalSignatureService::class);
+        $actor = auth()->user();
+        abort_unless($service->canManageOwnSignature($actor), 403);
+
+        $this->error = null;
+        $this->flash = null;
+
+        try {
+            $service->save($actor, $source, $png);
+        } catch (ValidationException $exception) {
+            $this->error = $exception->validator->errors()->first();
+            return;
+        }
+
+        $this->flash = 'Approval signature saved.';
+    }
+
     public function render()
     {
-        return view('livewire.employee.profile')
+        $service = app(ApprovalSignatureService::class);
+        $actor = auth()->user();
+        $canManageSignature = $service->canManageOwnSignature($actor);
+        $signature = $canManageSignature && ! $this->loading && $this->activeTab === 'personal'
+            ? $service->current($actor)
+            : null;
+
+        return view('livewire.employee.profile', compact('canManageSignature', 'signature'))
             ->layout('layouts.portal', ['title' => 'My Profile', 'breadcrumb' => 'Profile']);
     }
 }
