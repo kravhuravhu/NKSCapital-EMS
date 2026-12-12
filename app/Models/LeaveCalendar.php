@@ -21,7 +21,7 @@ class LeaveCalendar extends Model
     ];
 
     protected $casts = [
-        'leave_date' => 'date',
+        'leave_date' => 'date:Y-m-d',
         'is_approved' => 'boolean',
         'is_pending_proof' => 'boolean',
         'is_unpaid_conversion' => 'boolean',

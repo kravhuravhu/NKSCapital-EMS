@@ -25,8 +25,8 @@ class Project extends Model
     protected $casts = [
         'budgeted_hours' => 'decimal:2',
         'hourly_rate' => 'decimal:2',
-        'start_date' => 'date',
-        'end_date' => 'date',
+        'start_date' => 'date:Y-m-d',
+        'end_date' => 'date:Y-m-d',
     ];
 
     public function client(): BelongsTo

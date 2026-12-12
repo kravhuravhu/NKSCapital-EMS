@@ -26,9 +26,9 @@ class AssetCustodyHistory extends Model
     ];
 
     protected $casts = [
-        'checkout_date' => 'date',
-        'expected_return_date' => 'date',
-        'actual_return_date' => 'date',
+        'checkout_date' => 'date:Y-m-d',
+        'expected_return_date' => 'date:Y-m-d',
+        'actual_return_date' => 'date:Y-m-d',
     ];
 
     public function asset(): BelongsTo

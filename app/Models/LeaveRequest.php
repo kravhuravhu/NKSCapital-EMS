@@ -37,8 +37,8 @@ class LeaveRequest extends Model
     ];
 
     protected $casts = [
-        'start_date' => 'date',
-        'end_date' => 'date',
+        'start_date' => 'date:Y-m-d',
+        'end_date' => 'date:Y-m-d',
         'days_taken' => 'decimal:2',
         'partial_approved_days' => 'decimal:2',
         'approved_at' => 'datetime',
