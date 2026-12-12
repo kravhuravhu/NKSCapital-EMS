@@ -316,11 +316,9 @@ class LeaveAccrualService
             $type = $config->leave_type;
             $keep = $config->is_carryover_allowed ? (float) $config->max_carryover : 0.0;
 
-            if ($config->is_carryover_allowed && $limit <= 0) {
+            if ($config->is_carryover_allowed && $keep <= 0) {
                 continue;
             }
-
-            $keep = $config->is_carryover_allowed ? $limit : 0.0;
 
             User::where('is_active', true)->whereIn('employee_type', ['ps', 'pr'])->orderBy('id')
                 ->chunkById(200, function ($users) use ($type, $keep, $period, $apply, &$result) {

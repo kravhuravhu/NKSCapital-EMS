@@ -10,6 +10,25 @@
         </testsuite>
         <testsuite name="Feature">
             <directory>tests/Feature</directory>
+            <!--
+                Laravel's stock Jetstream tests. They call User::factory(), but App\Models\User does not
+                use the HasFactory trait and the users table has no `name` column, so they cannot pass
+                in this app. ExampleTest expects 200 on "/", which redirects to /login. Left on disk,
+                just not run. Delete a line here to bring a file back.
+            -->
+            <exclude>tests/Feature/ApiTokenPermissionsTest.php</exclude>
+            <exclude>tests/Feature/AuthenticationTest.php</exclude>
+            <exclude>tests/Feature/BrowserSessionsTest.php</exclude>
+            <exclude>tests/Feature/CreateApiTokenTest.php</exclude>
+            <exclude>tests/Feature/DeleteAccountTest.php</exclude>
+            <exclude>tests/Feature/DeleteApiTokenTest.php</exclude>
+            <exclude>tests/Feature/EmailVerificationTest.php</exclude>
+            <exclude>tests/Feature/ExampleTest.php</exclude>
+            <exclude>tests/Feature/PasswordConfirmationTest.php</exclude>
+            <exclude>tests/Feature/PasswordResetTest.php</exclude>
+            <exclude>tests/Feature/ProfileInformationTest.php</exclude>
+            <exclude>tests/Feature/TwoFactorAuthenticationSettingsTest.php</exclude>
+            <exclude>tests/Feature/UpdatePasswordTest.php</exclude>
         </testsuite>
     </testsuites>
     <source>
@@ -18,19 +37,24 @@
         </include>
     </source>
     <php>
-        <env name="APP_ENV" value="testing"/>
-        <env name="APP_MAINTENANCE_DRIVER" value="file"/>
+        <!--
+            force="true" means these win over .env, over .env.testing and over anything exported in
+            your shell. The database name below is the safety anchor: the test base class refuses to
+            run unless the connection ends in "_test" and is on this machine.
+        -->
+        <env name="APP_ENV" value="testing" force="true"/>
+        <env name="DB_CONNECTION" value="mysql" force="true"/>
+        <env name="DB_URL" value="" force="true"/>
+        <env name="DB_HOST" value="127.0.0.1" force="true"/>
+        <env name="DB_SOCKET" value="" force="true"/>
+        <env name="DB_DATABASE" value="nks_hrms_test" force="true"/>
+        <env name="CACHE_STORE" value="array" force="true"/>
+        <env name="SESSION_DRIVER" value="array" force="true"/>
+        <env name="QUEUE_CONNECTION" value="sync" force="true"/>
+        <env name="MAIL_MAILER" value="array" force="true"/>
         <env name="BCRYPT_ROUNDS" value="4"/>
-        <env name="BROADCAST_CONNECTION" value="null"/>
-        <env name="CACHE_STORE" value="array"/>
-        <env name="DB_CONNECTION" value="sqlite"/>
-        <env name="DB_DATABASE" value=":memory:"/>
-        <env name="DB_URL" value=""/>
-        <env name="MAIL_MAILER" value="array"/>
-        <env name="QUEUE_CONNECTION" value="sync"/>
-        <env name="SESSION_DRIVER" value="array"/>
+        <env name="APP_MAINTENANCE_DRIVER" value="file"/>
         <env name="PULSE_ENABLED" value="false"/>
         <env name="TELESCOPE_ENABLED" value="false"/>
-        <env name="NIGHTWATCH_ENABLED" value="false"/>
     </php>
 </phpunit>

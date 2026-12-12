@@ -36,7 +36,7 @@ class RouteRole
 
     public static function groupFor(?string $role): string
     {
-        return self::GROUP_MAP[$role] ?? 'employee';
+        return self::GROUP_MAP[$role ?? ''] ?? 'employee';
     }
 
     public static function groupForUser(?User $user): string

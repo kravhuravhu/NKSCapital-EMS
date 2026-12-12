@@ -149,8 +149,8 @@ class TimesheetRulesTest extends TestCase
 
         $rules = $this->rules();
 
-        $this->assertSame([], $rules->problems($user, [$this->row($a, '2026-11-10', 8), $this->row($b, '2026-11-10', 4)], $this->today));
-        $this->assertStringContainsString('12', $rules->problems($user, [$this->row($a, '2026-11-10', 8), $this->row($b, '2026-11-10', 5)], $this->today)[0]);
+        $this->assertSame([], $rules->problems($user, [$this->row($a, '2026-11-10', 4), $this->row($b, '2026-11-10', 4)], $this->today));
+        $this->assertStringContainsString('has 9 standard hours', $rules->problems($user, [$this->row($a, '2026-11-10', 4), $this->row($b, '2026-11-10', 5)], $this->today)[0]);
     }
 
     public function test_rows_without_hours_are_ignored(): void

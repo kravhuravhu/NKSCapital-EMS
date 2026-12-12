@@ -42,7 +42,7 @@ class PayrollHoursTest extends TestCase
         $user = $this->makeUser();
         $sheet = $this->makeTimesheet($user, '2026-11-01', 'approved');
         $this->addWorkRow($sheet, '2026-11-10', 8);
-        $sheet->update(['exported_to_payroll' => true]);
+        $sheet->forceFill(['exported_to_payroll' => true])->save();
 
         $service = app(PayrollExportService::class);
 
