@@ -3,7 +3,6 @@
 namespace App\Services;
 
 use App\Models\AuditLog;
-use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Request;
@@ -11,6 +10,7 @@ use Illuminate\Support\Facades\Request;
 class AuditService
 {
     protected const LOCK_ROW_ID = 1;
+    private const CANONICAL_PREFIX = 'v2:';
 
     public static function log(
         string $action,
@@ -51,19 +51,20 @@ class AuditService
             $responseStatus, $responseSize, $memoryPeakKb, $isSlow, $severity,
             $sessionId, $impersonatedByUserId
         ) {
+            DB::table('audit_chain_locks')->insertOrIgnore(['id' => self::LOCK_ROW_ID]);
             DB::table('audit_chain_locks')->where('id', self::LOCK_ROW_ID)->lockForUpdate()->first();
 
-            $lastLog = AuditLog::orderBy('id', 'desc')->first();
+            $lastLog = AuditLog::orderByDesc('id')->lockForUpdate()->first();
             $previousHash = $lastLog ? $lastLog->chain_hash : '0';
 
             $userId = $userId ?? Auth::id();
             $ipAddress = $ipAddress ?? Request::ip();
             $userAgent = $userAgent ?? Request::userAgent();
-            $timestamp = now();
+            $timestamp = now()->startOfSecond();
             $severity = $severity ?? self::severityFromLogType($logType);
             $environment = app()->environment();
 
-            $payload = self::buildPayload([
+            $payloadHash = self::canonicalHash([
                 'previous_hash' => $previousHash,
                 'user_id' => $userId,
                 'ip_address' => $ipAddress,
@@ -79,7 +80,6 @@ class AuditService
                 'timestamp' => $timestamp,
             ]);
 
-            $payloadHash = hash('sha256', $payload);
             $chainHash = hash('sha256', $previousHash . $payloadHash);
 
             // Pass arrays directly — AuditLog::$casts handles JSON encoding once
@@ -135,34 +135,15 @@ class AuditService
     {
         $logs = AuditLog::orderBy('id', 'asc')->get();
         $previousHash = '0';
-        $isValid = true;
         $brokenAt = null;
+        $failure = null;
+        $checked = 0;
 
         foreach ($logs as $log) {
-            $oldValues = is_string($log->old_values) ? json_decode($log->old_values, true) : $log->old_values;
-            $newValues = is_string($log->new_values) ? json_decode($log->new_values, true) : $log->new_values;
+            $checked++;
+            $failure = self::rowFailure($log, $previousHash);
 
-            $payload = self::buildPayload([
-                'previous_hash' => $log->previous_hash,
-                'user_id' => $log->user_id,
-                'ip_address' => $log->ip_address,
-                'action' => $log->action,
-                'log_type' => $log->log_type,
-                'severity' => $log->severity,
-                'http_status' => $log->http_status,
-                'table_name' => $log->table_name,
-                'record_id' => $log->record_id,
-                'old_values' => $oldValues,
-                'new_values' => $newValues,
-                'user_agent' => $log->user_agent,
-                'timestamp' => $log->timestamp,
-            ]);
-
-            $expectedPayloadHash = hash('sha256', $payload);
-            $expectedChainHash = hash('sha256', $log->previous_hash . $expectedPayloadHash);
-
-            if ($expectedChainHash !== $log->chain_hash || $log->previous_hash !== $previousHash) {
-                $isValid = false;
+            if ($failure !== null) {
                 $brokenAt = $log->id;
                 break;
             }
@@ -171,22 +152,98 @@ class AuditService
         }
 
         return [
-            'is_valid' => $isValid,
+            'is_valid' => $failure === null,
             'total_logs' => $logs->count(),
+            'checked_logs' => $checked,
             'broken_at' => $brokenAt,
+            'failure' => $failure,
             'verified_at' => now()->toIso8601String(),
         ];
     }
 
-    protected static function buildPayload(array $fields): string
+    private static function rowFailure(AuditLog $log, string $previousHash): ?string
     {
-        $fields['timestamp'] = self::formatTimestamp($fields['timestamp']);
-        return json_encode($fields);
+        if ($log->previous_hash !== $previousHash) {
+            return 'previous_hash';
+        }
+
+        if (! hash_equals(hash('sha256', $previousHash . $log->payload_hash), $log->chain_hash)) {
+            return 'chain_hash';
+        }
+
+        $canonical = str_starts_with($log->payload_hash, self::CANONICAL_PREFIX);
+        $fields = [
+            'previous_hash' => $log->previous_hash,
+            'user_id' => $log->user_id,
+            'ip_address' => $log->ip_address,
+            'action' => $log->action,
+            'log_type' => $log->log_type,
+            'severity' => $log->severity,
+            'http_status' => $log->http_status,
+            'table_name' => $log->table_name,
+            'record_id' => $log->record_id,
+            'old_values' => self::readValues($log, 'old_values', $canonical),
+            'new_values' => self::readValues($log, 'new_values', $canonical),
+            'user_agent' => $log->user_agent,
+            'timestamp' => $log->timestamp,
+        ];
+
+        if ($canonical) {
+            try {
+                $expected = self::canonicalHash($fields);
+            } catch (\JsonException) {
+                return 'payload_hash';
+            }
+        } else {
+            // Use the original payload format for entries already on record.
+            $fields['timestamp'] = $log->timestamp->format('Y-m-d\TH:i:s.uP');
+            $json = json_encode($fields);
+            if ($json === false) {
+                return 'payload_hash';
+            }
+            $expected = hash('sha256', $json);
+        }
+
+        return hash_equals($expected, $log->payload_hash) ? null : 'payload_hash';
     }
 
-    protected static function formatTimestamp(Carbon $ts): string
+    private static function readValues(AuditLog $log, string $column, bool $canonical): mixed
     {
-        return $ts->format('Y-m-d\TH:i:s.uP');
+        if ($canonical) {
+            // Decode objects as objects so {} and [] stay distinct.
+            $raw = $log->getRawOriginal($column);
+
+            return $raw === null ? null : json_decode($raw);
+        }
+
+        $value = $log->{$column};
+
+        return is_string($value) ? json_decode($value, true) : $value;
+    }
+
+    private static function canonicalHash(array $fields): string
+    {
+        // Match the database wall time, at the precision written by Eloquent.
+        $fields['timestamp'] = $fields['timestamp']->format('Y-m-d H:i:s.u');
+
+        // Apply PHP's JSON value conversion once before sorting objects. The
+        // database may reorder object keys, but list order carries meaning.
+        $json = json_encode($fields, JSON_THROW_ON_ERROR);
+        $normalized = self::sortObjects(json_decode($json, false, 512, JSON_THROW_ON_ERROR));
+
+        return self::CANONICAL_PREFIX . hash('sha256', json_encode($normalized, JSON_THROW_ON_ERROR));
+    }
+
+    private static function sortObjects(mixed $value): mixed
+    {
+        if (is_object($value)) {
+            $members = get_object_vars($value);
+            ksort($members, SORT_STRING);
+
+            return (object) array_map(self::sortObjects(...), $members);
+        }
+
+        return is_array($value) ? array_map(self::sortObjects(...), $value) : $value;
     }
 
     protected static function severityFromLogType(string $logType): string

@@ -66,9 +66,16 @@
                         {{ $chainResult['is_valid'] ? 'Chain integrity verified' : 'Chain integrity failed' }}
                     </strong>
                     <span>
-                        {{ $chainResult['total_logs'] ?? 0 }} entries checked
+                        {{ $chainResult['checked_logs'] ?? $chainResult['total_logs'] ?? 0 }} of {{ $chainResult['total_logs'] ?? 0 }} entries checked
                         @if (! $chainResult['is_valid'] && ! empty($chainResult['broken_at']))
                             &middot; broken at log #{{ $chainResult['broken_at'] }}
+                            @if (! empty($chainResult['failure']))
+                                &middot; {{ match ($chainResult['failure']) {
+                                    'previous_hash' => 'Link to previous entry differs',
+                                    'chain_hash' => 'Stored chain hash differs',
+                                    default => 'Entry contents do not match the stored payload hash',
+                                } }}
+                            @endif
                         @endif
                     </span>
                 </div>

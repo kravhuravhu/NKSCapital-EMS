@@ -1,0 +1,427 @@
+Subject: Stabilize new audit hashes and preserve historical evidence
+Baseline: 8cb21935dd2fa3b56e74ff6a7f48f3441db22881
+
+diff --git a/app/Console/Commands/RehashAuditChain.php b/app/Console/Commands/RehashAuditChain.php
+index febca8c..c6e5cab 100644
+--- a/app/Console/Commands/RehashAuditChain.php
++++ b/app/Console/Commands/RehashAuditChain.php
+@@ -2,100 +2,31 @@
+ 
+ namespace App\Console\Commands;
+ 
+-use App\Models\AuditLog;
++use App\Services\AuditService;
+ use Illuminate\Console\Command;
+-use Illuminate\Support\Facades\DB;
+ 
+ class RehashAuditChain extends Command
+ {
+-    protected $signature = 'audit:rehash {--force : Actually write the new hashes without prompting}';
+-    protected $description = 'Recompute payload_hash and chain_hash using the current timestamp format (microsecond precision)';
++    protected $signature = 'audit:rehash {--force : Historical option, refused to preserve audit evidence}';
++    protected $description = 'Check existing audit hashes without rewriting the audit chain';
+ 
+     public function handle(): int
+     {
+-        $this->info('Scanning audit chain...');
+-
+-        $total = AuditLog::count();
+-        $mismatch = 0;
+-        $rehashed = 0;
+-
+-        // First pass, count mismatches without writing.
+-        foreach (AuditLog::orderBy('id')->cursor() as $log) {
+-            $payload = json_encode([
+-                'previous_hash' => $log->previous_hash,
+-                'user_id' => $log->user_id,
+-                'ip_address' => $log->ip_address,
+-                'action' => $log->action,
+-                'log_type' => $log->log_type,
+-                'severity' => $log->severity,
+-                'http_status' => $log->http_status,
+-                'table_name' => $log->table_name,
+-                'record_id' => $log->record_id,
+-                'old_values' => $log->old_values,
+-                'new_values' => $log->new_values,
+-                'user_agent' => $log->user_agent,
+-                'timestamp' => $log->timestamp->format('Y-m-d\TH:i:s.uP'),
+-            ]);
+-
+-            if (hash('sha256', $payload) !== $log->payload_hash) {
+-                $mismatch++;
+-            }
++        if ($this->option('force')) {
++            $this->error('Audit hashes cannot be rewritten by this command.');
++            return self::FAILURE;
+         }
+ 
+-        $this->info("Total rows: {$total}  Mismatches: {$mismatch}");
++        $result = AuditService::verifyChain();
++        $this->info("Checked {$result['checked_logs']} of {$result['total_logs']} audit entries.");
+ 
+-        if ($mismatch === 0) {
+-            $this->info('Chain is already using the current format. Nothing to do.');
+-            return self::SUCCESS;
++        if (! $result['is_valid']) {
++            $this->error("Audit verification failed at log #{$result['broken_at']} ({$result['failure']}).");
++            return self::FAILURE;
+         }
+ 
+-        if (!$this->option('force')) {
+-            $this->warn('Run again with --force to rewrite.');
+-            return self::SUCCESS;
+-        }
+-
+-        DB::transaction(function () use (&$rehashed) {
+-            DB::table('audit_chain_locks')->where('id', 1)->lockForUpdate()->first();
+-
+-            $previousHash = '0';
+-
+-            foreach (AuditLog::orderBy('id')->cursor() as $log) {
+-                $payload = json_encode([
+-                    'previous_hash' => $previousHash,
+-                    'user_id' => $log->user_id,
+-                    'ip_address' => $log->ip_address,
+-                    'action' => $log->action,
+-                    'log_type' => $log->log_type,
+-                    'severity' => $log->severity,
+-                    'http_status' => $log->http_status,
+-                    'table_name' => $log->table_name,
+-                    'record_id' => $log->record_id,
+-                    'old_values' => $log->old_values,
+-                    'new_values' => $log->new_values,
+-                    'user_agent' => $log->user_agent,
+-                    'timestamp' => $log->timestamp->format('Y-m-d\TH:i:s.uP'),
+-                ]);
+-
+-                $payloadHash = hash('sha256', $payload);
+-                $chainHash = hash('sha256', $previousHash . $payloadHash);
+-
+-                if ($log->previous_hash !== $previousHash
+-                    || $log->payload_hash !== $payloadHash
+-                    || $log->chain_hash !== $chainHash) {
+-                    DB::table('audit_logs')->where('id', $log->id)->update([
+-                        'previous_hash' => $previousHash,
+-                        'payload_hash' => $payloadHash,
+-                        'chain_hash' => $chainHash,
+-                    ]);
+-                    $rehashed++;
+-                }
+-
+-                $previousHash = $chainHash;
+-            }
+-        });
+-
+-        $this->info("Rehashed {$rehashed} rows.");
++        $this->info('Audit chain verified.');
+ 
+         return self::SUCCESS;
+     }
+-}
+\ No newline at end of file
++}
+diff --git a/app/Services/AuditService.php b/app/Services/AuditService.php
+index c5fd047..c73cdf7 100644
+--- a/app/Services/AuditService.php
++++ b/app/Services/AuditService.php
+@@ -3,7 +3,6 @@
+ namespace App\Services;
+ 
+ use App\Models\AuditLog;
+-use Illuminate\Support\Carbon;
+ use Illuminate\Support\Facades\Auth;
+ use Illuminate\Support\Facades\DB;
+ use Illuminate\Support\Facades\Request;
+@@ -11,6 +10,7 @@
+ class AuditService
+ {
+     protected const LOCK_ROW_ID = 1;
++    private const CANONICAL_PREFIX = 'v2:';
+ 
+     public static function log(
+         string $action,
+@@ -51,19 +51,20 @@ public static function log(
+             $responseStatus, $responseSize, $memoryPeakKb, $isSlow, $severity,
+             $sessionId, $impersonatedByUserId
+         ) {
++            DB::table('audit_chain_locks')->insertOrIgnore(['id' => self::LOCK_ROW_ID]);
+             DB::table('audit_chain_locks')->where('id', self::LOCK_ROW_ID)->lockForUpdate()->first();
+ 
+-            $lastLog = AuditLog::orderBy('id', 'desc')->first();
++            $lastLog = AuditLog::orderByDesc('id')->lockForUpdate()->first();
+             $previousHash = $lastLog ? $lastLog->chain_hash : '0';
+ 
+             $userId = $userId ?? Auth::id();
+             $ipAddress = $ipAddress ?? Request::ip();
+             $userAgent = $userAgent ?? Request::userAgent();
+-            $timestamp = now();
++            $timestamp = now()->startOfSecond();
+             $severity = $severity ?? self::severityFromLogType($logType);
+             $environment = app()->environment();
+ 
+-            $payload = self::buildPayload([
++            $payloadHash = self::canonicalHash([
+                 'previous_hash' => $previousHash,
+                 'user_id' => $userId,
+                 'ip_address' => $ipAddress,
+@@ -79,7 +80,6 @@ public static function log(
+                 'timestamp' => $timestamp,
+             ]);
+ 
+-            $payloadHash = hash('sha256', $payload);
+             $chainHash = hash('sha256', $previousHash . $payloadHash);
+ 
+             // Pass arrays directly — AuditLog::$casts handles JSON encoding once
+@@ -135,34 +135,15 @@ public static function verifyChain(): array
+     {
+         $logs = AuditLog::orderBy('id', 'asc')->get();
+         $previousHash = '0';
+-        $isValid = true;
+         $brokenAt = null;
++        $failure = null;
++        $checked = 0;
+ 
+         foreach ($logs as $log) {
+-            $oldValues = is_string($log->old_values) ? json_decode($log->old_values, true) : $log->old_values;
+-            $newValues = is_string($log->new_values) ? json_decode($log->new_values, true) : $log->new_values;
+-
+-            $payload = self::buildPayload([
+-                'previous_hash' => $log->previous_hash,
+-                'user_id' => $log->user_id,
+-                'ip_address' => $log->ip_address,
+-                'action' => $log->action,
+-                'log_type' => $log->log_type,
+-                'severity' => $log->severity,
+-                'http_status' => $log->http_status,
+-                'table_name' => $log->table_name,
+-                'record_id' => $log->record_id,
+-                'old_values' => $oldValues,
+-                'new_values' => $newValues,
+-                'user_agent' => $log->user_agent,
+-                'timestamp' => $log->timestamp,
+-            ]);
+-
+-            $expectedPayloadHash = hash('sha256', $payload);
+-            $expectedChainHash = hash('sha256', $log->previous_hash . $expectedPayloadHash);
++            $checked++;
++            $failure = self::rowFailure($log, $previousHash);
+ 
+-            if ($expectedChainHash !== $log->chain_hash || $log->previous_hash !== $previousHash) {
+-                $isValid = false;
++            if ($failure !== null) {
+                 $brokenAt = $log->id;
+                 break;
+             }
+@@ -171,22 +152,98 @@ public static function verifyChain(): array
+         }
+ 
+         return [
+-            'is_valid' => $isValid,
++            'is_valid' => $failure === null,
+             'total_logs' => $logs->count(),
++            'checked_logs' => $checked,
+             'broken_at' => $brokenAt,
++            'failure' => $failure,
+             'verified_at' => now()->toIso8601String(),
+         ];
+     }
+ 
+-    protected static function buildPayload(array $fields): string
++    private static function rowFailure(AuditLog $log, string $previousHash): ?string
+     {
+-        $fields['timestamp'] = self::formatTimestamp($fields['timestamp']);
+-        return json_encode($fields);
++        if ($log->previous_hash !== $previousHash) {
++            return 'previous_hash';
++        }
++
++        if (! hash_equals(hash('sha256', $previousHash . $log->payload_hash), $log->chain_hash)) {
++            return 'chain_hash';
++        }
++
++        $canonical = str_starts_with($log->payload_hash, self::CANONICAL_PREFIX);
++        $fields = [
++            'previous_hash' => $log->previous_hash,
++            'user_id' => $log->user_id,
++            'ip_address' => $log->ip_address,
++            'action' => $log->action,
++            'log_type' => $log->log_type,
++            'severity' => $log->severity,
++            'http_status' => $log->http_status,
++            'table_name' => $log->table_name,
++            'record_id' => $log->record_id,
++            'old_values' => self::readValues($log, 'old_values', $canonical),
++            'new_values' => self::readValues($log, 'new_values', $canonical),
++            'user_agent' => $log->user_agent,
++            'timestamp' => $log->timestamp,
++        ];
++
++        if ($canonical) {
++            try {
++                $expected = self::canonicalHash($fields);
++            } catch (\JsonException) {
++                return 'payload_hash';
++            }
++        } else {
++            // Use the original payload format for entries already on record.
++            $fields['timestamp'] = $log->timestamp->format('Y-m-d\TH:i:s.uP');
++            $json = json_encode($fields);
++            if ($json === false) {
++                return 'payload_hash';
++            }
++            $expected = hash('sha256', $json);
++        }
++
++        return hash_equals($expected, $log->payload_hash) ? null : 'payload_hash';
+     }
+ 
+-    protected static function formatTimestamp(Carbon $ts): string
++    private static function readValues(AuditLog $log, string $column, bool $canonical): mixed
+     {
+-        return $ts->format('Y-m-d\TH:i:s.uP');
++        if ($canonical) {
++            // Decode objects as objects so {} and [] stay distinct.
++            $raw = $log->getRawOriginal($column);
++
++            return $raw === null ? null : json_decode($raw);
++        }
++
++        $value = $log->{$column};
++
++        return is_string($value) ? json_decode($value, true) : $value;
++    }
++
++    private static function canonicalHash(array $fields): string
++    {
++        // Match the database wall time, at the precision written by Eloquent.
++        $fields['timestamp'] = $fields['timestamp']->format('Y-m-d H:i:s.u');
++
++        // Apply PHP's JSON value conversion once before sorting objects. The
++        // database may reorder object keys, but list order carries meaning.
++        $json = json_encode($fields, JSON_THROW_ON_ERROR);
++        $normalized = self::sortObjects(json_decode($json, false, 512, JSON_THROW_ON_ERROR));
++
++        return self::CANONICAL_PREFIX . hash('sha256', json_encode($normalized, JSON_THROW_ON_ERROR));
++    }
++
++    private static function sortObjects(mixed $value): mixed
++    {
++        if (is_object($value)) {
++            $members = get_object_vars($value);
++            ksort($members, SORT_STRING);
++
++            return (object) array_map(self::sortObjects(...), $members);
++        }
++
++        return is_array($value) ? array_map(self::sortObjects(...), $value) : $value;
+     }
+ 
+     protected static function severityFromLogType(string $logType): string
+diff --git a/resources/views/livewire/director/audit-log.blade.php b/resources/views/livewire/director/audit-log.blade.php
+index aae880e..085704b 100644
+--- a/resources/views/livewire/director/audit-log.blade.php
++++ b/resources/views/livewire/director/audit-log.blade.php
+@@ -66,9 +66,16 @@ class="nks-btn nks-btn--outline nks-btn--sm">
+                         {{ $chainResult['is_valid'] ? 'Chain integrity verified' : 'Chain integrity failed' }}
+                     </strong>
+                     <span>
+-                        {{ $chainResult['total_logs'] ?? 0 }} entries checked
++                        {{ $chainResult['checked_logs'] ?? $chainResult['total_logs'] ?? 0 }} of {{ $chainResult['total_logs'] ?? 0 }} entries checked
+                         @if (! $chainResult['is_valid'] && ! empty($chainResult['broken_at']))
+                             &middot; broken at log #{{ $chainResult['broken_at'] }}
++                            @if (! empty($chainResult['failure']))
++                                &middot; {{ match ($chainResult['failure']) {
++                                    'previous_hash' => 'Link to previous entry differs',
++                                    'chain_hash' => 'Stored chain hash differs',
++                                    default => 'Entry contents do not match the stored payload hash',
++                                } }}
++                            @endif
+                         @endif
+                     </span>
+                 </div>
+diff --git a/tests/Feature/Audit/AuditChainIntegrityTest.php b/tests/Feature/Audit/AuditChainIntegrityTest.php
+new file mode 100644
+index 0000000..a4256be
+--- /dev/null
++++ b/tests/Feature/Audit/AuditChainIntegrityTest.php
+@@ -0,0 +1,80 @@
++<?php
++
++namespace Tests\Feature\Audit;
++
++use App\Models\AuditLog;
++use App\Services\AuditService;
++use Illuminate\Foundation\Testing\RefreshDatabase;
++use Illuminate\Support\Facades\DB;
++use Tests\TestCase;
++
++class AuditChainIntegrityTest extends TestCase
++{
++    use RefreshDatabase;
++
++    public function test_new_entries_verify_after_json_and_timestamp_storage(): void
++    {
++        $this->travelTo(now()->setMicrosecond(123456));
++
++        $first = AuditService::log('QA_AUDIT_FIRST', 'qa', 1, newValues: [
++            'zebra' => ['long_key' => 1, 'a' => 2],
++            'list' => [3, 1, 2],
++            'blank' => (object) [],
++            'a' => 4,
++        ]);
++        $second = AuditService::log('QA_AUDIT_SECOND', 'qa', 2, oldValues: []);
++
++        $this->assertSame($first->chain_hash, $second->previous_hash);
++        $result = AuditService::verifyChain();
++        $this->assertTrue($result['is_valid']);
++        $this->assertSame(2, $result['checked_logs']);
++    }
++
++    public function test_verification_reports_payload_changes_without_rewriting_history(): void
++    {
++        $first = AuditService::log('QA_AUDIT_FIRST', 'qa', 1, newValues: ['list' => [1, 2, 3]]);
++        $second = AuditService::log('QA_AUDIT_SECOND', 'qa', 2);
++
++        // Only this disposable test row simulates a changed payload.
++        DB::table('audit_logs')->where('id', $first->id)->update([
++            'new_values' => json_encode(['list' => [3, 2, 1]], JSON_THROW_ON_ERROR),
++        ]);
++
++        $result = AuditService::verifyChain();
++        $this->assertFalse($result['is_valid']);
++        $this->assertSame($first->id, $result['broken_at']);
++        $this->assertSame('payload_hash', $result['failure']);
++        $this->assertSame(1, $result['checked_logs']);
++        $this->assertSame(2, $result['total_logs']);
++        $this->assertSame($first->payload_hash, $first->fresh()->payload_hash);
++        $this->assertSame($second->chain_hash, $second->fresh()->chain_hash);
++    }
++
++    public function test_untouched_legacy_row_can_still_verify(): void
++    {
++        $fields = [
++            'previous_hash' => '0',
++            'user_id' => null,
++            'ip_address' => null,
++            'action' => 'QA_AUDIT_LEGACY',
++            'log_type' => 'info',
++            'severity' => 'info',
++            'http_status' => null,
++            'table_name' => 'qa',
++            'record_id' => 1,
++            'old_values' => null,
++            'new_values' => null,
++            'user_agent' => null,
++            'timestamp' => now()->startOfSecond(),
++        ];
++        $legacy = $fields;
++        $legacy['timestamp'] = $fields['timestamp']->format('Y-m-d\TH:i:s.uP');
++        $payloadHash = hash('sha256', json_encode($legacy, JSON_THROW_ON_ERROR));
++        AuditLog::create($fields + [
++            'payload_hash' => $payloadHash,
++            'chain_hash' => hash('sha256', '0' . $payloadHash),
++        ]);
++
++        $this->assertTrue(AuditService::verifyChain()['is_valid']);
++    }
++}
