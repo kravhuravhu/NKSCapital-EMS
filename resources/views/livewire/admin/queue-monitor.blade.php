@@ -1,4 +1,4 @@
-<div class="page-queue-monitor" wire:init="load">
+<div class="page-queue-monitor">
     <x-nks.loading-overlay targets="load,applyFilters,gotoPage" />
     <x-nks.notice-stack :error="$error" :success="$flash" />
 
