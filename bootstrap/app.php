@@ -11,6 +11,7 @@ use App\Http\Middleware\RateLimitMiddleware;
 use App\Http\Middleware\EnsureApiToken;
 use App\Http\Middleware\EnsureTwoFactorEnrolled;
 use App\Http\Middleware\EnsureUserIsActive;
+use App\Http\Middleware\PreventAuthenticatedResponseCaching;
 
 return Application::configure(basePath: dirname(__DIR__))
     ->withRouting(
@@ -34,8 +35,8 @@ return Application::configure(basePath: dirname(__DIR__))
             AuditLogMiddleware::class,
         ]);
 
-        // Ensure API token is issued for every authenticated user
         $middleware->web(append: [
+            PreventAuthenticatedResponseCaching::class,
             EnsureApiToken::class,
             EnsureUserIsActive::class,
         ]);

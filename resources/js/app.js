@@ -281,6 +281,28 @@ document.addEventListener('livewire:init', () => {
     });
 });
 
+// A restored portal document must go through the server's session checks.
+window.addEventListener('pagehide', (event) => {
+    if (event.persisted && document.body.hasAttribute('data-nks-portal')) {
+        document.body.hidden = true;
+    }
+});
+
+window.addEventListener('pageshow', (event) => {
+    if (event.persisted && document.body.hasAttribute('data-nks-portal')) {
+        document.body.hidden = true;
+        window.location.reload();
+    }
+});
+
+document.addEventListener('livewire:navigate', (event) => {
+    const { history, cached, url } = event.detail;
+    if (history && cached && url.pathname.startsWith('/portal/')) {
+        event.preventDefault();
+        window.location.replace(url.href);
+    }
+});
+
 // Page transition loader
 document.addEventListener('livewire:navigating', () => {
     document.getElementById('nks-page-loader')?.classList.add('is-active');

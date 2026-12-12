@@ -17,7 +17,7 @@
     @vite(['resources/scss/app.scss', 'resources/js/app.js'])
     @livewireStyles
 </head>
-<body>
+<body data-nks-portal>
     <a href="#main-content" class="sr-only">Skip to main content</a>
 
     <x-nks.shell :title="$title ?? null" :breadcrumb="$breadcrumb ?? null">
