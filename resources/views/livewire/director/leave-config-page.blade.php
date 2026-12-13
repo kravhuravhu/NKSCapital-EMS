@@ -233,6 +233,21 @@
                         </div>
 
                         <div class="lc-checkboxes">
+                            <label class="d-block">
+                                <input type="checkbox" wire:model.live="form.auto_add_standard_hours">
+                                Allow Auto Add Standard Hours
+                            </label>
+                            @if ($form['auto_add_standard_hours'] ?? false)
+                                <fieldset class="mb-3">
+                                    <legend class="nks-label">Eligible service types</legend>
+                                    @foreach (['permanent', 'contractor', 'temporary', 'intern'] as $type)
+                                        <label class="me-3">
+                                            <input type="checkbox" value="{{ $type }}" wire:model="form.standard_hours_service_types">
+                                            {{ ucfirst($type) }}
+                                        </label>
+                                    @endforeach
+                                </fieldset>
+                            @endif
                             <label class="lc-checkbox">
                                 <input type="checkbox" wire:model="form.is_accruable">
                                 <span>Accruable</span>

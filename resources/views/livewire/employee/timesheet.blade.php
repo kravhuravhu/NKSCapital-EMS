@@ -179,13 +179,16 @@
                                 <tr class="is-leave-row" wire:key="leave-{{ $row['date'] }}">
                                     <td class="ts-td-date">{{ \Carbon\Carbon::parse($row['date'])->format('d M Y') }}</td>
                                     <td class="ts-td-day">{{ \Carbon\Carbon::parse($row['date'])->format('D') }}</td>
-                                    <td colspan="6">
+                                    <td colspan="3">
                                         <span class="ts-leave-badge">
                                             <i class="fa-solid fa-umbrella-beach" aria-hidden="true"></i>
                                             {{ $row['info']['label'] ?? 'On leave' }}
                                         </span>
                                     </td>
-                                    <td class="ts-td-total">&mdash;</td>
+                                    @php($credit = (float) ($row['info']['standard_hours'] ?? 0))
+                                    <td class="text-muted">{{ $credit > 0 ? self::formatHours($credit) : '—' }}</td>
+                                    <td colspan="2"></td>
+                                    <td class="ts-td-total text-muted">{{ $credit > 0 ? self::formatHours($credit) : '—' }}</td>
                                     <td></td>
                                 </tr>
                             @elseif ($row['kind'] === 'holiday')
@@ -225,7 +228,7 @@
                                         {{ \Carbon\Carbon::parse($entry['work_date'])->format('D') }}
                                     </td>
                                     <td>
-                                        <select wire:model="entries.{{ $index }}.project_id"
+                                        <select wire:model.live="entries.{{ $index }}.project_id"
                                                 class="ts-cell-input"
                                                 @disabled(! $this->isEditable)>
                                             <option value="">Select project</option>
@@ -234,7 +237,13 @@
                                                     {{ $assigned['name'] ?: $assigned['project_code'] }}
                                                 </option>
                                             @endforeach
+                                            <option value="other">Other (manual task)</option>
                                         </select>
+                                        @if (($entry['project_id'] ?? null) === 'other')
+                                            <input type="text" wire:model="entries.{{ $index }}.other_project"
+                                                   class="ts-cell-input mt-1" aria-label="Project or task name"
+                                                   placeholder="Enter project or task name" @disabled(! $this->isEditable)>
+                                        @endif
                                     </td>
                                     <td>
                                         <input type="text"
@@ -596,6 +605,13 @@
                     @endif
                 </div>
 
+                @if (! empty($overtimeAuth['approved_dates']))
+                    <p>Approved dates
+                        @foreach ($overtimeAuth['approved_dates'] as $date => $hours)
+                            <span class="me-2">{{ \Carbon\Carbon::parse($date)->format('d M') }} · {{ self::formatHours((float) $hours) }}</span>
+                        @endforeach
+                    </p>
+                @endif
                 @if (! empty($overtimeAuth['manager_comment']))
                     <p class="ts-preapproval-note">Manager note: {{ $overtimeAuth['manager_comment'] }}</p>
                 @endif
@@ -717,10 +733,12 @@
                                         <tr>
                                             <td>{{ \Carbon\Carbon::parse($row['date'])->format('d M Y') }}</td>
                                             <td>{{ \Carbon\Carbon::parse($row['date'])->format('D') }}</td>
-                                            <td colspan="4"><strong>{{ $row['info']['label'] ?? 'On leave' }}</strong></td>
+                                            <td colspan="3"><strong>{{ $row['info']['label'] ?? 'On leave' }}</strong></td>
+                                            @php($credit = (float) ($row['info']['standard_hours'] ?? 0))
+                                            <td class="text-muted" style="text-align: right;">{{ $credit > 0 ? number_format($credit, 2) : '—' }}</td>
                                             <td style="text-align: right;">&mdash;</td>
                                             <td style="text-align: right;">&mdash;</td>
-                                            <td style="text-align: right;">&mdash;</td>
+                                            <td class="text-muted" style="text-align: right;">{{ $credit > 0 ? number_format($credit, 2) : '—' }}</td>
                                         </tr>
                                     @elseif ($row['kind'] === 'holiday')
                                         <tr>
@@ -741,7 +759,7 @@
                                         <tr>
                                             <td>{{ \Carbon\Carbon::parse($entry['work_date'])->format('d M Y') }}</td>
                                             <td>{{ \Carbon\Carbon::parse($entry['work_date'])->format('D') }}</td>
-                                            <td>{{ $this->projectLabel($entry['project_id']) ?: '-' }}</td>
+                                            <td>{{ ($entry['project_id'] ?? null) === 'other' ? ($entry['other_project'] ?: 'Other') : ($this->projectLabel($entry['project_id']) ?: '-') }}</td>
                                             <td>{{ $entry['task_description'] ?: '-' }}</td>
                                             <td>{{ ! empty($entry['is_wfh']) ? 'Yes' : '—' }}</td>
                                             <td style="text-align: right;">{{ number_format((float) $entry['hours_worked'], 2) }}</td>
@@ -765,10 +783,10 @@
                             </tfoot>
                         </table>
 
-                        @if (! empty($notes))
+                        @if (filled($notes))
                             <div class="ts-preview-notes">
-                                <strong>Notes</strong>
-                                <p>{{ $notes }}</p>
+                                <strong>Additional Notes</strong>
+                                <p style="white-space: pre-wrap; overflow-wrap: anywhere;">{{ $notes }}</p>
                             </div>
                         @endif
                     </div>
@@ -905,10 +923,7 @@
                     <p style="font-size: 12px; color: var(--nks-muted); margin-bottom: 14px;">
                         Overtime for {{ \Carbon\Carbon::parse($monthYear)->format('F Y') }} must be pre-approved by your manager before you can log overtime hours.
                     </p>
-                    <div class="nks-field" style="margin-bottom: 14px;">
-                        <label class="nks-label">Requested overtime hours <span class="nks-required">*</span></label>
-                        <input type="number" step="0.5" min="0.5" max="200" wire:model="overtimeForm.requested_hours" class="nks-input">
-                    </div>
+                    @include('livewire.shared.overtime-dates', ['dateOptions' => $this->overtimeDateOptions($monthYear, (int) auth()->id())])
                     <div class="nks-field" style="margin-bottom: 14px;">
                         <label class="nks-label">Project (optional)</label>
                         <select wire:model="overtimeForm.project_id" class="nks-select">

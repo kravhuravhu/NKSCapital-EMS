@@ -110,6 +110,8 @@ class LeaveConfigPage extends Component
             'convert_to_unpaid_after_deadline' => (bool) ($config['convert_to_unpaid_after_deadline'] ?? false),
             'is_infinite_balance' => (bool) ($config['is_infinite_balance'] ?? false),
             'is_accruable' => (bool) ($config['is_accruable'] ?? true),
+            'auto_add_standard_hours' => (bool) ($config['auto_add_standard_hours'] ?? false),
+            'standard_hours_service_types' => $config['standard_hours_service_types'] ?? ['permanent'],
             'is_carryover_allowed' => (bool) ($config['is_carryover_allowed'] ?? false),
             'requires_attachment' => (bool) ($config['requires_attachment'] ?? false),
             'min_days_attachment' => (int) ($config['min_days_attachment'] ?? 0),

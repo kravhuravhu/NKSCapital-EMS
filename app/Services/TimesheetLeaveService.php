@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\LeaveCalendar;
+use App\Models\LeaveConfig;
 use App\Models\Notification;
 use App\Models\PRTimesheet;
 use App\Models\PSTimesheet;
@@ -15,8 +16,7 @@ use Illuminate\Support\Collection;
  * Single place that decides how leave appears on a timesheet.
  *
  * Leave days are written onto the timesheet as rows with entry_type = 'leave',
- * zero hours and no project, so every existing hours sum stays correct while
- * approvers, the PDF and payroll all see the day as leave instead of a gap.
+ * no project and optionally credited standard hours under the leave policy.
  */
 class TimesheetLeaveService
 {
@@ -96,6 +96,26 @@ class TimesheetLeaveService
         return "You are on leave on {$dates}. Remove the hours logged on those days.";
     }
 
+    public function standardHourCredits(User $user, Collection $days): array
+    {
+        $configs = LeaveConfig::whereIn('leave_type', $days->pluck('leave_type')->unique())
+            ->get()->keyBy('leave_type');
+        $daily = (float) app(TimesheetPolicyService::class)->forUser($user)['daily_regular_hours'];
+        $credits = [];
+
+        foreach ($days as $row) {
+            $config = $configs->get($row->leave_type);
+            if ($config?->auto_add_standard_hours
+                && in_array($user->service_type, $config->standard_hours_service_types ?? ['permanent'], true)
+                && $row->is_approved && ! $row->is_pending_proof && ! $row->is_unpaid_conversion
+                && $row->leave_type !== 'unpaid' && $this->days()->isWorkingDay($row->leave_date)) {
+                $credits[$row->leave_date->toDateString()] = round($daily * ($row->is_half_day ? 0.5 : 1), 2);
+            }
+        }
+
+        return $credits;
+    }
+
     /** Rewrite the leave rows of a timesheet from the leave calendar. Returns how many days. */
     public function syncLeaveRows(Model $timesheet, User $user): int
     {
@@ -104,6 +124,7 @@ class TimesheetLeaveService
         $timesheet->details()->whereIn('entry_type', ['leave', 'holiday'])->delete();
 
         $days = $this->leaveDaysForMonth($user, $month);
+        $credits = $this->standardHourCredits($user, $days);
 
         foreach ($days as $date => $row) {
             $timesheet->details()->create([
@@ -112,7 +133,7 @@ class TimesheetLeaveService
                 'leave_request_id' => $row->leave_request_id,
                 'work_date' => $date,
                 'project_id' => null,
-                'hours_worked' => 0,
+                'hours_worked' => $credits[$date] ?? 0,
                 'is_overtime' => false,
                 'is_billable' => false,
                 'hour_category' => 'standard',
@@ -149,6 +170,14 @@ class TimesheetLeaveService
                 'task_description' => 'Public holiday: ' . $name,
             ]);
         }
+
+        if ($timesheet instanceof PRTimesheet) {
+            $timesheet->total_regular_hours = $timesheet->details()
+                ->whereIn('entry_type', ['work', 'leave'])->where('hour_category', 'standard')->sum('hours_worked');
+        } else {
+            $timesheet->total_hours = $timesheet->details()->sum('hours_worked');
+        }
+        $timesheet->save();
 
         return $days->count();
     }

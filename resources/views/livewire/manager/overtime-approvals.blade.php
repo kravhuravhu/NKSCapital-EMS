@@ -26,7 +26,7 @@
             <i class="fa-solid fa-business-time oa-header-icon"></i>
             <div>
                 <h2>Overtime &amp; Hour Caps</h2>
-                <p>Pre-approve overtime beyond 160h, authorize weekend/public holiday work, and cap monthly hours</p>
+                <p>Approve weekday overtime and weekend or public holiday work by date.</p>
             </div>
             <div class="oa-header-actions">
                 <input type="month" wire:model.live="month" class="oa-month-input">
@@ -95,7 +95,9 @@
                                 </td>
                                 <td>
                                     <div>OT: <strong>{{ number_format((float) ($row['requested_hours'] ?? 0), 1) }}h</strong></div>
-                                    <div class="oa-emp-meta">Wknd/Hol: {{ number_format((float) ($row['requested_weekend_holiday_hours'] ?? 0), 1) }}h</div>
+                                    @foreach (($row['requested_dates'] ?? []) as $date => $hours)
+                                        <div class="oa-emp-meta">{{ \Carbon\Carbon::parse($date)->format('d M') }} · {{ $hours }}h</div>
+                                    @endforeach
                                 </td>
                                 <td>
                                     @if ($status === 'approved')
@@ -106,6 +108,9 @@
                                                 &middot; Reg Cap: {{ number_format((float) $row['regular_hours_cap'], 1) }}h
                                             @endif
                                         </div>
+                                        @foreach (($row['approved_dates'] ?? []) as $date => $hours)
+                                            <div class="oa-emp-meta">{{ \Carbon\Carbon::parse($date)->format('d M') }} · {{ $hours }}h</div>
+                                        @endforeach
                                     @else
                                         <span class="oa-muted">—</span>
                                     @endif
@@ -114,7 +119,7 @@
                                     <x-nks.badge :tone="\App\Livewire\Manager\OvertimeApprovals::statusTone($status)">
                                         {{ ucfirst($status) }}
                                     </x-nks.badge>
-                                    @if (!empty($row['approved_by']))
+                                    @if (is_array($row['approved_by'] ?? null))
                                         <div class="oa-emp-meta">
                                             by {{ $row['approved_by']['first_name'] ?? '' }} {{ $row['approved_by']['last_name'] ?? '' }}
                                         </div>
@@ -171,16 +176,8 @@
                 </header>
                 <div class="nks-modal-body">
                     <div class="oa-form-grid">
-                        <div class="nks-field">
-                            <label class="nks-label">Approved Overtime Cap (hours) <span class="nks-required">*</span></label>
-                            <input type="number" step="0.5" min="0" max="200" wire:model="approveHours" class="nks-input">
-                            <span class="nks-help">Weekday overtime beyond 160h.</span>
-                        </div>
-                        <div class="nks-field">
-                            <label class="nks-label">Weekend / Public Holiday Cap (hours)</label>
-                            <input type="number" step="0.5" min="0" max="200" wire:model="approveWeekendHours" class="nks-input">
-                            <span class="nks-help">Required for any weekend or public holiday work.</span>
-                        </div>
+                        @php($approvalRow = collect($rows)->firstWhere('id', $approveId))
+                        @include('livewire.shared.overtime-dates', ['dateOptions' => $this->overtimeDateOptions(substr((string) ($approvalRow['month_year'] ?? ''), 0, 7), (int) ($approvalRow['user_id'] ?? 0))])
                         <div class="nks-field oa-form-full">
                             <label class="nks-label">Monthly Standard Hours Cap (optional)</label>
                             <input type="number" step="0.5" min="0" max="744" wire:model="approveRegularCap" class="nks-input"
@@ -247,7 +244,7 @@
                     <div class="oa-form-grid">
                         <div class="nks-field oa-form-full">
                             <label class="nks-label">Employee <span class="nks-required">*</span></label>
-                            <select wire:model="grantForm.user_id" class="nks-select">
+                            <select wire:model.live="grantForm.user_id" class="nks-select">
                                 <option value="">Select employee</option>
                                 @foreach ($employees as $emp)
                                     <option value="{{ $emp['id'] }}">
@@ -265,14 +262,7 @@
                                 @endforeach
                             </select>
                         </div>
-                        <div class="nks-field">
-                            <label class="nks-label">Overtime Cap (hours) <span class="nks-required">*</span></label>
-                            <input type="number" step="0.5" min="0" max="200" wire:model="grantForm.approved_hours" class="nks-input">
-                        </div>
-                        <div class="nks-field">
-                            <label class="nks-label">Weekend / Holiday Cap (hours)</label>
-                            <input type="number" step="0.5" min="0" max="200" wire:model="grantForm.weekend_holiday_hours" class="nks-input">
-                        </div>
+                        @include('livewire.shared.overtime-dates', ['dateOptions' => $this->overtimeDateOptions($month, (int) ($grantForm['user_id'] ?? 0))])
                         <div class="nks-field oa-form-full">
                             <label class="nks-label">Standard Hours Cap (optional)</label>
                             <input type="number" step="0.5" min="0" max="744" wire:model="grantForm.regular_hours_cap" class="nks-input"

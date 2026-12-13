@@ -90,7 +90,7 @@ class Dashboard extends Component
             'to' => now()->endOfMonth()->format('Y-m-d'),
         ]);
         $leaveDays = $leaveResponse['ok'] ? collect($leaveResponse['data']['days'] ?? [])
-            ->mapWithKeys(fn ($day) => [$day['date'] => true])->all() : [];
+            ->mapWithKeys(fn ($day) => [$day['date'] => (float) ($day['standard_hours'] ?? 0)])->all() : [];
 
         $this->calculateProgress($policy, $leaveDays);
         $this->loading = false;
@@ -127,7 +127,7 @@ class Dashboard extends Component
         $fixedMonthlyHours = $policy['fixed_monthly_hours'] ?? null;
         $isGeneralContractor = ($policy['arrangement'] ?? 'permanent') === 'general_contractor';
         $this->targetHours = $fixedMonthlyHours !== null && ! $isGeneralContractor
-            ? (int) round(max(0, (float) $fixedMonthlyHours - (count($leaveDays) * $dailyHours)))
+            ? (int) round(max(0, (float) $fixedMonthlyHours - max(0.0, (count($leaveDays) * $dailyHours) - array_sum($leaveDays))))
             : (int) round($workingDays * $dailyHours);
 
         $this->progressPercent = $this->targetHours > 0

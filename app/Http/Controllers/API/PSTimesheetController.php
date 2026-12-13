@@ -103,15 +103,23 @@ class PSTimesheetController extends Controller
             'month_year' => 'required|date_format:Y-m-d',
             'entries' => 'required|array|min:1',
             'entries.*.work_date' => 'required|date',
-            'entries.*.project_id' => 'required|exists:projects,id',
+            'entries.*.project_id' => 'nullable|integer|exists:projects,id',
             'entries.*.hours_worked' => 'required|numeric|min:0.5|max:24',
             'entries.*.overtime_hours' => 'nullable|numeric|min:0|max:24',
             'entries.*.weekend_holiday_hours' => 'nullable|numeric|min:0|max:24',
             'entries.*.task_description' => 'nullable|string|max:500',
             'entries.*.is_wfh' => 'nullable|boolean',
             'entries.*.is_overtime' => 'nullable|boolean',
-            'notes' => 'nullable|string',
+            'notes' => 'nullable|string|max:2000',
         ]);
+
+        $validator->after(function ($validation) use ($request) {
+            foreach ($request->entries as $index => $entry) {
+                if (empty($entry['project_id']) && ! preg_match('/^Other — [^|\s][^|]*(?: \| .*)?$/us', (string) ($entry['task_description'] ?? ''))) {
+                    $validation->errors()->add("entries.{$index}.project_id", 'Select an assigned project or choose Other and enter its name.');
+                }
+            }
+        });
 
         if ($validator->fails()) {
             return response()->json([
@@ -134,6 +142,12 @@ class PSTimesheetController extends Controller
                 'message' => 'Timesheet already exists for this month',
                 'data' => ['timesheet_id' => $existing->id]
             ], 409);
+        }
+
+        foreach ($request->entries as $entry) {
+            if (! Carbon::parse($entry['work_date'])->isSameMonth($monthYear)) {
+                return response()->json(['status' => 'error', 'message' => 'Entry dates must fall within ' . $monthYear->format('F Y') . '.'], 422);
+            }
         }
 
         // Month rules and integrity checks (future dates, assigned projects, daily cap)
@@ -200,7 +214,7 @@ class PSTimesheetController extends Controller
                 'timesheet_parent_id' => $timesheet->id,
                 'timesheet_parent_type' => PSTimesheet::class,
                 'work_date' => $entry['work_date'],
-                'project_id' => $entry['project_id'],
+                'project_id' => $entry['project_id'] ?? null,
                 'hours_worked' => $entry['hours_worked'],
                 'is_overtime' => (bool) ($entry['is_overtime'] ?? false),
                 'hour_category' => $entry['hour_category'] ?? 'standard',
@@ -227,7 +241,7 @@ class PSTimesheetController extends Controller
             tableName: 'ps_timesheets',
             recordId: $timesheet->id,
             newValues: [
-                'total_hours' => $totalHours,
+                'total_hours' => $timesheet->total_hours,
                 'total_weekend_holiday_hours' => $totalWeekendHoliday,
                 'month_year' => $monthYear->format('Y-m-d'),
             ]
@@ -238,7 +252,7 @@ class PSTimesheetController extends Controller
             'message' => 'PS timesheet created successfully',
             'data' => [
                 'timesheet' => $timesheet->load('details'),
-                'total_hours' => $totalHours,
+                'total_hours' => $timesheet->total_hours,
                 'total_weekend_holiday_hours' => $totalWeekendHoliday,
             ]
         ], 201);
@@ -584,7 +598,7 @@ class PSTimesheetController extends Controller
             'timesheet_id' => 'required|exists:ps_timesheets,id',
             'entries' => 'required|array|min:1',
             'entries.*.work_date' => 'required|date',
-            'entries.*.project_id' => 'required|exists:projects,id',
+            'entries.*.project_id' => 'nullable|integer|exists:projects,id',
             'entries.*.hours_worked' => 'required|numeric|min:0.5|max:24',
             'entries.*.overtime_hours' => 'nullable|numeric|min:0|max:24',
             'entries.*.weekend_holiday_hours' => 'nullable|numeric|min:0|max:24',
@@ -598,6 +612,14 @@ class PSTimesheetController extends Controller
             'entries.*.project_id.required' => 'Select a project for every row that has hours.',
             'entries.*.hours_worked.min' => 'Each entry needs at least 0.5 hours.',
         ]);
+
+        $validator->after(function ($validation) use ($request) {
+            foreach ($request->entries as $index => $entry) {
+                if (empty($entry['project_id']) && ! preg_match('/^Other — [^|\s][^|]*(?: \| .*)?$/us', (string) ($entry['task_description'] ?? ''))) {
+                    $validation->errors()->add("entries.{$index}.project_id", 'Select an assigned project or choose Other and enter its name.');
+                }
+            }
+        });
 
         if ($validator->fails()) {
             return response()->json([
@@ -661,7 +683,7 @@ class PSTimesheetController extends Controller
             foreach ($entries as $entry) {
                 $timesheet->details()->create([
                     'work_date' => $entry['work_date'],
-                    'project_id' => $entry['project_id'],
+                    'project_id' => $entry['project_id'] ?? null,
                     'hours_worked' => $entry['hours_worked'],
                     'is_overtime' => (bool) ($entry['is_overtime'] ?? false),
                     'hour_category' => $entry['hour_category'] ?? 'standard',
