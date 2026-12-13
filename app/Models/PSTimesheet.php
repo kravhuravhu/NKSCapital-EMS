@@ -26,7 +26,7 @@ class PSTimesheet extends Model
     ];
 
     protected $casts = [
-        'month_year' => 'date',
+        'month_year' => 'date:Y-m-d',
         'client_signature_date' => 'datetime',
         'template_generated_at' => 'datetime',
         'client_emailed_at' => 'datetime',

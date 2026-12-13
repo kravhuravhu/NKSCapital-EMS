@@ -182,7 +182,6 @@ Route::middleware(['auth', 'api.token', '2fa.enrolled'])->prefix('portal')->name
             Route::get('/roles', Roles::class)->name('roles');
             Route::get('/clients', Clients::class)->name('clients');
             Route::get('/client-templates', ClientTemplates::class)->name('client-templates');
-            Route::get('/projects', AdminProjects::class)->name('projects');
             Route::get('/assets', AssetManagement::class)->name('assets');
             Route::get('/contracts', ContractManagement::class)->name('contracts');
             Route::get('/system-config', SystemConfig::class)->name('system-config');
@@ -191,6 +190,9 @@ Route::middleware(['auth', 'api.token', '2fa.enrolled'])->prefix('portal')->name
             Route::get('/support-console', SupportConsole::class)->name('support-console');
             Route::get('/import-employees', ImportEmployees::class)->name('import-employees');
         });
+
+    Route::middleware('role:admin,super_admin,director,operational_manager')->prefix('admin')->name('admin.')
+        ->get('/projects', AdminProjects::class)->name('projects');
 
     // recruiter
     Route::middleware('role:recruiter,manager,director,operational_manager,admin,super_admin')

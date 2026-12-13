@@ -2,6 +2,7 @@ import './bootstrap';
 import './api';
 import './upload-status';
 import './approval-signature';
+import './title-tooltip';
 import { Passkeys, NotSupportedError, UserCancelledError, PasskeyExistsError, ServerError } from '@laravel/passkeys';
 
 import * as bootstrap from 'bootstrap';

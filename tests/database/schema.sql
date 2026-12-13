@@ -936,6 +936,7 @@ CREATE TABLE `overtime_authorizations` (
   `project_id` bigint UNSIGNED DEFAULT NULL,
   `requested_hours` decimal(8,2) NOT NULL DEFAULT '0.00',
   `approved_hours` decimal(8,2) DEFAULT NULL,
+  `weekend_holiday_hours` decimal(8,2) NOT NULL DEFAULT '0.00',
   `regular_hours_cap` decimal(8,2) DEFAULT NULL,
   `status` enum('pending','approved','rejected','revoked') COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT 'pending',
   `reason` text COLLATE utf8mb4_unicode_ci,

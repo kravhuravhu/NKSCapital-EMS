@@ -263,7 +263,7 @@
                                             @elseif (($entry['entry_type'] ?? 'work') === 'holiday')
                                                 <x-nks.badge tone="gold">Holiday</x-nks.badge>
                                             @else
-                                                {{ $entry['project']['project_code'] ?? $entry['project']['name'] ?? '—' }}
+                                                {{ $entry['project']['project_code'] ?? $entry['project']['name'] ?? (str_starts_with((string) ($entry['task_description'] ?? ''), 'Other — ') ? 'Other' : '—') }}
                                             @endif
                                         </td>
                                             <td>{{ $entry['task_description'] ?? '—' }}</td>

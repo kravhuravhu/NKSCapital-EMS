@@ -4,6 +4,36 @@ document.addEventListener('alpine:init', () => {
         pointer: null,
         busy: false,
         error: '',
+        typedText: '',
+        font: 'cursive',
+
+        renderTyped() {
+            if (this.busy || ! this.$refs.pad) return;
+            const pad = this.$refs.pad;
+            const ctx = pad.getContext('2d');
+            ctx.clearRect(0, 0, pad.width, pad.height);
+            this.error = '';
+
+            if (! this.typedText.trim()) {
+                this.source = null;
+                return;
+            }
+
+            const text = this.typedText.trim().slice(0, 80);
+            const family = this.font === 'serif' ? 'Georgia, serif'
+                : this.font === 'sans-serif' ? 'Arial, sans-serif'
+                : 'cursive';
+            let size = 72;
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillStyle = '#111827';
+            do {
+                ctx.font = `italic ${size}px ${family}`;
+                size -= 2;
+            } while (ctx.measureText(text).width > pad.width - 48 && size >= 24);
+            ctx.fillText(text, pad.width / 2, pad.height / 2, pad.width - 48);
+            this.source = 'typed';
+        },
 
         point(event) {
             const pad = this.$refs.pad;
@@ -17,7 +47,7 @@ document.addEventListener('alpine:init', () => {
 
         start(event) {
             if (this.busy || this.pointer !== null || event.button !== 0) return;
-            if (this.source === 'uploaded') this.clear();
+            if (this.source !== 'drawn') this.clear();
 
             this.pointer = event.pointerId;
             this.source = 'drawn';
@@ -54,6 +84,7 @@ document.addEventListener('alpine:init', () => {
             pad.getContext('2d').clearRect(0, 0, pad.width, pad.height);
             this.source = null;
             this.pointer = null;
+            this.typedText = '';
             this.error = '';
         },
 

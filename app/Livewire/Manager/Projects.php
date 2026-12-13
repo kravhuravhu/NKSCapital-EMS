@@ -142,7 +142,8 @@ class Projects extends Component
 
         $this->employees = array_values(array_filter(
             $raw,
-            fn ($emp) => !in_array($emp['id'], $assignedIds, true)
+            fn ($emp) => (int) ($emp['manager_id'] ?? 0) === (int) auth()->id()
+                && !in_array($emp['id'], $assignedIds, true)
         ));
 
         $this->allEmployeesAssigned = count($raw) > 0 && count($this->employees) === 0;

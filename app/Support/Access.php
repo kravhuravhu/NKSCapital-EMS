@@ -60,7 +60,11 @@ class Access
         $ids = self::approverIds($actor, $module);
 
         return in_array((int) $employee->manager_id, $ids, true)
-            || in_array((int) ($employee->project?->project_manager_id), $ids, true);
+            || in_array((int) ($employee->project?->project_manager_id), $ids, true)
+            || $employee->projectAssignments()
+                ->where('is_active', true)
+                ->whereHas('project', fn ($project) => $project->whereIn('project_manager_id', $ids))
+                ->exists();
     }
 
     /** People who run assets: register, loan, return, write off. Managers only see their own team's assets. */
@@ -95,7 +99,10 @@ class Access
         return $query->whereHas($userRelation, function ($u) use ($ids) {
             $u->where(function ($w) use ($ids) {
                 $w->whereIn('users.manager_id', $ids)
-                  ->orWhereHas('project', fn ($p) => $p->whereIn('projects.project_manager_id', $ids));
+                  ->orWhereHas('project', fn ($p) => $p->whereIn('projects.project_manager_id', $ids))
+                  ->orWhereHas('projectAssignments', fn ($assignment) => $assignment
+                      ->where('is_active', true)
+                      ->whereHas('project', fn ($p) => $p->whereIn('projects.project_manager_id', $ids)));
             });
         });
     }

@@ -32,8 +32,8 @@ class ApprovalSignatureService
     {
         abort_unless($this->canManageOwnSignature($actor), 403);
 
-        if (! in_array($source, ['drawn', 'uploaded'], true)) {
-            throw ValidationException::withMessages(['signature' => 'Choose whether to draw or upload your signature.']);
+        if (! in_array($source, ['drawn', 'uploaded', 'typed'], true)) {
+            throw ValidationException::withMessages(['signature' => 'Choose whether to type, draw, or upload your signature.']);
         }
 
         $png = $this->normalizePng($encodedPng);

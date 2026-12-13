@@ -172,6 +172,7 @@ class OvertimeController extends Controller
         $validator = Validator::make($request->all(), [
             'authorization_id' => 'required|exists:overtime_authorizations,id',
             'approved_hours' => 'required|numeric|min:0|max:200',
+            'weekend_holiday_hours' => 'nullable|numeric|min:0|max:744',
             'regular_hours_cap' => 'nullable|numeric|min:0|max:744',
             'comment' => 'nullable|string|max:1000',
         ]);
@@ -194,6 +195,9 @@ class OvertimeController extends Controller
             ->update(['status' => 'revoked', 'manager_comment' => 'Superseded by newer approval']);
 
         $row->approved_hours = $request->approved_hours;
+        $row->weekend_holiday_hours = $request->filled('weekend_holiday_hours')
+            ? $request->weekend_holiday_hours
+            : 0;
         $row->regular_hours_cap = $request->regular_hours_cap !== '' ? $request->regular_hours_cap : null;
         $row->status = 'approved';
         $row->manager_comment = $request->comment;
@@ -205,7 +209,9 @@ class OvertimeController extends Controller
             'user_id' => $row->user_id,
             'type' => 'OVERTIME_APPROVED',
             'title' => 'Overtime Pre-Approved',
-            'message' => "{$actor->full_name} pre-approved up to {$row->approved_hours}h overtime for {$row->month_year->format('F Y')}.",
+            'message' => "{$actor->full_name} pre-approved up to {$row->approved_hours}h overtime"
+                . ((float) $row->weekend_holiday_hours > 0 ? " and {$row->weekend_holiday_hours}h weekend / public holiday time" : '')
+                . " for {$row->month_year->format('F Y')}.",
             'reference_id' => $row->id,
             'reference_type' => OvertimeAuthorization::class,
             'category' => 'timesheet',
@@ -217,6 +223,7 @@ class OvertimeController extends Controller
             recordId: $row->id,
             newValues: [
                 'approved_hours' => $row->approved_hours,
+                'weekend_holiday_hours' => $row->weekend_holiday_hours,
                 'regular_hours_cap' => $row->regular_hours_cap,
                 'approved_by' => $actor->id,
             ],
@@ -293,6 +300,7 @@ class OvertimeController extends Controller
             'user_id' => 'required|exists:users,id',
             'month_year' => 'required|date',
             'approved_hours' => 'required|numeric|min:0|max:200',
+            'weekend_holiday_hours' => 'nullable|numeric|min:0|max:744',
             'regular_hours_cap' => 'nullable|numeric|min:0|max:744',
             'project_id' => 'nullable|exists:projects,id',
             'comment' => 'nullable|string|max:1000',
@@ -319,6 +327,9 @@ class OvertimeController extends Controller
             'project_id' => $request->project_id ?: null,
             'requested_hours' => $request->approved_hours,
             'approved_hours' => $request->approved_hours,
+            'weekend_holiday_hours' => $request->filled('weekend_holiday_hours')
+                ? $request->weekend_holiday_hours
+                : 0,
             'regular_hours_cap' => $request->regular_hours_cap !== '' ? $request->regular_hours_cap : null,
             'status' => 'approved',
             'reason' => $request->comment ?: 'Set by manager',
@@ -332,7 +343,9 @@ class OvertimeController extends Controller
             'user_id' => $row->user_id,
             'type' => 'OVERTIME_APPROVED',
             'title' => 'Monthly Hours Cap Updated',
-            'message' => "{$actor->full_name} set your overtime allowance to {$row->approved_hours}h for {$month->format('F Y')}.",
+            'message' => "{$actor->full_name} set your overtime allowance to {$row->approved_hours}h"
+                . ((float) $row->weekend_holiday_hours > 0 ? " and weekend / public holiday allowance to {$row->weekend_holiday_hours}h" : '')
+                . " for {$month->format('F Y')}.",
             'reference_id' => $row->id,
             'reference_type' => OvertimeAuthorization::class,
             'category' => 'timesheet',

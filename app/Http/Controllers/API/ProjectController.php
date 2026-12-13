@@ -8,14 +8,18 @@ use App\Models\ProjectAssignment;
 use App\Models\Client;
 use App\Models\User;
 use App\Models\TimesheetDetail;
+use App\Models\PRTimesheet;
+use App\Models\PSTimesheet;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Facades\Auth;
 use App\Models\ProjectChangeRequest;
 use App\Models\Notification;
 use App\Support\RoleCheck;
+use App\Support\Access;
 use App\Services\AuditService;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\DB;
 
 class ProjectController extends Controller
 {
@@ -25,7 +29,32 @@ class ProjectController extends Controller
      */
     public function listProjects(Request $request)
     {
-        $query = Project::with(['client', 'projectManager']);
+        $query = Project::with([
+            'client:id,company_name',
+            'projectManager:id,first_name,last_name,employee_number',
+        ]);
+        $actor = Auth::user();
+        if (! Access::isOrgWide($actor)) {
+            if (RoleCheck::has($actor, ['recruiter'])) {
+                $query->whereIn('status', ['planning', 'active', 'on_hold']);
+            } else {
+                $query->where(function ($visible) use ($actor) {
+                    $visible->where('project_manager_id', $actor->id)
+                        ->orWhereHas('assignments', fn ($assignment) => $assignment
+                            ->where('is_active', true)->where('user_id', $actor->id));
+                    if (RoleCheck::has($actor, ['manager'])) {
+                        $teamIds = User::where('manager_id', $actor->id)->pluck('id');
+                        $visible->orWhereHas('assignments', fn ($assignment) => $assignment
+                            ->where('is_active', true)->whereIn('user_id', $teamIds))
+                            ->orWhereIn('id', User::whereIn('id', $teamIds)->whereNotNull('project_id')->select('project_id'));
+                    }
+                    $visible->orWhereIn('id', User::whereKey($actor->id)->whereNotNull('project_id')->select('project_id'));
+                });
+            }
+            $fields = ['id','client_id','project_code','name','project_type','start_date','end_date','project_manager_id','status'];
+            if (RoleCheck::has($actor, ['manager'])) $fields[] = 'budgeted_hours';
+            $query->select($fields);
+        }
 
         // Filters
         if ($request->has('client_id')) {
@@ -68,22 +97,43 @@ class ProjectController extends Controller
     public function getProject($id)
     {
         $project = Project::with([
-            'client',
-            'projectManager',
+            'client:id,company_name',
+            'projectManager:id,first_name,last_name,employee_number',
             'assignments' => fn ($q) => $q->where('is_active', true),
-            'assignments.user',
-            'timesheetDetails',
+            'assignments.user:id,first_name,last_name,employee_number,role,department,position',
+            'timesheetDetails.timesheetParent',
         ])->findOrFail($id);
 
+        $actor = Auth::user();
+        $isManager = RoleCheck::has($actor, ['manager']);
+        $directReportIds = $isManager ? User::where('manager_id', $actor->id)->pluck('id')->all() : [];
+        $isProjectManager = (int) $project->project_manager_id === (int) $actor->id;
+        $isAssigned = ProjectAssignment::where('project_id', $project->id)->where('user_id', $actor->id)->where('is_active', true)->exists()
+            || (int) $actor->project_id === (int) $project->id;
+        $teamIds = $directReportIds ? ProjectAssignment::where('project_id', $project->id)->whereIn('user_id', $directReportIds)->where('is_active', true)->pluck('user_id')->all() : [];
+        $teamIds = array_values(array_unique(array_merge($teamIds, $directReportIds ? User::whereIn('id', $directReportIds)->where('project_id', $project->id)->pluck('id')->all() : [])));
+        if (! Access::isOrgWide($actor) && ! $isProjectManager && ! $isAssigned && ! $teamIds) {
+            return response()->json(['status' => 'error', 'message' => 'You are not allowed to view this project.'], 403);
+        }
+        $visibleIds = Access::isOrgWide($actor) || $isProjectManager ? null : ($teamIds ?: [$actor->id]);
+        $canSeeBudget = Access::isOrgWide($actor) || $isProjectManager;
+        $visibleDetails = $project->timesheetDetails->filter(fn ($detail) => $visibleIds === null
+            || in_array((int) ($detail->timesheetParent?->user_id ?? 0), $visibleIds, true))->values();
+        $project->setRelation('timesheetDetails', $visibleDetails);
+        if ($visibleIds !== null) {
+            $project->setRelation('assignments', $project->assignments->filter(fn ($assignment) => in_array((int) $assignment->user_id, $visibleIds, true))->values());
+            $project->makeHidden(['hourly_rate', 'budgeted_hours']);
+        }
+
         // Calculate total hours logged
-        $totalHours = $project->timesheetDetails()->sum('hours_worked');
+        $totalHours = (float) $visibleDetails->sum('hours_worked');
 
         return response()->json([
             'status' => 'success',
             'data' => [
                 'project' => $project,
                 'total_hours_logged' => $totalHours,
-                'remaining_hours' => $project->budgeted_hours - $totalHours,
+                'remaining_hours' => $canSeeBudget ? $project->budgeted_hours - $totalHours : null,
                 'assigned_employees' => $project->assignments->map(function ($assignment) {
                     return [
                         'user' => $assignment->user,
@@ -102,8 +152,9 @@ class ProjectController extends Controller
      */
     public function createProject(Request $request)
     {
+        $actor = Auth::user();
         // Check permission
-        if (!RoleCheck::has(Auth::user(), ['admin', 'super_admin', 'manager', 'director'])) {
+        if (!RoleCheck::has(Auth::user(), ['admin', 'super_admin', 'manager', 'director', 'operational_manager'])) {
             return response()->json([
                 'status' => 'error',
                 'message' => 'Unauthorized to create projects'
@@ -141,7 +192,7 @@ class ProjectController extends Controller
             'hourly_rate' => $request->hourly_rate,
             'start_date' => $request->start_date,
             'end_date' => $request->end_date,
-            'project_manager_id' => $request->project_manager_id,
+            'project_manager_id' => Access::isOrgWide($actor) ? $request->project_manager_id : $actor->id,
             'status' => 'planning',
         ]);
 
@@ -158,8 +209,9 @@ class ProjectController extends Controller
      */
     public function updateProject(Request $request, $id)
     {
+        $actor = Auth::user();
         // Check permission
-        if (!RoleCheck::has(Auth::user(), ['admin', 'super_admin', 'manager', 'director'])) {
+        if (!RoleCheck::has(Auth::user(), ['admin', 'super_admin', 'manager', 'director', 'operational_manager'])) {
             return response()->json([
                 'status' => 'error',
                 'message' => 'Unauthorized to update projects',
@@ -173,6 +225,13 @@ class ProjectController extends Controller
                 'status' => 'error',
                 'message' => 'Project not found',
             ], 404);
+        }
+
+        if (! Access::isOrgWide($actor) && (int) $project->project_manager_id !== (int) $actor->id) {
+            return response()->json(['status' => 'error', 'message' => 'You may update only projects you manage.'], 403);
+        }
+        if ($request->has('project_manager_id') && (int) $request->input('project_manager_id') !== (int) $project->project_manager_id) {
+            return response()->json(['status' => 'error', 'message' => 'Use the authorized project manager assignment action to change the project manager.'], 403);
         }
 
         $validator = Validator::make($request->all(), [
@@ -212,7 +271,7 @@ class ProjectController extends Controller
      */
     public function archiveProject($id)
     {
-        if (!RoleCheck::has(Auth::user(), ['admin', 'super_admin', 'director'])) {
+        if (!RoleCheck::has(Auth::user(), ['admin', 'super_admin', 'director', 'operational_manager'])) {
             return response()->json([
                 'status' => 'error',
                 'message' => 'Unauthorized to archive projects',
@@ -249,7 +308,7 @@ class ProjectController extends Controller
     public function assignEmployee(Request $request)
     {
         // Check permission
-        if (!RoleCheck::has(Auth::user(), ['admin', 'super_admin', 'manager', 'director'])) {
+        if (!RoleCheck::has(Auth::user(), ['admin', 'super_admin', 'manager', 'director', 'operational_manager'])) {
             return response()->json([
                 'status' => 'error',
                 'message' => 'Unauthorized to assign employees',
@@ -282,6 +341,15 @@ class ProjectController extends Controller
             ], 404);
         }
 
+        $actor = Auth::user();
+        if (! Access::isOrgWide($actor)) {
+            $employee = User::findOrFail($request->user_id);
+            if (! RoleCheck::has($actor, ['manager']) || (int) $project->project_manager_id !== (int) $actor->id
+                || (int) $employee->manager_id !== (int) $actor->id) {
+                return response()->json(['status' => 'error', 'message' => 'Managers may assign only direct reports to projects they manage.'], 403);
+            }
+        }
+
         $existing = ProjectAssignment::where('project_id', $project->id)
             ->where('user_id', $request->user_id)
             ->where('is_active', true)
@@ -312,6 +380,11 @@ class ProjectController extends Controller
             $user->employee_type = 'pr';
             $user->save();
         }
+        Notification::create(['user_id' => $request->user_id, 'type' => 'PROJECT_ASSIGNED', 'title' => 'Project Assignment Added',
+            'message' => "{$actor->full_name} assigned you to {$project->name}.", 'reference_id' => $project->id,
+            'reference_type' => Project::class, 'category' => 'project']);
+        AuditService::log(action: 'PROJECT_EMPLOYEE_ASSIGNED', tableName: 'project_assignments', recordId: $assignment->id,
+            newValues: ['project_id' => $project->id, 'user_id' => (int) $request->user_id], userId: $actor->id);
 
         return response()->json([
             'status' => 'success',
@@ -331,7 +404,7 @@ class ProjectController extends Controller
     public function removeEmployee(Request $request)
     {
         // Check permission
-        if (!RoleCheck::has(Auth::user(), ['admin', 'super_admin', 'manager', 'director'])) {
+        if (!RoleCheck::has(Auth::user(), ['admin', 'super_admin', 'manager', 'director', 'operational_manager'])) {
             return response()->json([
                 'status' => 'error',
                 'message' => 'Unauthorized to remove employees'
@@ -351,6 +424,14 @@ class ProjectController extends Controller
             ], 422);
         }
 
+        $actor = Auth::user();
+        $project = Project::findOrFail($request->project_id);
+        $employee = User::findOrFail($request->user_id);
+        if (! Access::isOrgWide($actor) && (! RoleCheck::has($actor, ['manager'])
+            || (int) $project->project_manager_id !== (int) $actor->id || (int) $employee->manager_id !== (int) $actor->id)) {
+            return response()->json(['status' => 'error', 'message' => 'Managers may remove only direct reports from projects they manage.'], 403);
+        }
+
         $assignment = ProjectAssignment::where('project_id', $request->project_id)
             ->where('user_id', $request->user_id)
             ->where('is_active', true)
@@ -363,9 +444,22 @@ class ProjectController extends Controller
             ], 404);
         }
 
-        $assignment->is_active = false;
-        $assignment->end_date = now();
-        $assignment->save();
+        DB::transaction(function () use ($assignment, $employee, $project) {
+            $assignment->is_active = false;
+            $assignment->end_date = now();
+            $assignment->save();
+            if ((int) $employee->project_id === (int) $project->id) {
+                $employee->project_id = ProjectAssignment::where('user_id', $employee->id)->where('is_active', true)
+                    ->where('project_id', '!=', $project->id)->orderByDesc('assigned_date')->value('project_id');
+                $employee->save();
+            }
+        });
+        Notification::create(['user_id' => $employee->id, 'type' => 'PROJECT_REMOVED', 'title' => 'Project Assignment Ended',
+            'message' => "Your assignment to {$project->name} has ended.", 'reference_id' => $project->id,
+            'reference_type' => Project::class, 'category' => 'project']);
+        AuditService::log(action: 'PROJECT_EMPLOYEE_REMOVED', tableName: 'project_assignments', recordId: $assignment->id,
+            oldValues: ['project_id' => $project->id, 'user_id' => $employee->id, 'is_active' => true],
+            newValues: ['is_active' => false], userId: $actor->id);
 
         return response()->json([
             'status' => 'success',
@@ -385,7 +479,7 @@ class ProjectController extends Controller
     public function assignProjectManager(Request $request)
     {
         // Check permission
-        if (!RoleCheck::has(Auth::user(), ['admin', 'super_admin', 'director'])) {
+        if (!RoleCheck::has(Auth::user(), ['admin', 'super_admin', 'director', 'operational_manager'])) {
             return response()->json([
                 'status' => 'error',
                 'message' => 'Unauthorized to assign project managers',
@@ -709,11 +803,25 @@ class ProjectController extends Controller
     public function getProjectHours($id)
     {
         $project = Project::findOrFail($id);
+        $actor = Auth::user();
+        $isProjectManager = (int) $project->project_manager_id === (int) $actor->id;
+        $reportIds = RoleCheck::has($actor, ['manager']) ? User::where('manager_id', $actor->id)->pluck('id')->all() : [];
+        $assigned = ProjectAssignment::where('project_id', $project->id)->where('user_id', $actor->id)->where('is_active', true)->exists()
+            || (int) $actor->project_id === (int) $project->id;
+        $teamIds = $reportIds ? ProjectAssignment::where('project_id', $project->id)->whereIn('user_id', $reportIds)->where('is_active', true)->pluck('user_id')->all() : [];
+        if (! Access::isOrgWide($actor) && ! $isProjectManager && ! $assigned && ! $teamIds) {
+            return response()->json(['status' => 'error', 'message' => 'You are not allowed to view this project.'], 403);
+        }
+        $visibleIds = Access::isOrgWide($actor) || $isProjectManager ? null : ($teamIds ?: [$actor->id]);
 
-        $details = TimesheetDetail::where('project_id', $id)
+        $detailsQuery = TimesheetDetail::where('project_id', $id)
             ->where('entry_type', 'work')
-            ->with('timesheetParent.user:id,first_name,last_name,employee_number')
-            ->get();
+            ->with('timesheetParent.user:id,first_name,last_name,employee_number');
+        if ($visibleIds !== null) {
+            $detailsQuery->whereHasMorph('timesheetParent', [PRTimesheet::class, PSTimesheet::class],
+                fn ($parent) => $parent->whereIn('user_id', $visibleIds));
+        }
+        $details = $detailsQuery->get();
 
         $hoursByEmployee = $details
             ->filter(fn ($d) => $d->timesheetParent?->user)
@@ -729,23 +837,29 @@ class ProjectController extends Controller
 
         $totalHours = (float) $details->sum('hours_worked');
 
-        $hoursByMonth = TimesheetDetail::where('project_id', $id)
+        $hoursByMonthQuery = TimesheetDetail::where('project_id', $id)
             ->where('entry_type', 'work')
             ->selectRaw('DATE_FORMAT(work_date, "%Y-%m") as month, SUM(hours_worked) as total_hours')
             ->groupBy('month')
             ->orderBy('month', 'desc')
-            ->limit(12)
-            ->get();
+            ->limit(12);
+        if ($visibleIds !== null) {
+            $hoursByMonthQuery->whereHasMorph('timesheetParent', [PRTimesheet::class, PSTimesheet::class],
+                fn ($parent) => $parent->whereIn('user_id', $visibleIds));
+        }
+        $hoursByMonth = $hoursByMonthQuery->get();
 
         return response()->json([
             'status' => 'success',
             'data' => [
-                'project' => $project->only(['id', 'name', 'project_code', 'budgeted_hours']),
+                'project' => $project->only(array_filter([
+                    'id', 'name', 'project_code', Access::isOrgWide($actor) || $isProjectManager ? 'budgeted_hours' : null,
+                ])),
                 'total_hours_logged' => $totalHours,
-                'remaining_hours' => $project->budgeted_hours - $totalHours,
-                'utilization_percentage' => $project->budgeted_hours > 0
+                'remaining_hours' => Access::isOrgWide($actor) || $isProjectManager ? $project->budgeted_hours - $totalHours : null,
+                'utilization_percentage' => Access::isOrgWide($actor) || $isProjectManager ? ($project->budgeted_hours > 0
                     ? round(($totalHours / $project->budgeted_hours) * 100, 2)
-                    : 0,
+                    : 0) : null,
                 'hours_by_employee' => $hoursByEmployee,
                 'hours_by_month' => $hoursByMonth,
             ],

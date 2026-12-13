@@ -261,12 +261,28 @@ class Timesheet extends Component
                             return [
                                 'work_date' => substr($first['work_date'], 0, 10),
                                 'project_id' => $first['project_id'],
+                                'other_project' => '',
                                 'task_description' => $first['task_description'] ?? '',
                                 'hours_worked' => number_format($standard, 2, '.', ''),
                                 'overtime_hours' => number_format($overtime, 2, '.', ''),
                                 'weekend_holiday_hours' => number_format($weekendHoliday, 2, '.', ''),
                                 'is_wfh' => (bool) ($first['is_wfh'] ?? false),
                             ];
+                        })
+                        ->map(function ($entry) {
+                            if ($entry['project_id'] === null && preg_match('/^Other — (.*?)\s+\|\s+(.*)$/s', $entry['task_description'], $matches)) {
+                                $entry['other_project'] = $matches[1];
+                                $entry['task_description'] = $matches[2];
+                            } elseif ($entry['project_id'] === null && str_starts_with($entry['task_description'], 'Other — ')) {
+                                $entry['other_project'] = substr($entry['task_description'], strlen('Other — '));
+                                $entry['task_description'] = '';
+                            }
+
+                            if ($entry['project_id'] === null && $entry['other_project'] !== '') {
+                                $entry['project_id'] = 'other';
+                            }
+
+                            return $entry;
                         })
                         ->values()
                         ->all();
@@ -456,6 +472,10 @@ class Timesheet extends Component
 
     public function projectLabel($projectId): string
     {
+        if ((string) $projectId === 'other') {
+            return 'Other';
+        }
+
         foreach ($this->projects as $row) {
             if ((string) ($row['id'] ?? '') === (string) $projectId) {
                 return $row['name'] ?: ($row['project_code'] ?? '');
@@ -501,6 +521,7 @@ class Timesheet extends Component
         return array_merge([
             'work_date' => $date,
             'project_id' => $this->projects[0]['id'] ?? '',
+            'other_project' => '',
             'task_description' => '',
             'hours_worked' => '8.00',
             'overtime_hours' => '0.00',
@@ -708,8 +729,10 @@ class Timesheet extends Component
     {
         return collect($this->entries)->map(fn ($e) => [
             'work_date' => $e['work_date'],
-            'project_id' => $e['project_id'] ?? null,
-            'task_description' => $e['task_description'] ?? '',
+            'project_id' => ($e['project_id'] ?? '') === 'other' ? null : ($e['project_id'] ?? null),
+            'task_description' => ($e['project_id'] ?? '') === 'other'
+                ? 'Other — ' . trim($e['other_project'] ?? '') . (trim($e['task_description'] ?? '') !== '' ? ' | ' . trim($e['task_description']) : '')
+                : ($e['task_description'] ?? ''),
             'hours_worked' => $this->hours($e['hours_worked']),
             'overtime_hours' => $this->hours($e['overtime_hours']),
             'weekend_holiday_hours' => $this->hours($e['weekend_holiday_hours'] ?? 0),
@@ -849,6 +872,11 @@ class Timesheet extends Component
 
             if ($this->isLeaveDay($entry['work_date'])) {
                 $this->error = "{$label} is a leave day. Clear the hours on that row.";
+                return false;
+            }
+
+            if (($entry['project_id'] ?? '') === 'other' && trim($entry['other_project'] ?? '') === '') {
+                $this->error = "Enter the project or task name for {$label}.";
                 return false;
             }
 
