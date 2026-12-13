@@ -176,7 +176,9 @@
                 </header>
                 <div class="nks-modal-body">
                     <div class="oa-form-grid">
-                        @php($approvalRow = collect($rows)->firstWhere('id', $approveId))
+                        @php
+                            $approvalRow = collect($rows)->firstWhere('id', $approveId);
+                        @endphp
                         @include('livewire.shared.overtime-dates', ['dateOptions' => $this->overtimeDateOptions(substr((string) ($approvalRow['month_year'] ?? ''), 0, 7), (int) ($approvalRow['user_id'] ?? 0))])
                         <div class="nks-field oa-form-full">
                             <label class="nks-label">Monthly Standard Hours Cap (optional)</label>

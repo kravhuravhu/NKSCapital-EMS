@@ -185,7 +185,9 @@
                                             {{ $row['info']['label'] ?? 'On leave' }}
                                         </span>
                                     </td>
-                                    @php($credit = (float) ($row['info']['standard_hours'] ?? 0))
+                                    @php
+                                        $credit = (float) ($row['info']['standard_hours'] ?? 0);
+                                    @endphp
                                     <td class="text-muted">{{ $credit > 0 ? self::formatHours($credit) : '—' }}</td>
                                     <td colspan="2"></td>
                                     <td class="ts-td-total text-muted">{{ $credit > 0 ? self::formatHours($credit) : '—' }}</td>
@@ -734,7 +736,9 @@
                                             <td>{{ \Carbon\Carbon::parse($row['date'])->format('d M Y') }}</td>
                                             <td>{{ \Carbon\Carbon::parse($row['date'])->format('D') }}</td>
                                             <td colspan="3"><strong>{{ $row['info']['label'] ?? 'On leave' }}</strong></td>
-                                            @php($credit = (float) ($row['info']['standard_hours'] ?? 0))
+                                            @php
+                                                $credit = (float) ($row['info']['standard_hours'] ?? 0);
+                                            @endphp
                                             <td class="text-muted" style="text-align: right;">{{ $credit > 0 ? number_format($credit, 2) : '—' }}</td>
                                             <td style="text-align: right;">&mdash;</td>
                                             <td style="text-align: right;">&mdash;</td>
