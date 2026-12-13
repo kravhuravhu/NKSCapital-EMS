@@ -15,6 +15,7 @@ class Timesheet extends Component
 {
     use WithFileUploads;
     use HasFlashMessages;
+    use \App\Livewire\Concerns\SelectOvertimeDates;
 
     public bool $loading = true;
     public ?string $error = null;
@@ -98,11 +99,12 @@ class Timesheet extends Component
     {
         $this->error = null;
         $this->overtimeForm = [
-            'requested_hours' => '4.00',
             'project_id' => $this->projects[0]['id'] ?? '',
             'reason' => '',
         ];
         $this->showOvertimeRequest = true;
+        $this->setOvertimeDates();
+        $this->addOvertimeDate();
     }
 
     public function closeOvertimeRequest(): void
@@ -114,11 +116,6 @@ class Timesheet extends Component
     {
         $this->error = null;
 
-        $hours = (float) ($this->overtimeForm['requested_hours'] ?? 0);
-        if ($hours < 0.5) {
-            $this->error = 'Enter at least 0.5 overtime hours.';
-            return;
-        }
         if (strlen(trim($this->overtimeForm['reason'] ?? '')) < 5) {
             $this->error = 'Provide a short reason for your overtime request.';
             return;
@@ -126,7 +123,7 @@ class Timesheet extends Component
 
         $response = Api::post('/timesheet/overtime/request', [
             'month_year' => $this->monthStart()->format('Y-m-d'),
-            'requested_hours' => $hours,
+            'dates' => $this->overtimeDates,
             'project_id' => $this->overtimeForm['project_id'] ?: null,
             'reason' => $this->overtimeForm['reason'],
         ]);
@@ -158,6 +155,9 @@ class Timesheet extends Component
                 'name' => $p['name'] ?? '',
                 'project_code' => $p['project_code'] ?? '',
                 'status' => $p['status'] ?? null,
+                'start_date' => substr((string) ($p['start_date'] ?? ''), 0, 10),
+                'end_date' => substr((string) ($p['end_date'] ?? ''), 0, 10),
+                'assigned_date' => $p['my_engagement']['assigned_date'] ?? null,
             ])->values()->all();
     }
 
@@ -196,6 +196,7 @@ class Timesheet extends Component
             $map[$day['date']] = [
                 'leave_type' => $type,
                 'is_pending_proof' => $pending,
+                'standard_hours' => (float) ($day['standard_hours'] ?? 0),
                 'is_unpaid_conversion' => $unpaid,
                 'label' => TimesheetLeaveService::label($type, $pending, $unpaid),
             ];
@@ -240,6 +241,7 @@ class Timesheet extends Component
                         ->mapWithKeys(fn ($d) => [substr($d['work_date'], 0, 10) => [
                             'leave_type' => $d['leave_type'] ?? 'leave',
                             'label' => $d['task_description'] ?: 'On leave',
+                            'standard_hours' => (float) ($d['hours_worked'] ?? 0),
                         ]])
                         ->all();
 
@@ -386,7 +388,7 @@ class Timesheet extends Component
      */
     public function getLeaveDaysInMonthProperty(): array
     {
-        if ($this->timesheet && ! $this->isEditable && $this->leaveSnapshot) {
+        if ($this->timesheet && ! $this->isEditable) {
             $days = $this->leaveSnapshot;
         } else {
             $start = $this->monthStart();
@@ -520,7 +522,7 @@ class Timesheet extends Component
     {
         return array_merge([
             'work_date' => $date,
-            'project_id' => $this->projects[0]['id'] ?? '',
+            'project_id' => $this->projects[0]['id'] ?? 'other',
             'other_project' => '',
             'task_description' => '',
             'hours_worked' => '8.00',
@@ -624,7 +626,8 @@ class Timesheet extends Component
 
     public function getStandardHoursProperty(): float
     {
-        return collect($this->entries)->sum(fn ($e) => $this->hours($e['hours_worked']));
+        return collect($this->entries)->sum(fn ($e) => $this->hours($e['hours_worked']))
+            + collect($this->leaveDaysInMonth)->sum('standard_hours');
     }
 
     public function getOvertimeHoursProperty(): float
@@ -648,9 +651,8 @@ class Timesheet extends Component
     }
 
     /**
-     * Fixed-hour arrangements (Permanent, Client Contractor 160h): the worked
-     * target is 160 - (leave days × daily_regular_hours) so leave reduces the
-     * hours the employee still needs to log.
+     * The progress target excludes the part of leave that is not credited
+     * in the standard-hours total.
      * General Independent Contractor: no fixed target (returns null).
      */
     public function getTargetHoursProperty(): ?float
@@ -664,7 +666,9 @@ class Timesheet extends Component
         $dailyRegular = (float) ($this->policy['daily_regular_hours'] ?? 8);
         $leaveDays = count($this->leaveDaysInMonth);
 
-        return max(0.0, (float) $fixed - ($leaveDays * $dailyRegular));
+        $credits = (float) collect($this->leaveDaysInMonth)->sum('standard_hours');
+
+        return max(0.0, (float) $fixed - max(0.0, ($leaveDays * $dailyRegular) - $credits));
     }
 
     /** Label shown to the user: the fixed 160h reference, or null for general contractors. */
@@ -877,6 +881,11 @@ class Timesheet extends Component
 
             if (($entry['project_id'] ?? '') === 'other' && trim($entry['other_project'] ?? '') === '') {
                 $this->error = "Enter the project or task name for {$label}.";
+                return false;
+            }
+
+            if (($entry['project_id'] ?? '') === 'other' && str_contains($entry['other_project'] ?? '', '|')) {
+                $this->error = "The project or task name for {$label} cannot contain a vertical bar.";
                 return false;
             }
 
@@ -1381,43 +1390,46 @@ class Timesheet extends Component
         }
 
         $start = $this->monthStart();
-        $end = app(TimesheetRulesService::class)->lastEntryDate($this->monthStart(), null, auth()->user());
-        $used = collect($this->entries)->pluck('work_date')->all();
+        $end = app(TimesheetRulesService::class)->lastEntryDate($start, null, auth()->user());
+        $approvedDates = $this->overtimeAuth['approved_dates'] ?? null;
+        $projectId = $this->overtimeAuth['project_id'] ?? ($this->projects[0]['id'] ?? 'other');
+        $project = collect($this->projects)->firstWhere('id', $projectId);
+        $used = collect($this->entries)->groupBy('work_date');
+        $remaining = ($this->policy['require_weekend_holiday_pre_approval'] ?? true)
+            ? ($this->preApprovedWeekendHoliday ?? 0) - $this->weekendHolidayHours
+            : PHP_FLOAT_MAX;
+        $dateHours = [];
 
-        $chosen = null;
-        $cursor = $start->copy();
-
-        while ($cursor->lte($end)) {
-            $dateStr = $cursor->format('Y-m-d');
-            if ($this->isWeekendOrHoliday($dateStr) && ! in_array($dateStr, $used, true)) {
-                $chosen = $dateStr;
-                break;
+        for ($date = $start->copy(); $date->lte($end); $date->addDay()) {
+            $key = $date->toDateString();
+            if (! $this->isWeekendOrHoliday($key) || $this->isLeaveDay($key)
+                || (! empty($project['start_date']) && $key < $project['start_date'])
+                || (! empty($project['end_date']) && $key > $project['end_date'])
+                || (! empty($project['assigned_date']) && $key < $project['assigned_date'])) {
+                continue;
             }
-            $cursor->addDay();
+
+            $logged = collect($used->get($key, []))->sum(fn ($row) => $this->hours($row['weekend_holiday_hours'] ?? 0));
+            $dailyLimit = (float) ($this->policy['max_hours_per_day'] ?? 24);
+            $approved = $approvedDates === null ? $dailyLimit : (float) ($approvedDates[$key] ?? 0);
+            $hours = min(2, $remaining, min($dailyLimit, $approved) - $logged);
+            if ($hours >= 0.5) {
+                $dateHours[$key] = $hours;
+            }
         }
 
+        $unused = array_diff_key($dateHours, $used->all());
+        $chosen = array_key_first($unused ?: $dateHours);
         if (! $chosen) {
-            // Fallback: allow re-using an already used weekend/holiday date
-            $cursor = $start->copy();
-            while ($cursor->lte($end)) {
-                $dateStr = $cursor->format('Y-m-d');
-                if ($this->isWeekendOrHoliday($dateStr)) {
-                    $chosen = $dateStr;
-                    break;
-                }
-                $cursor->addDay();
-            }
-        }
-
-        if (! $chosen) {
-            $this->error = 'No weekend or public holiday dates available up to today in this month.';
+            $this->error = 'No eligible weekend or public holiday dates have hours remaining up to today.';
             return;
         }
 
         $this->entries[] = $this->blankEntry($chosen, [
+            'project_id' => $projectId,
             'hours_worked' => '0.00',
             'overtime_hours' => '0.00',
-            'weekend_holiday_hours' => '2.00',
+            'weekend_holiday_hours' => number_format($dateHours[$chosen], 2, '.', ''),
         ]);
     }
 

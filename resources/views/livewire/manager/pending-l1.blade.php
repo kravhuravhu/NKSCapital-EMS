@@ -145,6 +145,12 @@
                         </div>
 
                         <div class="l1-detail-table-wrapper">
+                            @if (filled($detail['notes'] ?? null))
+                                <div class="mb-3">
+                                    <strong>Additional Notes</strong>
+                                    <div style="white-space: pre-wrap; overflow-wrap: anywhere;">{{ $detail['notes'] }}</div>
+                                </div>
+                            @endif
                             <table class="l1-detail-table">
                                 <thead>
                                     <tr>

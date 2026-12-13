@@ -127,7 +127,7 @@ class PRTimesheetController extends Controller
 
         foreach ($entries as $entry) {
             $taskDescription = (string) ($entry['task_description'] ?? '');
-            $hasOtherProjectName = preg_match('/^Other — ([^|]+)(?: \| .*)?$/u', $taskDescription, $matches)
+            $hasOtherProjectName = preg_match('/^Other — ([^|]+)(?: \| .*)?$/us', $taskDescription, $matches)
                 && trim($matches[1]) !== '';
 
             if ((float) ($entry['hours_worked'] ?? 0) > 0 && empty($entry['project_id'])
@@ -166,7 +166,7 @@ class PRTimesheetController extends Controller
     private function refreshTotals(PRTimesheet $timesheet): void
     {
         $timesheet->total_regular_hours = (float) $timesheet->details()
-            ->where('entry_type', 'work')->where('hour_category', 'standard')->sum('hours_worked');
+            ->whereIn('entry_type', ['work', 'leave'])->where('hour_category', 'standard')->sum('hours_worked');
         $timesheet->total_overtime_hours = (float) $timesheet->details()
             ->where('entry_type', 'work')->where('hour_category', 'overtime')->sum('hours_worked');
         $timesheet->total_weekend_holiday_hours = (float) $timesheet->details()
@@ -630,7 +630,7 @@ class PRTimesheetController extends Controller
         $timesheet->submitted_at = now();
         $timesheet->level1_approver_id = $l1ApproverId;
         $timesheet->level2_approver_id = null;
-        $timesheet->total_regular_hours = $totalRegular;
+        $timesheet->total_regular_hours = $totalRegular + (float) $timesheet->details()->where('entry_type', 'leave')->sum('hours_worked');
         $timesheet->total_overtime_hours = $totalOvertime;
         $timesheet->total_weekend_holiday_hours = $totalWeekendHoliday;
         // Clear stale rejection and approval data so a resubmitted timesheet starts clean.

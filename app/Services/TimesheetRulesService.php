@@ -39,7 +39,7 @@ class TimesheetRulesService
 
     private function assignedOn(User $user, Project $project, Collection $assignments, Carbon $date): bool
     {
-        if ((int) $user->project_id === (int) $project->id) {
+        if ((int) $user->project_id === (int) $project->id && $assignments->isEmpty()) {
             return true;
         }
 
@@ -125,6 +125,7 @@ class TimesheetRulesService
         $totalByDay = [];
         $overtimeTotal = 0.0;
         $weekendHolidayTotal = 0.0;
+        $extraHoursByDate = [];
 
         $month = Carbon::parse($work[0]['work_date'])->startOfMonth();
         $workingDays = app(WorkingDayService::class);
@@ -135,6 +136,9 @@ class TimesheetRulesService
             $hours = (float) $e['hours_worked'];
             $isWfh = filter_var($e['is_wfh'] ?? false, FILTER_VALIDATE_BOOLEAN);
             $category = $this->categoryOf($e);
+            if (in_array($category, ['overtime', 'weekend_holiday'], true)) {
+                $extraHoursByDate[$key] = ($extraHoursByDate[$key] ?? 0.0) + $hours;
+            }
 
             if ($isWfh && ! $cfg['allow_wfh']) {
                 $msg = 'Work from home is not enabled under your timesheet policy.';
@@ -196,6 +200,23 @@ class TimesheetRulesService
 
         $policyService = app(TimesheetPolicyService::class);
         $auth = $policyService->approvedAuthorization($user, $month);
+
+        // Existing monthly approvals have no date breakdown.
+        if ($auth && $auth->approved_dates !== null) {
+            foreach ($extraHoursByDate as $date => $hours) {
+                $approved = (float) ($auth->approved_dates[$date] ?? 0);
+                if (round($hours, 2) > $approved) {
+                    $label = Carbon::parse($date)->format('d M Y');
+                    $problems[] = "Extra hours on {$label} exceed the {$approved} hours approved for that date.";
+                }
+            }
+
+            if ($auth->project_id && collect($work)->contains(fn ($entry) =>
+                in_array($this->categoryOf($entry), ['overtime', 'weekend_holiday'], true)
+                && (int) ($entry['project_id'] ?? 0) !== (int) $auth->project_id)) {
+                $problems[] = 'Your date-specific approval only covers the selected project.';
+            }
+        }
 
         // Monthly overtime cap
         if ($overtimeTotal > 0) {

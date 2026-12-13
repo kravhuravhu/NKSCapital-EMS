@@ -189,6 +189,12 @@
                         </div>
 
                         <div class="tt-detail-table-wrapper">
+                            @if (filled($detail['notes'] ?? null))
+                                <div class="mb-3">
+                                    <strong>Additional Notes</strong>
+                                    <div style="white-space: pre-wrap; overflow-wrap: anywhere;">{{ $detail['notes'] }}</div>
+                                </div>
+                            @endif
                             <table class="tt-detail-table">
                                 <thead>
                                     <tr>

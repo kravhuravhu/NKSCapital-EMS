@@ -9,6 +9,7 @@ use Livewire\Component;
 class OvertimeApprovals extends Component
 {
     use HasFlashMessages;
+    use \App\Livewire\Concerns\SelectOvertimeDates;
 
     public bool $loading = true;
     public ?string $error = null;
@@ -24,8 +25,6 @@ class OvertimeApprovals extends Component
     public bool $showApprove = false;
     public ?int $approveId = null;
     public string $approveEmployee = '';
-    public string $approveHours = '';
-    public string $approveWeekendHours = '';
     public string $approveRegularCap = '';
     public string $approveComment = '';
 
@@ -118,9 +117,12 @@ class OvertimeApprovals extends Component
 
         $this->error = null;
         $this->approveId = $id;
+        $dates = ($row['status'] ?? '') === 'approved' ? ($row['approved_dates'] ?? []) : ($row['requested_dates'] ?? []);
+        $this->setOvertimeDates($dates);
+        if (! $this->overtimeDates) {
+            $this->addOvertimeDate();
+        }
         $this->approveEmployee = trim(($row['user']['first_name'] ?? '') . ' ' . ($row['user']['last_name'] ?? ''));
-        $this->approveHours = (string) ($row['requested_hours'] ?? '0');
-        $this->approveWeekendHours = (string) ($row['requested_weekend_holiday_hours'] ?? '0');
         $this->approveRegularCap = $row['regular_hours_cap'] !== null ? (string) $row['regular_hours_cap'] : '';
         $this->approveComment = '';
         $this->showApprove = true;
@@ -138,8 +140,7 @@ class OvertimeApprovals extends Component
 
         $res = Api::post('/timesheet/overtime/approve', [
             'authorization_id' => $this->approveId,
-            'approved_hours' => (float) ($this->approveHours !== '' ? $this->approveHours : 0),
-            'weekend_holiday_hours' => (float) ($this->approveWeekendHours !== '' ? $this->approveWeekendHours : 0),
+            'dates' => $this->overtimeDates,
             'regular_hours_cap' => $this->approveRegularCap !== '' ? (float) $this->approveRegularCap : null,
             'comment' => $this->approveComment ?: null,
         ]);
@@ -200,12 +201,11 @@ class OvertimeApprovals extends Component
         $this->grantForm = [
             'user_id' => '',
             'project_id' => '',
-            'approved_hours' => '8',
-            'weekend_holiday_hours' => '0',
             'regular_hours_cap' => '',
             'comment' => '',
         ];
         $this->showGrant = true;
+        $this->setOvertimeDates();
     }
 
     public function closeGrant(): void
@@ -226,8 +226,7 @@ class OvertimeApprovals extends Component
             'user_id' => $this->grantForm['user_id'],
             'project_id' => $this->grantForm['project_id'] ?: null,
             'month_year' => $this->month . '-01',
-            'approved_hours' => (float) ($this->grantForm['approved_hours'] !== '' ? $this->grantForm['approved_hours'] : 0),
-            'weekend_holiday_hours' => (float) ($this->grantForm['weekend_holiday_hours'] !== '' ? $this->grantForm['weekend_holiday_hours'] : 0),
+            'dates' => $this->overtimeDates,
             'regular_hours_cap' => $this->grantForm['regular_hours_cap'] !== '' ? (float) $this->grantForm['regular_hours_cap'] : null,
             'comment' => $this->grantForm['comment'] ?: null,
         ]);

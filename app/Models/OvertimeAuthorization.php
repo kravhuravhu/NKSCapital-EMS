@@ -12,6 +12,8 @@ class OvertimeAuthorization extends Model
         'month_year',
         'project_id',
         'requested_hours',
+        'requested_dates',
+        'approved_dates',
         'approved_hours',
         'weekend_holiday_hours',
         'regular_hours_cap',
@@ -26,6 +28,8 @@ class OvertimeAuthorization extends Model
     protected $casts = [
         'month_year' => 'date:Y-m-d',
         'requested_hours' => 'decimal:2',
+        'requested_dates' => 'array',
+        'approved_dates' => 'array',
         'approved_hours' => 'decimal:2',
         'weekend_holiday_hours' => 'decimal:2',
         'regular_hours_cap' => 'decimal:2',

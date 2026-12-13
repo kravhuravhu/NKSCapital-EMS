@@ -1058,10 +1058,12 @@ class LeaveController extends Controller
                 ->orWhere('is_unpaid_conversion', true);
             })
             ->orderBy('leave_date')
-            ->get()
-            ->map(fn ($entry) => [
+            ->get();
+        $credits = app(\App\Services\TimesheetLeaveService::class)->standardHourCredits($user, $entries);
+        $entries = $entries->map(fn ($entry) => [
                 'date' => $entry->leave_date->format('Y-m-d'),
                 'leave_type' => $entry->leave_type,
+                'standard_hours' => $credits[$entry->leave_date->toDateString()] ?? 0,
                 'is_approved' => (bool) $entry->is_approved,
                 'is_pending_proof' => (bool) $entry->is_pending_proof,
                 'is_unpaid_conversion' => (bool) $entry->is_unpaid_conversion,

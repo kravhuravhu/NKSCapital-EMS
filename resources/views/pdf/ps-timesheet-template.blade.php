@@ -65,7 +65,7 @@
                         <td>{{ $detail->work_date->format('D') }}</td>
                         <td><strong>LEAVE</strong></td>
                         <td>{{ $detail->task_description ?? 'On leave' }}</td>
-                        <td style="text-align: right;">-</td>
+                        <td style="text-align: right; color: #64748b;">{{ $detail->hours_worked > 0 ? number_format($detail->hours_worked, 2) : "—" }}</td>
                     </tr>
                 @elseif(($detail->entry_type ?? 'work') === 'holiday')
                     <tr style="background: #eef2f7;">
@@ -79,7 +79,7 @@
                     <tr>
                         <td>{{ $detail->work_date->format('d M Y') }}</td>
                         <td>{{ $detail->work_date->format('D') }}</td>
-                        <td>{{ $detail->project->project_code ?? 'N/A' }}</td>
+                        <td>{{ $detail->project->project_code ?? ($detail->project_id ? 'N/A' : 'Other') }}</td>
                         <td>{{ $detail->task_description ?? '-' }}</td>
                         <td style="text-align: right;">{{ number_format($detail->hours_worked, 2) }}</td>
                     </tr>
@@ -87,6 +87,13 @@
             @endforeach
         </tbody>
     </table>
+
+    @if (filled($timesheet->notes))
+        <div style="margin-top: 16px; overflow-wrap: break-word;">
+            <strong>Additional Notes</strong>
+            <div>{!! nl2br(e($timesheet->notes)) !!}</div>
+        </div>
+    @endif
 
     <div class="summary">
         <table>

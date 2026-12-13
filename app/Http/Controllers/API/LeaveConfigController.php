@@ -75,6 +75,9 @@ class LeaveConfigController extends Controller
             'configs.*.convert_to_unpaid_after_deadline' => 'nullable|boolean',
             'configs.*.fallback_leave_type' => 'nullable|string|max:50',
             'configs.*.is_accruable' => 'nullable|boolean',
+            'configs.*.auto_add_standard_hours' => 'sometimes|required|boolean',
+            'configs.*.standard_hours_service_types' => 'sometimes|array|max:4',
+            'configs.*.standard_hours_service_types.*' => 'in:permanent,contractor,temporary,intern',
             'configs.*.is_carryover_allowed' => 'nullable|boolean',
             'configs.*.is_infinite_balance' => 'nullable|boolean',
         ]);
