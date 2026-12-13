@@ -60,7 +60,7 @@ class Candidates extends Component
     public function initPage(): void
     {
         $this->loadRequisitions();
-        // load() fires from wire:init.
+        $this->load();
     }
 
     protected function loadRequisitions(): void
