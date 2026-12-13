@@ -60,6 +60,7 @@ return [
                     'label' => 'Notifications',
                     'route' => 'portal.employee.notifications',
                     'icon'  => 'fa-solid fa-bell',
+                    'badge' => 'notifications',
                     'roles' => ['employee', 'manager', 'director', 'operational_manager', 'admin', 'super_admin', 'recruiter'],
                 ],
             ],
@@ -277,7 +278,7 @@ return [
                     'label' => 'Projects',
                     'route' => 'portal.admin.projects',
                     'icon'  => 'fa-solid fa-diagram-project',
-                    'roles' => ['admin', 'super_admin'],
+                    'roles' => ['admin', 'super_admin', 'director', 'operational_manager'],
                 ],
                 [
                     'label' => 'Assets',

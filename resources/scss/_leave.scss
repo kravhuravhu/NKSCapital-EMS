@@ -1,5 +1,11 @@
 .page-leave {
 
+    .lv-focused-request {
+        outline: 2px solid var(--nks-gold);
+        outline-offset: -2px;
+        background: var(--nks-gold-soft);
+    }
+
     .lv-flash {
         display: flex;
         align-items: center;

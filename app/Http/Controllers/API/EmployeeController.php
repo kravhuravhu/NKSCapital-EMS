@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\User;
 use App\Models\Client;
 use App\Models\Project;
+use App\Models\ProjectAssignment;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Facades\Hash;
@@ -117,6 +118,16 @@ class EmployeeController extends Controller
         ]);
 
         $user->assignRole($request->role);
+
+        if ($user->employee_type === 'pr' && $user->project_id) {
+            $assignmentCreated = $this->ensurePrimaryProjectAssignment($user, (int) $user->project_id, Auth::user());
+            if ($assignmentCreated) {
+                AuditService::log(
+                    action: 'EMPLOYEE_PROJECT_ASSIGNED', tableName: 'project_assignments', recordId: $user->id,
+                    newValues: ['project_id' => (int) $user->project_id], userId: Auth::id(),
+                );
+            }
+        }
 
         // Fixed entitlements are given up front; accruing types start at zero and build up
         $opening = app(LeaveAccrualService::class)->initialBalances($user);
@@ -504,6 +515,17 @@ class EmployeeController extends Controller
 
         $user->update($request->only($fields));
 
+        if ($nextType === 'pr' && $nextProject) {
+            $assignmentCreated = $this->ensurePrimaryProjectAssignment($user, (int) $nextProject, $authUser);
+            if ($assignmentCreated) {
+                AuditService::log(
+                    action: 'EMPLOYEE_PROJECT_ASSIGNED', tableName: 'project_assignments', recordId: $user->id,
+                    oldValues: ['project_id' => $oldValues['project_id'] ?? null],
+                    newValues: ['project_id' => (int) $nextProject], userId: $authUser->id,
+                );
+            }
+        }
+
         if ($newRole && $newRole !== $user->role) {
             // Swap only the old primary role; any extra roles the person holds stay
             if ($user->role && $user->hasRole($user->role)) {
@@ -676,7 +698,33 @@ class EmployeeController extends Controller
      */
     public function listEmployees(Request $request)
     {
+        $actor = Auth::user();
+        $orgWide = Access::isOrgWide($actor);
         $query = User::query();
+
+        if (! $orgWide && RoleCheck::has($actor, ['manager'])) {
+            $managerIds = Access::approverIds($actor, 'timesheet');
+            $query->where('id', '!=', $actor->id)
+                ->where(function ($team) use ($managerIds) {
+                    $team->whereIn('manager_id', $managerIds)
+                        ->orWhereHas('project', fn ($project) => $project->whereIn('projects.project_manager_id', $managerIds))
+                        ->orWhereHas('projectAssignments', fn ($assignment) => $assignment
+                            ->where('is_active', true)
+                            ->whereHas('project', fn ($project) => $project->whereIn('projects.project_manager_id', $managerIds)));
+                });
+        } elseif (! $orgWide && RoleCheck::has($actor, ['recruiter'])) {
+            $query->whereIn('role', ['manager', 'director', 'operational_manager', 'admin', 'recruiter']);
+        } elseif (! $orgWide) {
+            $query->whereKey($actor->id);
+        }
+
+        if (! $orgWide) {
+            $query->select([
+                'id', 'first_name', 'last_name', 'email', 'employee_number', 'role', 'employee_type',
+                'service_type', 'department', 'position', 'manager_id', 'client_id', 'project_id',
+                'is_active', 'hire_date',
+            ]);
+        }
 
         // Filters (as per M2 API spec)
         if ($request->has('role')) {
@@ -722,7 +770,7 @@ class EmployeeController extends Controller
 
         // Check permission
         $authUser = Auth::user();
-        if ($authUser->id !== $user->id && !RoleCheck::has($authUser, ['admin', 'director', 'manager'])) {
+        if ($authUser->id !== $user->id && ! Access::canManageEmployee($authUser, $user, 'leave')) {
             return response()->json([
                 'status' => 'error',
                 'message' => 'Unauthorized to view this history'
@@ -817,9 +865,20 @@ class EmployeeController extends Controller
         }
 
         $user = User::findOrFail($request->user_id);
+        $actor = Auth::user();
+        $previousProject = $user->project_id;
         $user->project_id = $request->project_id;
         $user->employee_type = 'pr';
         $user->save();
+        $assignmentCreated = $this->ensurePrimaryProjectAssignment($user, (int) $request->project_id, $actor);
+
+        if ($assignmentCreated) {
+            AuditService::log(
+                action: 'EMPLOYEE_PROJECT_ASSIGNED', tableName: 'project_assignments', recordId: $user->id,
+                oldValues: ['project_id' => $previousProject], newValues: ['project_id' => (int) $request->project_id],
+                userId: $actor->id,
+            );
+        }
 
         return response()->json([
             'status' => 'success',
@@ -832,6 +891,25 @@ class EmployeeController extends Controller
                 'employee_type' => $user->employee_type,
             ]
         ], 200);
+    }
+
+    private function ensurePrimaryProjectAssignment(User $employee, int $projectId, User $actor): bool
+    {
+        if (ProjectAssignment::where('project_id', $projectId)->where('user_id', $employee->id)->where('is_active', true)->exists()) {
+            return false;
+        }
+
+        ProjectAssignment::create([
+            'project_id' => $projectId, 'user_id' => $employee->id, 'role' => 'team_member',
+            'allocation_percentage' => 100, 'assigned_date' => now()->toDateString(), 'is_active' => true,
+        ]);
+        Notification::create([
+            'user_id' => $employee->id, 'type' => 'PROJECT_ASSIGNED', 'title' => 'Project Assignment Added',
+            'message' => "{$actor->full_name} assigned you to " . Project::whereKey($projectId)->value('name') . '.',
+            'reference_id' => $projectId, 'reference_type' => Project::class, 'category' => 'project',
+        ]);
+
+        return true;
     }
 
     /**

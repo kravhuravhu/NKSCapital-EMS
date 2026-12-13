@@ -80,11 +80,23 @@ class Dashboard extends Component
             $this->recentActivity = $activity['data']['activity'] ?? [];
         }
 
-        $this->calculateProgress();
+        $policyResponse = Api::get('/timesheet/overtime/my', [
+            'month_year' => now()->startOfMonth()->format('Y-m-d'),
+        ]);
+        $policy = $policyResponse['ok'] ? ($policyResponse['data']['policy'] ?? []) : [];
+
+        $leaveResponse = Api::get('/leave/my-days', [
+            'from' => now()->startOfMonth()->format('Y-m-d'),
+            'to' => now()->endOfMonth()->format('Y-m-d'),
+        ]);
+        $leaveDays = $leaveResponse['ok'] ? collect($leaveResponse['data']['days'] ?? [])
+            ->mapWithKeys(fn ($day) => [$day['date'] => true])->all() : [];
+
+        $this->calculateProgress($policy, $leaveDays);
         $this->loading = false;
     }
 
-    protected function calculateProgress(): void
+    protected function calculateProgress(array $policy = [], array $leaveDays = []): void
     {
         $regular = (float) ($this->currentTimesheet['regular_hours']
             ?? $this->currentTimesheet['total_hours']
@@ -101,7 +113,8 @@ class Dashboard extends Component
         for ($day = 1; $day <= $daysInMonth; $day++) {
             $date = $monthStart->copy()->addDays($day - 1);
 
-            if (! app(WorkingDayService::class)->isWorkingDay($date)) continue;
+            $dateKey = $date->format('Y-m-d');
+            if (! app(WorkingDayService::class)->isWorkingDay($date) || isset($leaveDays[$dateKey])) continue;
 
             $workingDays++;
 
@@ -110,7 +123,12 @@ class Dashboard extends Component
 
         $this->workingDaysTotal = $workingDays;
         $this->workingDaysElapsed = $workingDaysPassed;
-        $this->targetHours = $workingDays * 8;
+        $dailyHours = (float) ($policy['daily_regular_hours'] ?? 8);
+        $fixedMonthlyHours = $policy['fixed_monthly_hours'] ?? null;
+        $isGeneralContractor = ($policy['arrangement'] ?? 'permanent') === 'general_contractor';
+        $this->targetHours = $fixedMonthlyHours !== null && ! $isGeneralContractor
+            ? (int) round(max(0, (float) $fixedMonthlyHours - (count($leaveDays) * $dailyHours)))
+            : (int) round($workingDays * $dailyHours);
 
         $this->progressPercent = $this->targetHours > 0
             ? min(100, (int) round(($this->totalLogged / $this->targetHours) * 100))

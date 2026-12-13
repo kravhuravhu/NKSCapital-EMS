@@ -98,6 +98,11 @@ class Notification extends Model
         'REQUISITION_PENDING_APPROVAL' => ['portal.recruiter.requisitions', 'Review requisition'],
         'REQUISITION_APPROVED' => ['portal.recruiter.requisitions', 'Open requisitions'],
         'TEAM_MEMBER_ADDED' => ['portal.manager.dashboard', 'Open dashboard'],
+        'PROJECT_ASSIGNED' => ['portal.employee.projects', 'Open projects'],
+        'PROJECT_REMOVED' => ['portal.employee.projects', 'Open projects'],
+        'PROJECT_REQUEST_ACKNOWLEDGED' => ['portal.employee.projects', 'View request'],
+        'PROJECT_REQUEST_APPROVED' => ['portal.employee.projects', 'View request'],
+        'PROJECT_REQUEST_DECLINED' => ['portal.employee.projects', 'View request'],
         'WELCOME_EMPLOYEE' => ['portal.employee.profile', 'Open my profile'],
         'EMPLOYEE_LEAVING' => ['portal.manager.dashboard', 'Open dashboard'],
         'EMPLOYEE_HANDOVER' => ['portal.manager.dashboard', 'Open dashboard'],
@@ -168,6 +173,12 @@ class Notification extends Model
 
             if ($route && Route::has($route)) {
                 $notification->action_url = route($route, [], false);
+                if ($route === 'portal.employee.leave'
+                    && str_starts_with((string) $notification->type, 'LEAVE_')
+                    && $notification->reference_id) {
+                    $notification->action_url .= '?request_id=' . (int) $notification->reference_id
+                        . '#leave-request-' . (int) $notification->reference_id;
+                }
                 $notification->action_label = $notification->action_label ?: $label;
             }
         });

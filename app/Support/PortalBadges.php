@@ -30,6 +30,7 @@ class PortalBadges
             'half_day_pending' => $data['half_day_notices']    ?? 0,
             'contract'      => $data['contract_expiring']    ?? 0,
             'overdue'       => $data['overdue_assets']       ?? 0,
+            'notifications' => $data['unread_notifications'] ?? 0,
         ];
     }
 }

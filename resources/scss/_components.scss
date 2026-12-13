@@ -28,6 +28,30 @@
     }
 }
 
+/* Styled replacement for native title popups. */
+.nks-tooltip-popup {
+    position: fixed;
+    z-index: 10000;
+    max-width: min(280px, calc(100vw - 16px));
+    padding: 8px 11px;
+    border: 1px solid var(--nks-border, #334155);
+    border-radius: 8px;
+    background: var(--nks-ink, #111827);
+    color: var(--nks-surface, #fff);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, .22);
+    font-size: 12px;
+    line-height: 1.4;
+    pointer-events: none;
+    opacity: 0;
+    transform: translateY(3px);
+    transition: opacity 120ms ease, transform 120ms ease;
+}
+
+.nks-tooltip-popup.is-visible {
+    opacity: 1;
+    transform: translateY(0);
+}
+
 .nks-btn {
     display: inline-flex;
     align-items: center;

@@ -91,6 +91,12 @@
                 </div>
             @endif
 
+            @if ($this->overtimeHours > 0 && ! $this->canLogOvertime)
+                <x-nks.notice tone="danger" icon="fa-solid fa-triangle-exclamation" title="Overtime is no longer authorized">
+                    This draft still contains {{ self::formatHours($this->overtimeHours) }} overtime hours, but no active pre-approval is available. The saved row is preserved; remove or adjust those hours before saving or submitting again.
+                </x-nks.notice>
+            @endif
+
             <div class="ts-metrics">
                 <div class="ts-metric">
                     <div class="ts-metric-label">Standard hours</div>
@@ -339,11 +345,21 @@
                             </tr>
                         @endforelse
                     </tbody>
+                    <tfoot>
+                        <tr>
+                            <th colspan="5" scope="row">Total</th>
+                            <td class="ts-footer-value">{{ self::formatHours($this->standardHours) }}</td>
+                            <td class="ts-footer-value">{{ self::formatHours($this->overtimeHours) }}</td>
+                            <td class="ts-footer-value">{{ self::formatHours($this->weekendHolidayHours) }}</td>
+                            <td class="ts-footer-value">{{ self::formatHours($this->totalHours) }}</td>
+                            <td></td>
+                        </tr>
+                    </tfoot>
                 </table>
             </div>
 
-            <div class="ts-footer">
-                @if ($this->isEditable)
+            @if ($this->isEditable)
+                <div class="ts-toolbar" role="group" aria-label="Timesheet row actions">
                     <button type="button" wire:click="addRow" class="nks-btn nks-btn--outline nks-btn--sm">
                         <i class="fa-solid fa-plus"></i>
                         Add Row
@@ -368,16 +384,8 @@
                         <i class="fa-solid fa-paper-plane"></i>
                         Request Pre-Approval
                     </button>
-                @endif
-
-                <span class="ts-footer-spacer"></span>
-
-                <span class="ts-footer-label">Total</span>
-                <span class="ts-footer-value">{{ self::formatHours($this->standardHours) }}</span>
-                <span class="ts-footer-value">{{ self::formatHours($this->overtimeHours) }}</span>
-                <span class="ts-footer-value">{{ self::formatHours($this->weekendHolidayHours) }}</span>
-                <span class="ts-footer-value">{{ self::formatHours($this->totalHours) }}</span>
-            </div>
+                </div>
+            @endif
 
             <div class="ts-bottom">
                 <div class="ts-bottom-block">

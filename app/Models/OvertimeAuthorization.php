@@ -13,6 +13,7 @@ class OvertimeAuthorization extends Model
         'project_id',
         'requested_hours',
         'approved_hours',
+        'weekend_holiday_hours',
         'regular_hours_cap',
         'status',
         'reason',
@@ -26,6 +27,7 @@ class OvertimeAuthorization extends Model
         'month_year' => 'date:Y-m-d',
         'requested_hours' => 'decimal:2',
         'approved_hours' => 'decimal:2',
+        'weekend_holiday_hours' => 'decimal:2',
         'regular_hours_cap' => 'decimal:2',
         'approved_at' => 'datetime',
     ];

@@ -131,7 +131,7 @@
                                 <i class="{{ $item['icon'] }} nks-nav-icon" aria-hidden="true"></i>
                                 <span class="nks-nav-label">{{ $item['label'] }}</span>
                                 @if ($badge > 0)
-                                    <span class="nks-nav-badge" aria-label="{{ $badge }} pending">{{ $badge }}</span>
+                                    <span class="nks-nav-badge" aria-label="{{ $item['badge'] === 'notifications' ? $badge . ' unread notifications' : $badge . ' pending' }}">{{ $badge }}</span>
                                 @endif
                                 <span class="nks-nav-tooltip">{{ $item['label'] }}</span>
                             </a>

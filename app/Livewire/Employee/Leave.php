@@ -21,6 +21,7 @@ class Leave extends Component
     public ?string $flash = null;
 
     public string $tab = 'apply';
+    public ?int $focusRequestId = null;
 
     public array $balances = [];
     public array $policies = [];
@@ -52,6 +53,12 @@ class Leave extends Component
 
     public function mount(): void
     {
+        $requestId = request()->query('request_id');
+        $this->focusRequestId = is_numeric($requestId) && (int) $requestId > 0 ? (int) $requestId : null;
+        if ($this->focusRequestId) {
+            $this->tab = 'requests';
+        }
+
         $this->startDate = now()->addDay()->format('Y-m-d');
         $this->endDate = now()->addDay()->format('Y-m-d');
         $this->halfDayForm = [
@@ -105,6 +112,10 @@ class Leave extends Component
         $this->myRequests = $response['ok']
             ? ($response['data']['data'] ?? [])
             : [];
+
+        if ($this->focusRequestId && collect($this->myRequests)->contains('id', $this->focusRequestId)) {
+            $this->dispatch('leave-request-focused', id: $this->focusRequestId);
+        }
     }
 
     protected function loadMyHalfDays(): void

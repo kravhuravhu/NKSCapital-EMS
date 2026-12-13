@@ -224,6 +224,32 @@
             font-weight: 700;
             color: var(--nks-ink);
         }
+
+        tfoot th,
+        tfoot td {
+            padding: 10px 12px;
+            border-top: 2px solid var(--nks-border);
+            background: var(--nks-elevated);
+            font-weight: 700;
+            white-space: nowrap;
+        }
+
+        tfoot th {
+            text-align: right;
+        }
+
+        tfoot .ts-footer-value {
+            text-align: left;
+            font-family: 'Roboto Mono', ui-monospace, monospace;
+        }
+    }
+
+    .ts-toolbar {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 8px;
+        margin-bottom: 10px;
     }
 
     .ts-cell-input {
@@ -323,34 +349,6 @@
     }
 
     /* Footer */
-
-    .ts-footer {
-        display: flex;
-        align-items: center;
-        gap: 12px;
-        padding: 10px 12px 18px;
-        border-bottom: 1px solid var(--nks-border);
-        margin-bottom: 20px;
-        flex-wrap: wrap;
-
-        .ts-footer-spacer { flex: 1; }
-
-        .ts-footer-label {
-            font-weight: 700;
-            color: var(--nks-ink);
-            font-size: 12px;
-            margin-right: 8px;
-        }
-
-        .ts-footer-value {
-            font-weight: 700;
-            color: var(--nks-ink);
-            font-size: 12px;
-            min-width: 70px;
-            text-align: right;
-            font-family: 'Roboto Mono', ui-monospace, monospace;
-        }
-    }
 
     /* Bottom notes + actions */
 
@@ -606,13 +604,6 @@
 
         .ts-preview-head {
             grid-template-columns: 1fr;
-        }
-
-        .ts-footer {
-            .ts-footer-value {
-                min-width: 0;
-                flex: 1;
-            }
         }
 
         .ts-actions {

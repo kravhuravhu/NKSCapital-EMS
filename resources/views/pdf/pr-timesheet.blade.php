@@ -78,7 +78,7 @@
                     <tr>
                         <td>{{ $detail->work_date->format('d M Y') }}</td>
                         <td>{{ $detail->work_date->format('D') }}</td>
-                        <td>{{ $detail->project->project_code ?? 'N/A' }}</td>
+                        <td>{{ $detail->project->project_code ?? ($detail->project_id ? 'N/A' : 'Other') }}</td>
                         <td>{{ $detail->task_description ?? '-' }}{{ $detail->is_overtime ? ' (overtime)' : '' }}</td>
                         <td style="text-align: right;">{{ number_format($detail->hours_worked, 2) }}</td>
                     </tr>

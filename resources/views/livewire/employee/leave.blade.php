@@ -1,4 +1,5 @@
-<div class="page-leave" wire:init="load">
+<div class="page-leave" wire:init="load"
+     x-on:leave-request-focused.window="document.getElementById('leave-request-' + $event.detail.id)?.scrollIntoView({ behavior: 'smooth', block: 'center' })">
     <x-nks.loading-overlay :loading="$loading" targets="load" />
     <x-nks.notice-stack :error="$error" :success="$flash" />
 
@@ -242,7 +243,9 @@
                             </thead>
                             <tbody>
                                 @foreach ($rows as $request)
-                                    <tr wire:key="lv-{{ $tab }}-{{ $request['id'] }}">
+                                    <tr id="leave-request-{{ $request['id'] }}"
+                                        wire:key="lv-{{ $tab }}-{{ $request['id'] }}"
+                                        class="{{ $focusRequestId === (int) $request['id'] ? 'lv-focused-request' : '' }}">
                                         <td>{{ ucfirst($request['leave_type']) }}</td>
                                         <td>
                                             {{ \Carbon\Carbon::parse($request['start_date'])->format('d M Y') }}

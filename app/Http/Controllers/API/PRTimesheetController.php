@@ -62,10 +62,20 @@ class PRTimesheetController extends Controller
                 continue;
             }
 
+            $projectId = ($e['project_id'] ?? '') === '' ? null : ($e['project_id'] ?? null);
+            $taskDescription = trim((string) ($e['task_description'] ?? ''));
+
+            if (($e['project_id'] ?? '') === 'other') {
+                $otherProject = trim((string) ($e['other_project'] ?? ''));
+                $taskDescription = 'Other — ' . $otherProject
+                    . ($taskDescription !== '' ? ' | ' . $taskDescription : '');
+                $projectId = null;
+            }
+
             $base = [
                 'work_date' => $e['work_date'] ?? null,
-                'project_id' => ($e['project_id'] ?? '') === '' ? null : ($e['project_id'] ?? null),
-                'task_description' => $e['task_description'] ?? null,
+                'project_id' => $projectId,
+                'task_description' => $taskDescription !== '' ? $taskDescription : null,
                 'is_wfh' => filter_var($e['is_wfh'] ?? false, FILTER_VALIDATE_BOOLEAN),
             ];
 
@@ -96,7 +106,7 @@ class PRTimesheetController extends Controller
         $validator = Validator::make(['entries' => $entries], [
             'entries' => 'present|array',
             'entries.*.work_date' => 'required|date',
-            'entries.*.project_id' => 'required|exists:projects,id',
+            'entries.*.project_id' => 'nullable|integer|exists:projects,id',
             'entries.*.hours_worked' => 'required|numeric|min:0.5|max:24',
             'entries.*.overtime_hours' => 'nullable|numeric|min:0|max:24',
             'entries.*.weekend_holiday_hours' => 'nullable|numeric|min:0|max:24',
@@ -105,7 +115,6 @@ class PRTimesheetController extends Controller
             'entries.*.is_wfh' => 'nullable|boolean',
         ], [
             'entries.*.work_date.required' => 'Every entry needs a date.',
-            'entries.*.project_id.required' => 'Select a project for every row that has hours.',
             'entries.*.project_id.exists' => 'One of the selected projects is not valid.',
             'entries.*.hours_worked.min' => 'Each entry needs at least 0.5 hours.',
             'entries.*.hours_worked.max' => 'An entry cannot exceed 24 hours.',
@@ -114,6 +123,21 @@ class PRTimesheetController extends Controller
 
         if ($validator->fails()) {
             return $this->fail('Validation failed', 422, ['errors' => $validator->errors()]);
+        }
+
+        foreach ($entries as $entry) {
+            $taskDescription = (string) ($entry['task_description'] ?? '');
+            $hasOtherProjectName = preg_match('/^Other — ([^|]+)(?: \| .*)?$/u', $taskDescription, $matches)
+                && trim($matches[1]) !== '';
+
+            if ((float) ($entry['hours_worked'] ?? 0) > 0 && empty($entry['project_id'])
+                && ! $hasOtherProjectName) {
+                $message = 'Select an assigned project or choose Other and enter its name.';
+
+                return $this->fail($message, 422, [
+                    'errors' => ['project_id' => [$message]],
+                ]);
+            }
         }
 
         foreach ($entries as $entry) {
@@ -584,21 +608,6 @@ class PRTimesheetController extends Controller
             return $this->fail("Weekend / public holiday hours ({$totalWeekendHoliday}) exceed the {$limits['weekend_holiday']} hours allowed for this month.", 422, [
                 'weekend_holiday_hours' => $totalWeekendHoliday,
             ]);
-        }
-
-        // 160h baseline: weekday overtime only after ordinary hours reach the monthly target.
-        $fixedMonthly = $limits['policy']['fixed_monthly_hours'] ?? null;
-        if ($fixedMonthly !== null && $totalOvertime > 0 && $limits['regular'] !== null && $totalRegular < $limits['regular']) {
-            $shortfall = round($limits['regular'] - $totalRegular, 2);
-            return $this->fail(
-                "Ordinary hours must reach the {$limits['regular']}h monthly baseline (including approved leave) before claiming weekday overtime. You are {$shortfall}h short.",
-                422,
-                [
-                    'regular_hours' => $totalRegular,
-                    'required_regular_hours' => $limits['regular'],
-                    'shortfall' => $shortfall,
-                ]
-            );
         }
 
         $loggedPmIds = $timesheet->details()->where('entry_type', 'work')
