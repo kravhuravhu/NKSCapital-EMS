@@ -158,11 +158,11 @@
                             <th>Date</th>
                             <th>Day</th>
                             <th>Task / Project</th>
-                            <th>Task Description</th>
+                            <th>Description</th>
                             <th>WFH</th>
-                            <th>Standard Hours</th>
+                            <th>STD Hours</th>
                             <th>Overtime</th>
-                            <th>Weekend / Holiday</th>
+                            <th>Weekend/Hol</th>
                             <th>Total</th>
                             <th>Actions</th>
                         </tr>

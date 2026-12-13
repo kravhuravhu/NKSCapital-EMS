@@ -61,7 +61,7 @@ class Offers extends Component
     public function initPage(): void
     {
         $this->loadReferenceData();
-        // load() fires from wire:init.
+        $this->load();
     }
 
     protected function loadReferenceData(): void
