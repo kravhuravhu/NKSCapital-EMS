@@ -32,6 +32,12 @@
 .td22 .paper{isolation:isolate}
 .td22 .mark22{position:absolute;z-index:-1;max-height:100%;overflow:hidden;font-size:clamp(15px,3vw,40px);text-align:center;font-weight:bold;pointer-events:none}
 .td22 [x-cloak]{display:none!important}
+.td22 .pair25{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.td22 .pair25 label{min-width:0}
+.td22 input[type=color]{height:38px;padding:3px;cursor:pointer}
+.td22 .fields25{display:flex;gap:6px;flex-wrap:wrap;margin:6px 0 12px}
+.td22 .fields25 button{font-size:12px}
+.td22 .fields25 label{margin:0}
 .td22 .problem{background:#ffefeb;color:#912c18;border-radius:8px;padding:12px}
 @media(max-width:950px){.td22 .grid22{grid-template-columns:1fr}.td22 .desk{position:static;max-height:none}}
 </style>
@@ -65,6 +71,14 @@
             ];
         @endphp
         @php
+            $draft['appearance'] = [
+                'header' => \App\Services\ClientTimesheetLayout::appearance('header'),
+                'footer' => \App\Services\ClientTimesheetLayout::appearance('footer'),
+            ];
+            $draft['samples'] = [
+                'client' => $clients[$clientId], 'employee' => 'QA-Employee',
+                'employee_no' => 'QA-001', 'project' => 'QA-Project', 'period' => 'December 2026',
+            ];
             $logoData = $draft['logo_data'] ?? '';
             $watermarkData = $draft['watermark_data'] ?? '';
             unset($draft['logo_data'], $draft['watermark_data']);
@@ -142,14 +156,38 @@
                                 @endif
                             @endif
                             <div @if ($part !== 'footer') x-show="settings.{{ $part }}.type !== 'none'" @endif>
-                                <label @if ($part === 'watermark') x-show="settings.watermark.type === 'text'" @endif>{{ $caption }} text<textarea rows="2" maxlength="{{ $part === 'footer' ? 500 : 255 }}" x-model="settings.{{ $part }}.text"></textarea></label>
+                                <label @if ($part === 'watermark') x-show="settings.watermark.type === 'text'" @endif>{{ $caption }} text<textarea x-ref="{{ $part }}Content" rows="2" maxlength="{{ $part === 'footer' ? 500 : 255 }}" x-model="settings.{{ $part }}.text"></textarea></label>
                                 @if ($part !== 'watermark')
+                                    <small>Insert a field at the cursor</small>
+                                    <div class="fields25">
+                                        @foreach (\App\Services\ClientTimesheetLayout::FIELDS as $field => $label)
+                                            <button class="mini" type="button" @click="insertField('{{ $part }}', '{{ $field }}', $refs.{{ $part }}Content)">+ {{ $label }}</button>
+                                        @endforeach
+                                    </div>
                                     <label>Alignment<select x-model="settings.{{ $part }}.align">
                                         <option value="left">Left</option><option value="center">Center</option><option value="right">Right</option>
                                     </select></label>
                                 @endif
                                 @if ($part === 'footer')
                                     <label><input type="checkbox" x-model="settings.footer.page_numbers"> Show page numbers</label>
+                                    <div x-show="settings.footer.page_numbers" class="pair25">
+                                        <label>Format
+                                            <select x-model="settings.footer.page_format">
+                                                <option value="full">Page 1 of 1</option>
+                                                <option value="short">Page 1</option>
+                                                <option value="fraction">1 / 1</option>
+                                                <option value="number">1</option>
+                                            </select>
+                                        </label>
+                                        <label>Page alignment
+                                            <select x-model="settings.footer.page_align">
+                                                <option value="inherit">Use footer</option>
+                                                <option value="left">Left</option>
+                                                <option value="center">Center</option>
+                                                <option value="right">Right</option>
+                                            </select>
+                                        </label>
+                                    </div>
                                 @else
                                     @foreach (($part === 'header' ? ['width'=>'Width'] : ['width'=>'Width','x'=>'Horizontal position','y'=>'Vertical position','opacity'=>'Opacity']) as $key => $label)
                                         <label>{{ $label }} <span x-text="settings.{{ $part }}.{{ $key }}_percent + '%'"></span>
@@ -158,6 +196,45 @@
                                     @endforeach
                                 @endif
                             </div>
+                            @if ($part !== 'watermark')
+                                <details>
+                                    <summary>{{ $caption }} style and spacing</summary>
+                                    <div class="pair25">
+                                        <label>Font
+                                            <select x-model="settings.{{ $part }}.style.font">
+                                                <option value="sans">Sans serif</option>
+                                                <option value="serif">Serif</option>
+                                                <option value="mono">Monospace</option>
+                                            </select>
+                                        </label>
+                                        <label>Text colour<input type="color" x-model="settings.{{ $part }}.style.colour"></label>
+                                    </div>
+                                    <div class="fields25">
+                                        @foreach (['bold', 'italic', 'underline'] as $attribute)
+                                            <label><input type="checkbox" x-model="settings.{{ $part }}.style.{{ $attribute }}"> {{ ucfirst($attribute) }}</label>
+                                        @endforeach
+                                    </div>
+                                    <label>Font size <span x-text="settings.{{ $part }}.style.size + ' px'"></span>
+                                        <input type="range" min="8" max="36" x-model.number="settings.{{ $part }}.style.size">
+                                    </label>
+                                    <label>Spacing {{ $part === 'header' ? 'below header' : 'above footer' }}
+                                        <span x-text="settings.{{ $part }}.style.spacing + ' px'"></span>
+                                        <input type="range" min="0" max="48" x-model.number="settings.{{ $part }}.style.spacing">
+                                    </label>
+                                    <label>Border
+                                        <select x-model="settings.{{ $part }}.style.border">
+                                            <option value="none">None</option><option value="solid">Solid</option>
+                                            <option value="dashed">Dashed</option><option value="dotted">Dotted</option>
+                                        </select>
+                                    </label>
+                                    <div class="pair25" x-show="settings.{{ $part }}.style.border !== 'none'">
+                                        <label>Line colour<input type="color" x-model="settings.{{ $part }}.style.border_colour"></label>
+                                        <label>Line width <span x-text="settings.{{ $part }}.style.border_width + ' px'"></span>
+                                            <input type="range" min="1" max="5" x-model.number="settings.{{ $part }}.style.border_width">
+                                        </label>
+                                    </div>
+                                </details>
+                            @endif
                         </details>
                     @endforeach
                     <details open>
@@ -192,15 +269,15 @@
                         <img class="mark22" alt="Watermark preview" :src="watermark" :style="markStyle"
                              style="display:block;height:auto;object-fit:contain">
                     </template>
-                    <div :style="rowStyle">
+                    <div :style="{...rowStyle, ...edgeStyle('header')}">
                     <div x-show="logo" :style="logoStyle">
                         <template x-if="logo">
                             <img alt="Client logo" :src="logo" :style="{width: inlineHeader ? '100%' : settings.header.logo_width_percent + '%'}"
                                  style="display:inline-block;height:auto;max-width:100%;vertical-align:middle;margin-bottom:10px">
                         </template>
                     </div>
-                    <div class="brand22" x-show="settings.header.type === 'text'" :style="textStyle">
-                        <span style="display:inline-block" :style="{width: inlineHeader ? '100%' : settings.header.width_percent + '%'}" x-text="settings.header.text"></span>
+                    <div class="brand22" x-show="settings.header.type === 'text'" :style="{...textStyle, ...typeStyle('header'), whiteSpace: 'normal'}">
+                        <span style="display:inline-block;white-space:pre-wrap" :style="{width: inlineHeader ? '100%' : settings.header.width_percent + '%'}" x-text="displayText('header')"></span>
                     </div>
                     </div>
                     <h2 x-text="settings.name"></h2>
@@ -215,7 +292,10 @@
                             @endforeach
                         </tbody>
                     </table>
-                    <div class="foot22" :style="{textAlign: settings.footer.align}"><div x-text="settings.footer.text"></div><span x-show="settings.footer.page_numbers">Page 1 of 1</span></div>
+                    <div class="foot22" :style="{...edgeStyle('footer'), textAlign: settings.footer.align, whiteSpace: 'normal'}">
+                        <div :style="typeStyle('footer')" x-text="displayText('footer')"></div>
+                        <div x-show="settings.footer.page_numbers" :style="{...typeStyle('footer'), textAlign: settings.footer.page_align}" x-text="pageLabel"></div>
+                    </div>
                 </div>
             </aside>
         </div>
