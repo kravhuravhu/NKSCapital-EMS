@@ -6,6 +6,8 @@ use App\Http\Controllers\Controller;
 use App\Models\Notification;
 use App\Models\LeaveCalendar;
 use App\Models\OvertimeAuthorization;
+use App\Models\PRTimesheet;
+use App\Models\PSTimesheet;
 use App\Models\User;
 use App\Services\AuditService;
 use App\Services\TimesheetPolicyService;
@@ -78,6 +80,65 @@ class OvertimeController extends Controller
         ], 422));
     }
 
+    // Serialize overlapping decisions for one employee before checking date and project limits.
+    private function checkScope(int $userId, Carbon $month, array $dates, ?int $project, float $overtime,
+        ?int $except = null, bool $requesting = false): void
+    {
+        $rows = OvertimeAuthorization::where('user_id', $userId)
+            ->where('month_year', $month->toDateString())
+            ->whereIn('status', $requesting ? ['pending', 'approved'] : ['approved'])
+            ->when($except, fn ($query) => $query->where('id', '!=', $except))
+            ->lockForUpdate()->get();
+
+        $daily = $dates;
+        foreach ($rows as $other) {
+            $pending = $other->status === 'pending';
+            $existing = $pending ? $other->requested_dates : $other->approved_dates;
+            if (! $pending && $dates && $existing === null
+                && ($other->approved_hours > 0 || $other->weekend_holiday_hours > 0)) {
+                $this->invalidDates('Review the existing undated monthly allowance before adding dated hours.');
+            }
+            foreach (array_intersect_key($existing ?? [], $dates) as $date => $hours) {
+                if (! $project || ! $other->project_id || $project === (int) $other->project_id) {
+                    $this->invalidDates("An allowance or request already covers {$date}. Update that record instead.");
+                }
+                $daily[$date] += $hours;
+                if ($daily[$date] > 24) {
+                    $this->invalidDates("Combined hours exceed 24 on {$date}.");
+                }
+            }
+            $overtime += (float) ($pending ? $other->requested_hours : $other->approved_hours);
+        }
+        if ($overtime > 200) {
+            $this->invalidDates('Combined weekday overtime cannot exceed 200 hours in the month.');
+        }
+    }
+
+    private function protectSubmitted(OvertimeAuthorization $row): void
+    {
+        foreach ([PRTimesheet::class, PSTimesheet::class] as $model) {
+            $locked = $model::where('user_id', $row->user_id)
+                ->where('month_year', $row->month_year->toDateString())
+                ->whereNotIn('status', ['draft', 'rejected'])
+                ->lockForUpdate()->first();
+            if ($locked) {
+                $this->invalidDates('Return the submitted timesheet for correction before changing an existing approval.');
+            }
+        }
+    }
+
+    private function describeDates(OvertimeAuthorization $row): string
+    {
+        $project = $row->project?->name ?? 'All projects including manual tasks';
+        $dates = $row->approved_dates ?? $row->requested_dates ?? [];
+        $lines = [];
+        foreach ($dates as $date => $hours) {
+            $lines[] = Carbon::parse($date)->format('d M Y') . " · {$hours}h";
+        }
+
+        return $project . ' — ' . (implode(', ', $lines) ?: $row->month_year->format('F Y'));
+    }
+
     public function my(Request $request, TimesheetPolicyService $policyService)
     {
         $user = Auth::user();
@@ -114,8 +175,9 @@ class OvertimeController extends Controller
 
         $validator = Validator::make($request->all(), [
             'month_year' => 'required|date',
-            'project_id' => 'nullable|exists:projects,id',
+            'project_id' => 'nullable|integer|exists:projects,id',
             'reason' => 'required|string|min:5|max:1000',
+            'dates.*.project_id' => 'nullable|integer|exists:projects,id',
         ]);
 
         if ($validator->fails()) {
@@ -123,30 +185,44 @@ class OvertimeController extends Controller
         }
 
         $month = Carbon::parse($request->month_year)->startOfMonth();
-        [$dates, $overtime, $weekendHoliday] = $this->dateHours($request, $user, $month, true);
+        $this->dateHours($request, $user, $month, true);
 
-        $row = DB::transaction(function () use ($user, $month, $request, $dates, $overtime) {
+        $rows = DB::transaction(function () use ($user, $month, $request) {
             User::whereKey($user->id)->lockForUpdate()->firstOrFail();
-            $existingPending = OvertimeAuthorization::where('user_id', $user->id)
-                ->where('month_year', $month->toDateString())
-                ->where('status', 'pending')->exists();
-
-            if ($existingPending) {
-                $this->invalidDates('You already have a pending overtime request for ' . $month->format('F Y') . '.');
+            $rows = [];
+            foreach ($request->input('dates') as $line) {
+                $date = $line['date'];
+                $hours = (float) $line['hours'];
+                $project = array_key_exists('project_id', $line) ? $line['project_id'] : $request->project_id;
+                $weekday = app(WorkingDayService::class)->isWorkingDay(Carbon::parse($date)) ? $hours : 0;
+                $this->checkScope($user->id, $month, [$date => $hours], $project ?: null, $weekday, requesting: true);
+                $row = OvertimeAuthorization::create([
+                    'user_id' => $user->id,
+                    'month_year' => $month->toDateString(),
+                    'project_id' => $project ?: null,
+                    'requested_hours' => $weekday,
+                    'requested_dates' => [$date => $hours],
+                    'status' => 'pending',
+                    'reason' => $request->reason,
+                    'requested_by' => $user->id,
+                ]);
+                $this->recordRequest($user, $row);
+                $rows[] = $row;
             }
 
-            return OvertimeAuthorization::create([
-                'user_id' => $user->id,
-                'month_year' => $month->toDateString(),
-                'project_id' => $request->project_id ?: null,
-                'requested_hours' => $overtime,
-                'requested_dates' => $dates,
-                'status' => 'pending',
-                'reason' => $request->reason,
-                'requested_by' => $user->id,
-            ]);
+            return $rows;
         });
 
+        return response()->json([
+            'status' => 'success',
+            'message' => 'Overtime pre-approval request sent to your manager.',
+            'data' => $rows[0],
+            'records' => $rows,
+        ], 201);
+    }
+
+    private function recordRequest(User $user, OvertimeAuthorization $row): void
+    {
         $approverId = $user->project?->project_manager_id
             ?: $user->manager_id
             ?: User::whereIn('role', ['director', 'operational_manager'])->where('is_active', true)->where('id', '!=', $user->id)->value('id');
@@ -156,7 +232,7 @@ class OvertimeController extends Controller
                 'user_id' => $approverId,
                 'type' => 'OVERTIME_REQUESTED',
                 'title' => 'Overtime Pre-Approval Requested',
-                'message' => "{$user->full_name} requested pre-approval for {$overtime}h weekday overtime and {$weekendHoliday}h weekend / holiday work for {$month->format('F Y')}.",
+                'message' => "{$user->full_name} requested pre-approval for " . $this->describeDates($row),
                 'reference_id' => $row->id,
                 'reference_type' => OvertimeAuthorization::class,
                 'category' => 'timesheet',
@@ -170,12 +246,6 @@ class OvertimeController extends Controller
             newValues: $row->toArray(),
             logType: 'info'
         );
-
-        return response()->json([
-            'status' => 'success',
-            'message' => 'Overtime pre-approval request sent to your manager.',
-            'data' => $row,
-        ], 201);
     }
 
     public function cancel($id)
@@ -249,15 +319,21 @@ class OvertimeController extends Controller
         DB::transaction(function () use (&$row, $request, $actor, $dates, $overtime, $weekendHoliday) {
             User::whereKey($row->user_id)->lockForUpdate()->firstOrFail();
             $row = OvertimeAuthorization::lockForUpdate()->findOrFail($row->id);
+            if ($request->boolean('pending_only') && $row->status !== 'pending') {
+                $this->invalidDates('This request has already been decided.');
+            }
             if (! in_array($row->status, ['pending', 'approved'], true)) {
                 $this->invalidDates('Only pending or approved authorizations can be updated.');
             }
 
-            OvertimeAuthorization::where('user_id', $row->user_id)
-                ->where('month_year', $row->month_year->toDateString())
-                ->where('id', '!=', $row->id)
-                ->where('status', 'approved')
-                ->update(['status' => 'revoked', 'manager_comment' => 'Superseded by newer approval']);
+            if ($row->status === 'approved') {
+                $this->protectSubmitted($row);
+            }
+            $original = $row->approved_dates ?? $row->requested_dates ?? [];
+            if ($dates != $original && ! $request->filled('comment')) {
+                $this->invalidDates('Explain the change to dates or hours in the comment.');
+            }
+            $this->checkScope($row->user_id, $row->month_year, $dates, $row->project_id, $overtime, $row->id);
 
             $row->update([
                 'approved_dates' => $dates,
@@ -269,33 +345,33 @@ class OvertimeController extends Controller
                 'approved_by' => $actor->id,
                 'approved_at' => now(),
             ]);
+
+            Notification::create([
+                'user_id' => $row->user_id,
+                'type' => 'OVERTIME_APPROVED',
+                'title' => 'Overtime Pre-Approved',
+                'message' => "{$actor->full_name} approved " . $this->describeDates($row),
+                'reference_id' => $row->id,
+                'reference_type' => OvertimeAuthorization::class,
+                'category' => 'timesheet',
+            ]);
+
+            AuditService::log(
+                action: 'OVERTIME_PREAPPROVAL_APPROVED',
+                tableName: 'overtime_authorizations',
+                recordId: $row->id,
+                newValues: [
+                    'approved_hours' => $row->approved_hours,
+                    'approved_dates' => $row->approved_dates,
+                    'weekend_holiday_hours' => $row->weekend_holiday_hours,
+                    'regular_hours_cap' => $row->regular_hours_cap,
+                    'approved_by' => $actor->id,
+                    'project_id' => $row->project_id,
+                    'manager_comment' => $row->manager_comment,
+                ],
+                logType: 'success'
+            );
         });
-
-        Notification::create([
-            'user_id' => $row->user_id,
-            'type' => 'OVERTIME_APPROVED',
-            'title' => 'Overtime Pre-Approved',
-            'message' => "{$actor->full_name} pre-approved up to {$row->approved_hours}h overtime"
-                . ((float) $row->weekend_holiday_hours > 0 ? " and {$row->weekend_holiday_hours}h weekend / public holiday time" : '')
-                . " for {$row->month_year->format('F Y')}.",
-            'reference_id' => $row->id,
-            'reference_type' => OvertimeAuthorization::class,
-            'category' => 'timesheet',
-        ]);
-
-        AuditService::log(
-            action: 'OVERTIME_PREAPPROVAL_APPROVED',
-            tableName: 'overtime_authorizations',
-            recordId: $row->id,
-            newValues: [
-                'approved_hours' => $row->approved_hours,
-                'approved_dates' => $row->approved_dates,
-                'weekend_holiday_hours' => $row->weekend_holiday_hours,
-                'regular_hours_cap' => $row->regular_hours_cap,
-                'approved_by' => $actor->id,
-            ],
-            logType: 'success'
-        );
 
         return response()->json([
             'status' => 'success',
@@ -341,7 +417,7 @@ class OvertimeController extends Controller
             'user_id' => $row->user_id,
             'type' => 'OVERTIME_REJECTED',
             'title' => 'Overtime Request Declined',
-            'message' => "{$actor->full_name} declined your overtime request for {$row->month_year->format('F Y')}: {$request->comment}",
+            'message' => "{$actor->full_name} declined " . $this->describeDates($row) . " · {$request->comment}",
             'reference_id' => $row->id,
             'reference_type' => OvertimeAuthorization::class,
             'category' => 'timesheet',
@@ -372,8 +448,8 @@ class OvertimeController extends Controller
             'user_id' => 'required|exists:users,id',
             'month_year' => 'required|date',
             'regular_hours_cap' => 'nullable|numeric|min:0|max:744',
-            'project_id' => 'nullable|exists:projects,id',
-            'comment' => 'nullable|string|max:1000',
+            'project_id' => 'nullable|integer|exists:projects,id',
+            'comment' => 'required|string|max:1000',
         ]);
 
         if ($validator->fails()) {
@@ -391,12 +467,9 @@ class OvertimeController extends Controller
 
         $row = DB::transaction(function () use ($request, $employee, $month, $actor, $dates, $overtime, $weekendHoliday) {
             User::whereKey($employee->id)->lockForUpdate()->firstOrFail();
-            OvertimeAuthorization::where('user_id', $employee->id)
-                ->where('month_year', $month->toDateString())
-                ->whereIn('status', ['pending', 'approved'])
-                ->update(['status' => 'revoked', 'manager_comment' => 'Replaced by updated manager cap']);
+            $this->checkScope($employee->id, $month, $dates, $request->project_id ?: null, $overtime);
 
-            return OvertimeAuthorization::create([
+            $row = OvertimeAuthorization::create([
                 'user_id' => $employee->id,
                 'month_year' => $month->toDateString(),
                 'project_id' => $request->project_id ?: null,
@@ -412,27 +485,27 @@ class OvertimeController extends Controller
                 'approved_by' => $actor->id,
                 'approved_at' => now(),
             ]);
+
+            Notification::create([
+                'user_id' => $row->user_id,
+                'type' => 'OVERTIME_APPROVED',
+                'title' => 'Monthly Hours Cap Updated',
+                'message' => "{$actor->full_name} approved " . $this->describeDates($row),
+                'reference_id' => $row->id,
+                'reference_type' => OvertimeAuthorization::class,
+                'category' => 'timesheet',
+            ]);
+
+            AuditService::log(
+                action: 'OVERTIME_CAP_GRANTED',
+                tableName: 'overtime_authorizations',
+                recordId: $row->id,
+                newValues: $row->toArray(),
+                logType: 'success'
+            );
+
+            return $row;
         });
-
-        Notification::create([
-            'user_id' => $row->user_id,
-            'type' => 'OVERTIME_APPROVED',
-            'title' => 'Monthly Hours Cap Updated',
-            'message' => "{$actor->full_name} set your overtime allowance to {$row->approved_hours}h"
-                . ((float) $row->weekend_holiday_hours > 0 ? " and weekend / public holiday allowance to {$row->weekend_holiday_hours}h" : '')
-                . " for {$month->format('F Y')}.",
-            'reference_id' => $row->id,
-            'reference_type' => OvertimeAuthorization::class,
-            'category' => 'timesheet',
-        ]);
-
-        AuditService::log(
-            action: 'OVERTIME_CAP_GRANTED',
-            tableName: 'overtime_authorizations',
-            recordId: $row->id,
-            newValues: $row->toArray(),
-            logType: 'success'
-        );
 
         return response()->json([
             'status' => 'success',
@@ -450,25 +523,32 @@ class OvertimeController extends Controller
             return response()->json(['status' => 'error', 'message' => 'Unauthorized'], 403);
         }
 
-        $row->status = 'revoked';
-        $row->save();
+        DB::transaction(function () use (&$row, $actor) {
+            User::whereKey($row->user_id)->lockForUpdate()->firstOrFail();
+            $row = OvertimeAuthorization::lockForUpdate()->findOrFail($row->id);
+            if ($row->status !== 'approved') {
+                $this->invalidDates('Only active approvals can be revoked.');
+            }
+            $this->protectSubmitted($row);
+            $row->update(['status' => 'revoked']);
 
-        Notification::create([
-            'user_id' => $row->user_id,
-            'type' => 'OVERTIME_REVOKED',
-            'title' => 'Overtime Pre-Approval Revoked',
-            'message' => "{$actor->full_name} revoked your overtime pre-approval for {$row->month_year->format('F Y')}.",
-            'reference_id' => $row->id,
-            'reference_type' => OvertimeAuthorization::class,
-            'category' => 'timesheet',
-        ]);
+            Notification::create([
+                'user_id' => $row->user_id,
+                'type' => 'OVERTIME_REVOKED',
+                'title' => 'Overtime Pre-Approval Revoked',
+                'message' => "{$actor->full_name} revoked " . $this->describeDates($row),
+                'reference_id' => $row->id,
+                'reference_type' => OvertimeAuthorization::class,
+                'category' => 'timesheet',
+            ]);
 
-        AuditService::log(
-            action: 'OVERTIME_PREAPPROVAL_REVOKED',
-            tableName: 'overtime_authorizations',
-            recordId: $row->id,
-            logType: 'warning'
-        );
+            AuditService::log(
+                action: 'OVERTIME_PREAPPROVAL_REVOKED',
+                tableName: 'overtime_authorizations',
+                recordId: $row->id,
+                logType: 'warning'
+            );
+        });
 
         return response()->json(['status' => 'success', 'message' => 'Overtime pre-approval revoked.'], 200);
     }

@@ -99,7 +99,6 @@ class Timesheet extends Component
     {
         $this->error = null;
         $this->overtimeForm = [
-            'project_id' => $this->projects[0]['id'] ?? '',
             'reason' => '',
         ];
         $this->showOvertimeRequest = true;
@@ -124,7 +123,6 @@ class Timesheet extends Component
         $response = Api::post('/timesheet/overtime/request', [
             'month_year' => $this->monthStart()->format('Y-m-d'),
             'dates' => $this->overtimeDates,
-            'project_id' => $this->overtimeForm['project_id'] ?: null,
             'reason' => $this->overtimeForm['reason'],
         ]);
 
@@ -622,6 +620,14 @@ class Timesheet extends Component
     protected function hours($value): float
     {
         return (float) str_replace(',', '.', (string) $value);
+    }
+
+    public function usedExtraHours(string $date, ?int $project): float
+    {
+        return collect($this->entries)->where('work_date', $date)
+            ->when($project, fn ($rows) => $rows->where('project_id', $project))
+            ->sum(fn ($entry) => $this->hours($entry['overtime_hours'] ?? 0)
+                + $this->hours($entry['weekend_holiday_hours'] ?? 0));
     }
 
     public function getStandardHoursProperty(): float
@@ -1392,8 +1398,7 @@ class Timesheet extends Component
         $start = $this->monthStart();
         $end = app(TimesheetRulesService::class)->lastEntryDate($start, null, auth()->user());
         $approvedDates = $this->overtimeAuth['approved_dates'] ?? null;
-        $projectId = $this->overtimeAuth['project_id'] ?? ($this->projects[0]['id'] ?? 'other');
-        $project = collect($this->projects)->firstWhere('id', $projectId);
+        $dateProjects = [];
         $used = collect($this->entries)->groupBy('work_date');
         $remaining = ($this->policy['require_weekend_holiday_pre_approval'] ?? true)
             ? ($this->preApprovedWeekendHoliday ?? 0) - $this->weekendHolidayHours
@@ -1402,19 +1407,35 @@ class Timesheet extends Component
 
         for ($date = $start->copy(); $date->lte($end); $date->addDay()) {
             $key = $date->toDateString();
-            if (! $this->isWeekendOrHoliday($key) || $this->isLeaveDay($key)
-                || (! empty($project['start_date']) && $key < $project['start_date'])
-                || (! empty($project['end_date']) && $key > $project['end_date'])
-                || (! empty($project['assigned_date']) && $key < $project['assigned_date'])) {
+            if (! $this->isWeekendOrHoliday($key) || $this->isLeaveDay($key)) {
                 continue;
             }
 
-            $logged = collect($used->get($key, []))->sum(fn ($row) => $this->hours($row['weekend_holiday_hours'] ?? 0));
+            $entries = collect($used->get($key, []));
+            $logged = $entries->sum(fn ($row) => $this->hours($row['weekend_holiday_hours'] ?? 0));
             $dailyLimit = (float) ($this->policy['max_hours_per_day'] ?? 24);
-            $approved = $approvedDates === null ? $dailyLimit : (float) ($approvedDates[$key] ?? 0);
-            $hours = min(2, $remaining, min($dailyLimit, $approved) - $logged);
-            if ($hours >= 0.5) {
-                $dateHours[$key] = $hours;
+            $budgets = $this->overtimeAuth['project_hours_by_date'][$key] ?? [
+                (int) ($this->overtimeAuth['project_id'] ?? 0) => $approvedDates === null ? $dailyLimit : ($approvedDates[$key] ?? 0),
+            ];
+            foreach ($budgets as $scope => $approved) {
+                $projectId = $scope ?: ($this->projects[0]['id'] ?? 'other');
+                $project = collect($this->projects)->firstWhere('id', $projectId);
+                if ((! empty($project['start_date']) && $key < $project['start_date'])
+                    || (! empty($project['end_date']) && $key > $project['end_date'])
+                    || (! empty($project['assigned_date']) && $key < $project['assigned_date'])) {
+                    if ($scope) {
+                        continue;
+                    }
+                    $projectId = 'other';
+                }
+                $consumed = $scope ? $entries->where('project_id', $scope)
+                    ->sum(fn ($row) => $this->hours($row['weekend_holiday_hours'] ?? 0)) : $logged;
+                $hours = min(2, $remaining, $dailyLimit - $logged, $approved - $consumed);
+                if ($hours >= 0.5) {
+                    $dateHours[$key] = $hours;
+                    $dateProjects[$key] = $projectId;
+                    break;
+                }
             }
         }
 
@@ -1426,7 +1447,7 @@ class Timesheet extends Component
         }
 
         $this->entries[] = $this->blankEntry($chosen, [
-            'project_id' => $projectId,
+            'project_id' => $dateProjects[$chosen],
             'hours_worked' => '0.00',
             'overtime_hours' => '0.00',
             'weekend_holiday_hours' => number_format($dateHours[$chosen], 2, '.', ''),

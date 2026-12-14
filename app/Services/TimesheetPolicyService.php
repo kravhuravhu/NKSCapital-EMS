@@ -81,13 +81,37 @@ class TimesheetPolicyService
 
     public function approvedAuthorization(User $user, Carbon $month): ?OvertimeAuthorization
     {
-        return OvertimeAuthorization::with('approvedBy:id,first_name,last_name')
+        $rows = OvertimeAuthorization::with('approvedBy:id,first_name,last_name')
             ->where('user_id', $user->id)
             ->where('month_year', $month->copy()->startOfMonth()->format('Y-m-d'))
             ->where('status', 'approved')
             ->orderByDesc('approved_at')
             ->orderByDesc('id')
-            ->first();
+            ->get();
+
+        if ($rows->isEmpty()) {
+            return null;
+        }
+
+        // Return a detached summary. Individual decisions remain available in records.
+        $summary = clone $rows->first();
+        $summary->regular_hours_cap = $rows->first(fn ($row) => $row->regular_hours_cap !== null)?->regular_hours_cap;
+        $budget = OvertimeBudget::byDate($rows);
+        if ($budget) {
+            $summary->approved_dates = array_map('array_sum', $budget);
+            $summary->project_hours_by_date = $budget;
+            $summary->approved_hours = $rows->sum('approved_hours');
+            $summary->weekend_holiday_hours = $rows->sum('weekend_holiday_hours');
+        } elseif ($legacy = $rows->firstWhere('approved_dates', '===', null)) {
+            $summary->approved_dates = null;
+            $summary->approved_hours = $legacy->approved_hours;
+            $summary->weekend_holiday_hours = $legacy->weekend_holiday_hours;
+        }
+        if ($rows->count() > 1) {
+            $summary->project_id = null;
+        }
+
+        return $summary;
     }
 
     /**

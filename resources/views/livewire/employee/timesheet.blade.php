@@ -540,7 +540,7 @@
                         <span>
                             <strong>{{ $this->arrangementLabel }} </strong>
                             @if ($overtimeAuth)
-                                &middot; pre-approved by 
+                                &middot; latest approval by
                                 <strong> {{ $overtimeAuth['approved_by']['first_name'] ?? 'Manager' }} {{ $overtimeAuth['approved_by']['last_name'] ?? '' }}</strong>
                                 @if (! empty($overtimeAuth['approved_at']))
                                     on  {{ \Carbon\Carbon::parse($overtimeAuth['approved_at'])->format('d M Y') }}
@@ -548,7 +548,7 @@
                             @elseif (collect($overtimeHistory)->contains('status', 'pending'))
                                 &middot; pre-approval request is pending manager review
                             @elseif (($policy['require_overtime_pre_approval'] ?? true) || ($policy['require_weekend_holiday_pre_approval'] ?? true))
-                                &middot; locked until pre-approved by your manager
+                                &middot; locked until latest approval byyour manager
                             @else
                                 &middot; pre-approval not required
                             @endif
@@ -607,16 +607,21 @@
                     @endif
                 </div>
 
-                @if (! empty($overtimeAuth['approved_dates']))
-                    <p>Approved dates
-                        @foreach ($overtimeAuth['approved_dates'] as $date => $hours)
-                            <span class="me-2">{{ \Carbon\Carbon::parse($date)->format('d M') }} · {{ self::formatHours((float) $hours) }}</span>
-                        @endforeach
-                    </p>
-                @endif
-                @if (! empty($overtimeAuth['manager_comment']))
-                    <p class="ts-preapproval-note">Manager note: {{ $overtimeAuth['manager_comment'] }}</p>
-                @endif
+                @foreach ($overtimeHistory as $decision)
+                    @foreach (($decision['approved_dates'] ?? $decision['requested_dates'] ?? []) as $date => $hours)
+                        <p class="ts-preapproval-note">
+                            {{ \Carbon\Carbon::parse($date)->format('d M') }} · {{ $decision['project']['name'] ?? 'All projects including Other' }}
+                            · {{ ucfirst($decision['status']) }} · {{ self::formatHours((float) $hours) }}
+                            @if ($decision['status'] === 'approved')
+                                @php($usedHours = $this->usedExtraHours($date, $decision['project_id'] ?? null))
+                                · Used {{ self::formatHours($usedHours) }} · Remaining {{ self::formatHours(max(0, $hours - $usedHours)) }}
+                            @endif
+                        </p>
+                    @endforeach
+                    @if (! empty($decision['manager_comment']))
+                        <p class="ts-preapproval-note">{{ ucfirst($decision['status']) }} · {{ $decision['manager_comment'] }}</p>
+                    @endif
+                @endforeach
             </div>
 
             <div class="ts-notice">
@@ -925,18 +930,12 @@
                 </header>
                 <div class="nks-modal-body">
                     <p style="font-size: 12px; color: var(--nks-muted); margin-bottom: 14px;">
-                        Overtime for {{ \Carbon\Carbon::parse($monthYear)->format('F Y') }} must be pre-approved by your manager before you can log overtime hours.
+                        Overtime for {{ \Carbon\Carbon::parse($monthYear)->format('F Y') }} must be latest approval byyour manager before you can log overtime hours.
                     </p>
-                    @include('livewire.shared.overtime-dates', ['dateOptions' => $this->overtimeDateOptions($monthYear, (int) auth()->id())])
-                    <div class="nks-field" style="margin-bottom: 14px;">
-                        <label class="nks-label">Project (optional)</label>
-                        <select wire:model="overtimeForm.project_id" class="nks-select">
-                            <option value="">All assigned projects</option>
-                            @foreach ($projects as $p)
-                                <option value="{{ $p['id'] }}">{{ $p['name'] ?: $p['project_code'] }}</option>
-                            @endforeach
-                        </select>
-                    </div>
+                    @include('livewire.shared.overtime-dates', [
+                        'dateOptions' => $this->overtimeDateOptions($monthYear, (int) auth()->id()),
+                        'requestProjects' => $projects,
+                    ])
                     <div class="nks-field">
                         <label class="nks-label">Reason <span class="nks-required">*</span></label>
                         <textarea wire:model="overtimeForm.reason" class="nks-textarea"

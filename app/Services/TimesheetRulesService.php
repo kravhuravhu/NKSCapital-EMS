@@ -137,7 +137,8 @@ class TimesheetRulesService
             $isWfh = filter_var($e['is_wfh'] ?? false, FILTER_VALIDATE_BOOLEAN);
             $category = $this->categoryOf($e);
             if (in_array($category, ['overtime', 'weekend_holiday'], true)) {
-                $extraHoursByDate[$key] = ($extraHoursByDate[$key] ?? 0.0) + $hours;
+                $project = (int) ($e['project_id'] ?? 0);
+                $extraHoursByDate[$key][$project] = ($extraHoursByDate[$key][$project] ?? 0.0) + $hours;
             }
 
             if ($isWfh && ! $cfg['allow_wfh']) {
@@ -203,18 +204,8 @@ class TimesheetRulesService
 
         // Existing monthly approvals have no date breakdown.
         if ($auth && $auth->approved_dates !== null) {
-            foreach ($extraHoursByDate as $date => $hours) {
-                $approved = (float) ($auth->approved_dates[$date] ?? 0);
-                if (round($hours, 2) > $approved) {
-                    $label = Carbon::parse($date)->format('d M Y');
-                    $problems[] = "Extra hours on {$label} exceed the {$approved} hours approved for that date.";
-                }
-            }
-
-            if ($auth->project_id && collect($work)->contains(fn ($entry) =>
-                in_array($this->categoryOf($entry), ['overtime', 'weekend_holiday'], true)
-                && (int) ($entry['project_id'] ?? 0) !== (int) $auth->project_id)) {
-                $problems[] = 'Your date-specific approval only covers the selected project.';
+            foreach (OvertimeBudget::problems($auth->project_hours_by_date ?? [], $extraHoursByDate) as $error) {
+                $problems[] = $error;
             }
         }
 

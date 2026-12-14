@@ -22,6 +22,7 @@ class OvertimeApprovals extends Component
     public array $employees = [];
     public array $projects = [];
 
+    public array $selectedRequests = [];
     public bool $showApprove = false;
     public ?int $approveId = null;
     public string $approveEmployee = '';
@@ -47,6 +48,7 @@ class OvertimeApprovals extends Component
 
     public function load(): void
     {
+        $this->selectedRequests = [];
         $this->loading = true;
         $this->error = null;
 
@@ -132,6 +134,37 @@ class OvertimeApprovals extends Component
     {
         $this->showApprove = false;
         $this->approveId = null;
+    }
+
+    public function approveSelected(): void
+    {
+        $ids = array_unique(array_map('intval', $this->selectedRequests));
+        $pending = collect($this->rows)->where('status', 'pending')->whereIn('id', $ids);
+        if (! $ids || count($ids) !== $pending->count()) {
+            $this->error = 'Select current pending requests.';
+            return;
+        }
+
+        $approved = 0;
+        foreach ($pending as $row) {
+            $dates = [];
+            foreach ($row['requested_dates'] ?? [] as $date => $hours) {
+                $dates[] = ['date' => $date, 'hours' => $hours];
+            }
+            $response = Api::post('/timesheet/overtime/approve', [
+                'authorization_id' => $row['id'],
+                'pending_only' => true,
+                'dates' => $dates,
+            ]);
+            if (! $response['ok']) {
+                $this->load();
+                $this->error = "Approved {$approved} before stopping. " . ($response['message'] ?? 'Review remaining requests.');
+                return;
+            }
+            $approved++;
+        }
+        $this->load();
+        $this->flash = "Approved {$approved} requests.";
     }
 
     public function submitApprove(): void
