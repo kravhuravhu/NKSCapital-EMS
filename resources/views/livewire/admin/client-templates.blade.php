@@ -9,6 +9,9 @@
                 <h2>Client Templates</h2>
                 <p>Client-branded PS timesheet templates used when generating monthly submissions</p>
             </div>
+            <a href="{{ route('portal.admin.designer') }}" class="nks-btn nks-btn--outline">
+                <i class="fa-solid fa-pen-ruler"></i> Design timesheet
+            </a>
             <button type="button" wire:click="openUpload" class="nks-btn nks-btn--primary ct-create-btn">
                 <i class="fa-solid fa-cloud-arrow-up"></i>
                 Upload Template

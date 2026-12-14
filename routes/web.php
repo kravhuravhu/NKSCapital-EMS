@@ -36,6 +36,7 @@ use App\Livewire\Admin\EmployeeManagement;
 use App\Livewire\Admin\EmployeeTypes;
 use App\Livewire\Admin\Roles;
 use App\Livewire\Admin\Clients;
+use App\Http\Controllers\TimesheetDesignerController;
 use App\Livewire\Admin\ClientTemplates;
 use App\Livewire\Admin\Projects as AdminProjects;
 use App\Livewire\Admin\AssetManagement;
@@ -182,6 +183,10 @@ Route::middleware(['auth', 'api.token', '2fa.enrolled'])->prefix('portal')->name
             Route::get('/roles', Roles::class)->name('roles');
             Route::get('/clients', Clients::class)->name('clients');
             Route::get('/client-templates', ClientTemplates::class)->name('client-templates');
+            Route::get('/timesheet-designer/{clientId?}', [TimesheetDesignerController::class, 'show'])
+                ->whereNumber('clientId')->name('designer');
+            Route::post('/timesheet-designer/{clientId}', [TimesheetDesignerController::class, 'save'])
+                ->whereNumber('clientId')->name('designer.save');
             Route::get('/assets', AssetManagement::class)->name('assets');
             Route::get('/contracts', ContractManagement::class)->name('contracts');
             Route::get('/system-config', SystemConfig::class)->name('system-config');

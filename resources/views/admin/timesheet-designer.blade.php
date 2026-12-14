@@ -1,0 +1,151 @@
+@extends('layouts.portal', ['title' => 'Timesheet designer', 'breadcrumb' => 'Timesheet designer'])
+@section('content')
+<style>
+.td22{--line:#8596ab55;--ink:#235792;font-size:14px;line-height:1.5}
+.td22 .bar,.td22 .row22{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.td22 .bar{justify-content:space-between;margin-bottom:16px}
+.td22 .box{padding:18px;border:1px solid var(--line);border-radius:14px;min-width:0}
+.td22 .grid22{display:grid;grid-template-columns:minmax(285px,340px) minmax(0,1fr);gap:18px;align-items:start}
+.td22 label{display:block;margin:10px 0;font-weight:500}
+.td22 fieldset{border:0;padding:0;margin:0;min-width:0}
+.td22 input:not([type=checkbox]),.td22 select,.td22 textarea{display:block;width:100%;font:inherit;padding:8px;color:inherit;background:transparent;border:1px solid var(--line);border-radius:7px}
+.td22 option{background:white;color:#172942}
+.td22 details{padding:13px 0;border-bottom:1px solid var(--line)}
+.td22 summary{font-weight:650;cursor:pointer}
+.td22 .mini{border:1px solid var(--line);border-radius:6px;background:transparent;padding:4px 9px;color:inherit;cursor:pointer}
+.td22 button:disabled{opacity:.42;cursor:default}
+.td22 .row22{margin-top:8px;gap:5px}
+.td22 .row22 span{flex:1}
+.td22 .desk{background:#e6ecf3;color:#273c58;position:sticky;top:12px;max-height:88vh;overflow:auto}
+.td22 .paper{position:relative;box-sizing:border-box;display:flex;flex-direction:column;background:white;margin:auto;width:100%;max-width:680px;min-width:490px;padding:5%;box-shadow:0 4px 18px #1c34441c;font-size:12px;overflow-wrap:anywhere}
+.td22 .paper.landscape{max-width:950px;aspect-ratio:297/210}
+.td22 .paper.portrait{aspect-ratio:210/297}
+.td22 .brand22{font-size:19px;font-weight:750;color:var(--ink)}
+.td22 .paper h2{font-size:19px;margin:22px 0 6px;color:#142b48}
+.td22 .paper table{width:100%;table-layout:fixed;border-collapse:collapse;font-size:11px;margin:20px 0}
+.td22 .paper :is(td,th){padding:7px 3px;text-align:left;border-bottom:1px solid #d7e1ec;white-space:normal;overflow-wrap:anywhere}
+.td22 .paper th{background:#203f64;color:white}
+.td22 .paper .foot22{margin-top:auto;border-top:1px solid #d7e1ec;padding-top:10px;white-space:pre-line}
+.td22 .mark22{position:absolute;font-size:clamp(15px,3vw,40px);text-align:center;font-weight:bold;pointer-events:none}
+.td22 [x-cloak]{display:none!important}
+.td22 .problem{background:#ffefeb;color:#912c18;border-radius:8px;padding:12px}
+@media(max-width:950px){.td22 .grid22{grid-template-columns:1fr}.td22 .desk{position:static;max-height:none}}
+</style>
+<section class="td22">
+    <div class="bar">
+        <a href="{{ route('portal.admin.client-templates') }}">← Client Templates</a>
+        <label>Active client
+            <select onchange="if(this.value) { const url = this.value; this.selectedIndex = Array.from(this.options).findIndex(o => o.defaultSelected); location.assign(url) }">
+                <option value="" disabled @selected(!$clientId)>Select a client</option>
+                @foreach ($clients as $id => $company)
+                    <option value="{{ route('portal.admin.designer', $id) }}" @selected($clientId === $id)>{{ $company }} · #{{ $id }}</option>
+                @endforeach
+            </select>
+        </label>
+    </div>
+    @if ($error)
+        <p class="problem" role="alert">{{ $error }}</p>
+    @elseif ($clients->isEmpty())
+        <p class="box">Add an active client in Clients to start designing a timesheet.</p>
+    @elseif (!$draft)
+        <p class="box">Choose a client above to start a new layout or reopen its saved draft. Existing uploads stay in Client Templates.</p>
+    @else
+        @php
+            $labels = ['date'=>'Date','day'=>'Day','project'=>'Project / Task','description'=>'Description','wfh'=>'WFH',
+                'standard'=>'Standard','overtime'=>'Overtime','weekend_holiday'=>'Weekend / Holiday','total'=>'Total'];
+            $samples = [
+                ['11 Dec','Fri','QA-Training','Documentation','No','8.00','2.00','0.00','10.00'],
+                ['13 Dec','Sun','QA-Project','Review','Yes','0.00','0.00','3.00','3.00'],
+                ['14 Dec','Mon','Leave','Annual leave','—','8.00','0.00','0.00','8.00'],
+                ['Totals','','','','','16.00','2.00','3.00','21.00'],
+            ];
+        @endphp
+        <script src="{{ asset('js/timesheet-designer.js') }}"></script>
+        <div class="grid22" x-cloak x-data="timesheetDesigner(@js($draft), @js(route('portal.admin.designer.save', $clientId)), @js($labels))"
+            x-on:livewire:navigate.document="if ((dirty || busy) && !confirm('Leave the designer and discard unsaved changes?')) $event.preventDefault()"
+            x-on:beforeunload.window="if (dirty || busy) { $event.preventDefault(); $event.returnValue = true }">
+            <form class="box" x-on:submit.prevent="save($refs.secret)" method="post">
+                <div class="bar">
+                    <strong>{{ $clients[$clientId] }}</strong>
+                    <small x-text="dirty ? 'Unsaved changes' : revision ? 'Draft · revision ' + revision : 'New draft'"></small>
+                </div>
+                <fieldset x-bind:disabled="busy">
+                    <label>Template name<input required maxlength="120" x-model="settings.name"></label>
+                    <label>Page orientation
+                        <select x-model="settings.orientation"><option value="portrait">Portrait</option><option value="landscape">Landscape</option></select>
+                    </label>
+                    @foreach (['header'=>'Header','watermark'=>'Watermark','footer'=>'Footer'] as $part => $caption)
+                        <details @if ($part === 'header') open @endif>
+                            <summary>{{ $caption }}</summary>
+                            @if ($part !== 'footer')
+                                <label>Display<select x-model="settings.{{ $part }}.type"><option value="none">None</option><option value="text">Text</option></select></label>
+                            @endif
+                            <div @if ($part !== 'footer') x-show="settings.{{ $part }}.type === 'text'" @endif>
+                                <label>{{ $caption }} text<textarea rows="2" maxlength="{{ $part === 'footer' ? 500 : 255 }}" x-model="settings.{{ $part }}.text"></textarea></label>
+                                @if ($part !== 'watermark')
+                                    <label>Alignment<select x-model="settings.{{ $part }}.align">
+                                        <option value="left">Left</option><option value="center">Center</option><option value="right">Right</option>
+                                    </select></label>
+                                @endif
+                                @if ($part === 'footer')
+                                    <label><input type="checkbox" x-model="settings.footer.page_numbers"> Show page numbers</label>
+                                @else
+                                    @foreach (($part === 'header' ? ['width'=>'Width'] : ['width'=>'Width','x'=>'Horizontal position','y'=>'Vertical position','opacity'=>'Opacity']) as $key => $label)
+                                        <label>{{ $label }} <span x-text="settings.{{ $part }}.{{ $key }}_percent + '%'"></span>
+                                            <input type="range" min="{{ in_array($key,['x','y']) ? 0 : 1 }}" max="100" x-model.number="settings.{{ $part }}.{{ $key }}_percent">
+                                        </label>
+                                    @endforeach
+                                @endif
+                            </div>
+                        </details>
+                    @endforeach
+                    <details open>
+                        <summary>Columns</summary>
+                        <small>Date and Total are required.</small>
+                        <template x-for="(key, i) in settings.columns" :key="key">
+                            <div class="row22">
+                                <span x-text="labels[key]"></span>
+                                <button class="mini" type="button" :aria-label="'Move up ' + labels[key]" :disabled="!i" @click="move(i,-1)">↑</button>
+                                <button class="mini" type="button" :aria-label="'Move down ' + labels[key]" :disabled="i === settings.columns.length-1" @click="move(i,1)">↓</button>
+                                <button class="mini" type="button" :aria-label="'Hide ' + labels[key]" :disabled="['date','total'].includes(key)" @click="remove(key)">×</button>
+                            </div>
+                        </template>
+                        <div class="row22"><template x-for="key in available" :key="key">
+                            <button class="mini" type="button" @click="settings.columns.push(key)" x-text="'+ ' + labels[key]"></button>
+                        </template></div>
+                    </details>
+                    <label>Confirm your password<input type="password" autocomplete="current-password" x-ref="secret" required></label>
+                    <div class="bar">
+                        <button type="submit" class="nks-btn nks-btn--primary" x-text="busy ? 'Saving…' : 'Save draft'"></button>
+                        <button type="button" class="mini" @click="location.reload()">Reload</button>
+                    </div>
+                </fieldset>
+                <p role="alert" class="problem" x-show="error" x-text="error"></p>
+                <p role="status" x-show="notice && !dirty" x-text="notice"></p>
+            </form>
+            <aside class="box desk" aria-label="Sample timesheet">
+                <div class="bar"><strong>Live preview</strong><small>Sample data · A4 · Draft only</small></div>
+                <div class="paper" :class="settings.orientation">
+                    <div class="mark22" x-show="settings.watermark.type === 'text'" :style="markStyle" x-text="settings.watermark.text"></div>
+                    <div class="brand22" x-show="settings.header.type === 'text'" :style="{textAlign: settings.header.align}">
+                        <span style="display:inline-block" :style="{width: settings.header.width_percent + '%'}" x-text="settings.header.text"></span>
+                    </div>
+                    <h2 x-text="settings.name"></h2>
+                    <div>QA-Employee · December 2026</div>
+                    <table>
+                        <thead><tr><template x-for="key in settings.columns" :key="key"><th x-text="labels[key]"></th></template></tr></thead>
+                        <tbody>
+                            @foreach ($samples as $sample)
+                                <tr x-data="{ cells: @js(array_combine(array_keys($labels), $sample)) }">
+                                    <template x-for="key in settings.columns" :key="key"><td x-text="cells[key]"></td></template>
+                                </tr>
+                            @endforeach
+                        </tbody>
+                    </table>
+                    <div class="foot22" :style="{textAlign: settings.footer.align}"><div x-text="settings.footer.text"></div><span x-show="settings.footer.page_numbers">Page 1 of 1</span></div>
+                </div>
+            </aside>
+        </div>
+    @endif
+</section>
+@endsection
