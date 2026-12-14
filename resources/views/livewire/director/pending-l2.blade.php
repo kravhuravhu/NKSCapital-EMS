@@ -47,6 +47,7 @@
                                 <th>Month</th>
                                 <th>Regular</th>
                                 <th>Overtime</th>
+                                <th>Weekend / Holiday</th>
                                 <th>Total</th>
                                 <th>L1 Approved</th>
                                 <th style="width: 220px;">Actions</th>
@@ -73,8 +74,9 @@
                                     <td>{{ \Carbon\Carbon::parse($ts['month_year'])->format('F Y') }}</td>
                                     <td>{{ \App\Livewire\Employee\Timesheet::formatHours((float) $ts['total_regular_hours']) }}</td>
                                     <td>{{ \App\Livewire\Employee\Timesheet::formatHours((float) $ts['total_overtime_hours']) }}</td>
+                                    <td>{{ \App\Livewire\Employee\Timesheet::formatHours((float) ($ts['total_weekend_holiday_hours'] ?? 0)) }}</td>
                                     <td class="l2-total">
-                                        {{ \App\Livewire\Employee\Timesheet::formatHours((float) $ts['total_regular_hours'] + (float) $ts['total_overtime_hours']) }}
+                                        {{ \App\Livewire\Employee\Timesheet::formatHours(\App\Services\TimesheetPresentation::summary($ts)['total']) }}
                                     </td>
                                     <td>
                                         @if (!empty($ts['level1_approver']))
@@ -124,9 +126,11 @@
     @endif
 
     @if ($showView && $viewData)
-        @php $detail = $viewData['timesheet'] ?? null; @endphp
+        @php $detail = $viewData['timesheet'] ?? null;
+            $sheetReport = \App\Services\TimesheetPresentation::table($detail['details'] ?? []);
+        @endphp
         <div class="l2-modal-backdrop" wire:click.self="closeView">
-            <div class="l2-modal l2-modal--lg">
+            <div class="l2-modal l2-modal--lg" style="width:min(1180px,96vw);max-width:96vw">
                 <header class="l2-modal-head">
                     <h3>Timesheet Details</h3>
                     <button type="button" wire:click="closeView" class="l2-modal-close">
@@ -157,7 +161,7 @@
                             <div>
                                 <span class="l2-detail-label">Total Hours</span>
                                 <span class="l2-detail-value">
-                                    {{ \App\Livewire\Employee\Timesheet::formatHours((float) ($viewData['total_hours'] ?? 0)) }}
+                                    {{ \App\Livewire\Employee\Timesheet::formatHours($sheetReport['totals']['total']) }}
                                 </span>
                             </div>
                         </div>
@@ -169,38 +173,7 @@
                                     <div style="white-space: pre-wrap; overflow-wrap: anywhere;">{{ $detail['notes'] }}</div>
                                 </div>
                             @endif
-                            <table class="l2-detail-table">
-                                <thead>
-                                    <tr>
-                                        <th>Date</th>
-                                        <th>Day</th>
-                                        <th>Project</th>
-                                        <th>Description</th>
-                                        <th style="text-align: right;">Hours</th>
-                                    </tr>
-                                </thead>
-                                <tbody>
-                                    @foreach (($detail['details'] ?? []) as $row)
-                                        <tr>
-                                            <td>{{ \Carbon\Carbon::parse($row['work_date'])->format('d M Y') }}</td>
-                                            <td>{{ \Carbon\Carbon::parse($row['work_date'])->format('D') }}</td>
-                                            <td>
-                                            @if (($row['entry_type'] ?? 'work') === 'leave')
-                                                <x-nks.badge tone="gold">Leave</x-nks.badge>
-                                            @elseif (($row['entry_type'] ?? 'work') === 'holiday')
-                                                <x-nks.badge tone="gold">Holiday</x-nks.badge>
-                                            @else
-                                                {{ $row['project']['project_code'] ?? '—' }}
-                                            @endif
-                                        </td>
-                                            <td>{{ $row['task_description'] ?? '—' }}</td>
-                                            <td style="text-align: right;">
-                                                {{ \App\Livewire\Employee\Timesheet::formatHours((float) $row['hours_worked']) }}
-                                            </td>
-                                        </tr>
-                                    @endforeach
-                                </tbody>
-                            </table>
+                            @include('shared.timesheet-rows', ['sheetReport' => $sheetReport, 'tableClass' => 'l2-detail-table'])
                         </div>
                     @endif
                 </div>

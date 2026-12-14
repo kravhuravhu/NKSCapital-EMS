@@ -110,10 +110,7 @@ class TimesheetHistory extends Component
             $stats['total']++;
 
             $status = $row['status'] ?? 'draft';
-            $regular = (float) ($row['total_regular_hours'] ?? $row['total_hours'] ?? 0);
-            $overtime = (float) ($row['total_overtime_hours'] ?? 0);
-
-            $stats['total_hours'] += $regular + $overtime;
+            $stats['total_hours'] += $this->totalHours($row);
 
             if (in_array($status, ['approved', 'submitted_to_client'], true)) {
                 $stats['approved']++;
@@ -195,8 +192,7 @@ class TimesheetHistory extends Component
 
     public function totalHours(array $row): float
     {
-        return (float) ($row['total_regular_hours'] ?? $row['total_hours'] ?? 0)
-             + (float) ($row['total_overtime_hours'] ?? 0);
+        return \App\Services\TimesheetPresentation::summary($row)['total'];
     }
 
     public function render()

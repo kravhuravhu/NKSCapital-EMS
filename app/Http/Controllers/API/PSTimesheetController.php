@@ -768,7 +768,7 @@ class PSTimesheetController extends Controller
     public function history(Request $request)
     {
         $user = Auth::user();
-        $timesheets = PSTimesheet::with(['details'])
+        $timesheets = PSTimesheet::with(['details.project'])
             ->where('user_id', $user->id)
             ->orderBy('month_year', 'desc')
             ->limit(12)
@@ -777,12 +777,15 @@ class PSTimesheetController extends Controller
         return response()->json([
             'status' => 'success',
             'data' => $timesheets->map(function($ts) {
+                $hours = \App\Services\TimesheetPresentation::table($ts->details)['totals'];
                 return [
                     'id' => $ts->id,
                     'month_year' => $ts->month_year->format('F Y'),
                     'status' => $ts->status,
-                    'total_hours' => $ts->total_hours,
-                    'total_weekend_holiday_hours' => $ts->total_weekend_holiday_hours,
+                    'total_hours' => $hours['total'],
+                    'total_regular_hours' => $hours['regular'],
+                    'total_overtime_hours' => $hours['overtime'],
+                    'total_weekend_holiday_hours' => $hours['weekend'],
                     'template_generated_at' => $ts->template_generated_at,
                     'client_signature_date' => $ts->client_signature_date,
                     'client_emailed_at' => $ts->client_emailed_at,

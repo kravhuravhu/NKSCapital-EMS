@@ -127,10 +127,11 @@
                     <div>
                         <div class="cr-stat-label">Hours Logged</div>
                         <div class="cr-stat-value">
-                            {{ \App\Livewire\Employee\Timesheet::formatHours((float) ($t['total_regular_hours'] ?? 0) + (float) ($t['total_overtime_hours'] ?? 0)) }}
+                            {{ \App\Livewire\Employee\Timesheet::formatHours(\App\Services\TimesheetPresentation::summary($t)['total']) }}
                         </div>
                         <div class="cr-stat-note">
                             {{ \App\Livewire\Employee\Timesheet::formatHours((float) ($t['total_overtime_hours'] ?? 0)) }} overtime
+                            · {{ \App\Livewire\Employee\Timesheet::formatHours((float) ($t['total_weekend_holiday_hours'] ?? 0)) }} weekend / holiday
                         </div>
                     </div>
                 </div>
@@ -361,6 +362,7 @@
                                         <th>Employee</th>
                                         <th style="text-align: right;">Regular</th>
                                         <th style="text-align: right;">Overtime</th>
+                                        <th style="text-align: right;">Weekend / Holiday</th>
                                         <th style="text-align: right;">Cost</th>
                                     </tr>
                                 </thead>
@@ -384,6 +386,9 @@
                                             </td>
                                             <td style="text-align: right;">
                                                 {{ \App\Livewire\Employee\Timesheet::formatHours((float) ($row['overtime_hours'] ?? 0)) }}
+                                            </td>
+                                            <td style="text-align: right;">
+                                                {{ \App\Livewire\Employee\Timesheet::formatHours((float) ($row['weekend_holiday_hours'] ?? 0)) }}
                                             </td>
                                             <td style="text-align: right;" class="cr-total">
                                                 {{ \App\Livewire\Director\CompanyReports::money((float) ($row['estimated_cost'] ?? 0)) }}

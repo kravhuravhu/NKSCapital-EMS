@@ -113,6 +113,7 @@
                                 <th>Status</th>
                                 <th>Regular</th>
                                 <th>Overtime</th>
+                                <th>Weekend / Holiday</th>
                                 <th>Total</th>
                                 <th>Submitted</th>
                                 <th>Approved</th>
@@ -126,8 +127,7 @@
                                     $monthKey = isset($row['month_year'])
                                         ? \Carbon\Carbon::parse($row['month_year'])
                                         : null;
-                                    $regular = (float) ($row['total_regular_hours'] ?? $row['total_hours'] ?? 0);
-                                    $overtime = (float) ($row['total_overtime_hours'] ?? 0);
+                                    $hours = \App\Services\TimesheetPresentation::summary($row);
                                     $approvedAt = $row['final_approved_at']
                                         ?? $row['level2_approved_at']
                                         ?? $row['client_signature_date']
@@ -142,9 +142,10 @@
                                             {{ $this->statusLabel($status) }}
                                         </x-nks.badge>
                                     </td>
-                                    <td>{{ \App\Livewire\Employee\Timesheet::formatHours($regular) }}</td>
-                                    <td>{{ \App\Livewire\Employee\Timesheet::formatHours($overtime) }}</td>
-                                    <td><strong>{{ \App\Livewire\Employee\Timesheet::formatHours($regular + $overtime) }}</strong></td>
+                                    <td>{{ \App\Livewire\Employee\Timesheet::formatHours($hours['regular']) }}</td>
+                                    <td>{{ \App\Livewire\Employee\Timesheet::formatHours($hours['overtime']) }}</td>
+                                    <td>{{ \App\Livewire\Employee\Timesheet::formatHours($hours['weekend']) }}</td>
+                                    <td><strong>{{ \App\Livewire\Employee\Timesheet::formatHours($hours['total']) }}</strong></td>
                                     <td>
                                         {{ ! empty($row['created_at']) ? \Carbon\Carbon::parse($row['created_at'])->format('d M Y') : '—' }}
                                     </td>
@@ -192,15 +193,16 @@
         @php
             $ts = $detailData['timesheet'] ?? [];
             $entries = $ts['details'] ?? [];
+            $sheetReport = \App\Services\TimesheetPresentation::table($entries);
             $status = $ts['status'] ?? 'draft';
         @endphp
         <div class="nks-modal-backdrop" wire:click.self="closeDetail" @keydown.escape.window="$wire.closeDetail()">
-            <div class="nks-modal nks-modal--lg" role="dialog" aria-modal="true" x-trap>
+            <div class="nks-modal nks-modal--lg" style="width:min(1180px,96vw);max-width:96vw" role="dialog" aria-modal="true" x-trap>
                 <header class="nks-modal-head">
                     <div>
                         <h3>{{ isset($ts['month_year']) ? \Carbon\Carbon::parse($ts['month_year'])->format('F Y') : 'Timesheet' }}</h3>
                         <span class="nks-modal-sub">
-                            {{ \App\Livewire\Employee\Timesheet::formatHours((float) ($detailData['total_hours'] ?? 0)) }} logged
+                            {{ \App\Livewire\Employee\Timesheet::formatHours($sheetReport['totals']['total']) }} logged
                         </span>
                     </div>
                     <button type="button" wire:click="closeDetail" class="nks-modal-close">
@@ -220,16 +222,20 @@
                         </div>
                         <div>
                             <span class="tsh-detail-label">Regular hours</span>
-                            <span class="tsh-detail-value">{{ number_format((float) ($ts['total_regular_hours'] ?? 0), 2) }}</span>
+                            <span class="tsh-detail-value">{{ number_format($sheetReport['totals']['regular'], 2) }}</span>
                         </div>
                         <div>
                             <span class="tsh-detail-label">Overtime hours</span>
-                            <span class="tsh-detail-value">{{ number_format((float) ($ts['total_overtime_hours'] ?? 0), 2) }}</span>
+                            <span class="tsh-detail-value">{{ number_format($sheetReport['totals']['overtime'], 2) }}</span>
+                        </div>
+                        <div>
+                            <span class="tsh-detail-label">Weekend / Holiday hours</span>
+                            <span class="tsh-detail-value">{{ number_format($sheetReport['totals']['weekend'], 2) }}</span>
                         </div>
                         <div>
                             <span class="tsh-detail-label">Total</span>
                             <span class="tsh-detail-value">
-                                {{ number_format((float) ($ts['total_regular_hours'] ?? 0) + (float) ($ts['total_overtime_hours'] ?? 0), 2) }}
+                                {{ number_format($sheetReport['totals']['total'], 2) }}
                             </span>
                         </div>
                     </div>
@@ -241,40 +247,7 @@
                         </div>
                     @else
                         <div class="nks-table-wrapper">
-                            <table class="nks-table">
-                                <thead>
-                                    <tr>
-                                        <th>Date</th>
-                                        <th>Day</th>
-                                        <th>Project</th>
-                                        <th>Description</th>
-                                        <th style="text-align: right;">Hours</th>
-                                        <th style="text-align: right;">Overtime</th>
-                                    </tr>
-                                </thead>
-                                <tbody>
-                                    @foreach ($entries as $entry)
-                                        <tr>
-                                            <td>{{ \Carbon\Carbon::parse($entry['work_date'])->format('d M Y') }}</td>
-                                            <td>{{ \Carbon\Carbon::parse($entry['work_date'])->format('D') }}</td>
-                                            <td>
-                                            @if (($entry['entry_type'] ?? 'work') === 'leave')
-                                                <x-nks.badge tone="gold">Leave</x-nks.badge>
-                                            @elseif (($entry['entry_type'] ?? 'work') === 'holiday')
-                                                <x-nks.badge tone="gold">Holiday</x-nks.badge>
-                                            @else
-                                                {{ $entry['project']['project_code'] ?? $entry['project']['name'] ?? (str_starts_with((string) ($entry['task_description'] ?? ''), 'Other — ') ? 'Other' : '—') }}
-                                            @endif
-                                        </td>
-                                            <td>{{ $entry['task_description'] ?? '—' }}</td>
-                                            <td style="text-align: right;">{{ number_format((float) $entry['hours_worked'], 2) }}</td>
-                                            <td style="text-align: right;">
-                                                {{ $entry['is_overtime'] ? number_format((float) $entry['hours_worked'], 2) : '—' }}
-                                            </td>
-                                        </tr>
-                                    @endforeach
-                                </tbody>
-                            </table>
+                            @include('shared.timesheet-rows', ['sheetReport' => $sheetReport, 'tableClass' => 'nks-table'])
                         </div>
                     @endif
 
@@ -301,7 +274,11 @@
                                 <div class="tsh-approval-body">
                                     <strong>L2 Operational Manager</strong>
                                     <span>
-                                        @if (! empty($ts['level2_approver']))
+                                        @if (\App\Services\TimesheetPresentation::finalizedAtL1($ts))
+                                            Not required — finalized at L1
+                                        @elseif (($ts['status'] ?? '') === 'pending_l2')
+                                            Pending
+                                        @elseif (! empty($ts['level2_approver']))
                                             {{ $ts['level2_approver']['first_name'] ?? '' }} {{ $ts['level2_approver']['last_name'] ?? '' }}
                                             @if (! empty($ts['level2_approved_at']))
                                                 &middot; {{ \Carbon\Carbon::parse($ts['level2_approved_at'])->format('d M Y H:i') }}

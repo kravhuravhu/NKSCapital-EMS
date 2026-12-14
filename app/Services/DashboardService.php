@@ -96,6 +96,7 @@ class DashboardService
                         'status' => $currentTimesheet?->status,
                         'regular_hours' => $currentTimesheet?->total_regular_hours ?? 0,
                         'overtime_hours' => $currentTimesheet?->total_overtime_hours ?? 0,
+                        'weekend_holiday_hours' => $currentTimesheet?->total_weekend_holiday_hours ?? 0,
                         'l1_approved' => (bool) $currentTimesheet?->level1_approved_at,
                         'l2_approved' => (bool) $currentTimesheet?->level2_approved_at,
                     ],
@@ -107,7 +108,7 @@ class DashboardService
                     ] : null,
                     'recent_pr_timesheets' => PRTimesheet::where('user_id', $user->id)
                         ->orderBy('month_year', 'desc')->limit(6)
-                        ->get(['id', 'month_year', 'status', 'total_regular_hours', 'total_overtime_hours']),
+                        ->get(['id', 'month_year', 'status', 'total_regular_hours', 'total_overtime_hours', 'total_weekend_holiday_hours']),
                     'upcoming_meetings' => Meeting::upcoming()->limit(5)->get(['id', 'title', 'start_time', 'location']),
                     'my_assets' => Asset::where('current_assignee_id', $user->id)
                         ->where('status', 'loaned')
@@ -203,6 +204,8 @@ class DashboardService
                             'user_id',
                             'month_year',
                             'total_regular_hours',
+                            'total_overtime_hours',
+                            'total_weekend_holiday_hours',
                         ]),
 
                     'team_history' => $this->managerTeamHistory($manager),
@@ -239,7 +242,7 @@ class DashboardService
                 'approved' => $rows->where('status', 'approved')->count(),
                 'rejected' => $rows->where('status', 'rejected')->count(),
                 'total_hours' => round(
-                    (float) $rows->sum('total_regular_hours') + (float) $rows->sum('total_overtime_hours'),
+                    (float) $rows->sum('total_regular_hours') + (float) $rows->sum('total_overtime_hours') + (float) $rows->sum('total_weekend_holiday_hours'),
                     2
                 ),
             ];

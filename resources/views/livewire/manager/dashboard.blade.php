@@ -130,7 +130,7 @@
                                         <strong>{{ $row['user']['first_name'] ?? '' }} {{ $row['user']['last_name'] ?? '' }}</strong>
                                         <span>
                                             {{ \Carbon\Carbon::parse($row['month_year'])->format('F Y') }}
-                                            &middot; {{ \App\Livewire\Employee\Timesheet::formatHours((float) ($row['total_regular_hours'] ?? 0)) }}
+                                            &middot; {{ \App\Livewire\Employee\Timesheet::formatHours(\App\Services\TimesheetPresentation::summary($row)['total']) }}
                                         </span>
                                     </div>
                                     <x-nks.badge tone="warning">L1</x-nks.badge>

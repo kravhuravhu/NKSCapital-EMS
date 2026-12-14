@@ -246,7 +246,7 @@ class Timesheet extends Component
                     // Regular, overtime and weekend/holiday rows of the same day/project/task become one UI row
                     $loaded = $rows
                         ->filter(fn ($d) => ($d['entry_type'] ?? 'work') === 'work')
-                        ->groupBy(fn ($d) => substr($d['work_date'], 0, 10) . '|' . ($d['project_id'] ?? '') . '|' . ($d['task_description'] ?? ''))
+                        ->groupBy(fn ($d) => substr($d['work_date'], 0, 10) . '|' . ($d['project_id'] ?? '') . '|' . (int) ($d['is_wfh'] ?? false) . '|' . ($d['task_description'] ?? ''))
                         ->map(function ($group) {
                             $first = $group->first();
                             $cat = fn ($d) => $d['hour_category'] ?? ((bool) ($d['is_overtime'] ?? false) ? 'overtime' : 'standard');
