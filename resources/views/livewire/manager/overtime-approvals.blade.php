@@ -56,6 +56,12 @@
                 <span>When team members request overtime or weekend/holiday work, they appear here. You can also set a cap proactively using Pre-Approve / Set Cap.</span>
             </div>
         @else
+            @if (collect($rows)->contains('status', 'pending'))
+                <button type="button" class="nks-btn nks-btn--primary" wire:click="approveSelected"
+                        wire:confirm="Approve selected requests for the requested hours?" wire:loading.attr="disabled">
+                    Approve selected as requested
+                </button>
+            @endif
             <div class="oa-table-wrapper">
                 <table class="oa-table">
                     <thead>
@@ -77,6 +83,10 @@
                             @endphp
                             <tr wire:key="oa-{{ $row['id'] }}">
                                 <td>
+                                    @if ($status === 'pending')
+                                        <input type="checkbox" wire:model="selectedRequests" value="{{ $row['id'] }}"
+                                               aria-label="Select request {{ $row['id'] }} for {{ $empName }}">
+                                    @endif
                                     <div class="oa-emp-name">{{ $empName ?: '—' }}</div>
                                     <div class="oa-emp-meta">
                                         {{ $row['user']['employee_number'] ?? '' }}
@@ -179,6 +189,7 @@
                         @php
                             $approvalRow = collect($rows)->firstWhere('id', $approveId);
                         @endphp
+                        <p class="oa-form-full">{{ $approvalRow['project']['name'] ?? 'All projects including Other' }} · Decline with a reason if the employee needs to correct the project.</p>
                         @include('livewire.shared.overtime-dates', ['dateOptions' => $this->overtimeDateOptions(substr((string) ($approvalRow['month_year'] ?? ''), 0, 7), (int) ($approvalRow['user_id'] ?? 0))])
                         <div class="nks-field oa-form-full">
                             <label class="nks-label">Monthly Standard Hours Cap (optional)</label>
@@ -186,7 +197,7 @@
                                    placeholder="Leave blank to use policy default (160h or contract)">
                         </div>
                         <div class="nks-field oa-form-full">
-                            <label class="nks-label">Comment (optional)</label>
+                            <label class="nks-label">Comment (required for changes)</label>
                             <textarea wire:model="approveComment" class="nks-textarea"
                                       placeholder="Notes shown at the bottom of the employee's timesheet."></textarea>
                         </div>
@@ -271,7 +282,7 @@
                                    placeholder="Leave blank to use policy default">
                         </div>
                         <div class="nks-field oa-form-full">
-                            <label class="nks-label">Note / Reason</label>
+                            <label class="nks-label">Note / Reason (required)</label>
                             <textarea wire:model="grantForm.comment" class="nks-textarea"
                                       placeholder="E.g. Approved for weekend migration and evening troubleshooting."></textarea>
                         </div>
