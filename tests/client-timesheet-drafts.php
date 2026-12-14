@@ -43,7 +43,7 @@ Schema::create('audit_logs', function (Blueprint $table) {
 });
 DB::statement("INSERT INTO clients VALUES (1,'QA-Alpha',1,'active',75),(2,'QA-Beta',1,'active',NULL),(3,'QA-Suspended',1,'suspended',NULL)");
 DB::statement('INSERT INTO users VALUES (1),(2)');
-$migration = require __DIR__.'/../database/migrations/2026_12_14_000021_create_client_timesheet_drafts.php';
+$migration = require __DIR__.'/database/draft-schema.php';
 $migration->up();
 $migration->down();
 $migration->up();

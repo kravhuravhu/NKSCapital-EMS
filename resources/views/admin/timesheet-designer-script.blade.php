@@ -1,3 +1,4 @@
+<script>
 function timesheetDesigner(draft, saveUrl, labels) {
     return {
         settings: draft.settings,
@@ -40,7 +41,7 @@ function timesheetDesigner(draft, saveUrl, labels) {
                 })
                 field.value = ''
                 const response = await fetch(saveUrl, {
-                    method: 'POST', credentials: 'same-origin', redirect: 'error',
+                    method: 'POST', mode: 'same-origin', credentials: 'same-origin', redirect: 'error',
                     headers: {
                         'Content-Type': 'application/json', Accept: 'application/json',
                         'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]').content
@@ -63,3 +64,4 @@ function timesheetDesigner(draft, saveUrl, labels) {
         }
     }
 }
+</script>
