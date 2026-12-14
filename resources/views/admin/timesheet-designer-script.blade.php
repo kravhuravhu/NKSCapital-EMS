@@ -1,5 +1,6 @@
 <script>
 function timesheetDesigner(draft, saveUrl, labels) {
+    draft.settings.document ??= draft.documentDefaults
     const header = draft.settings.header
     const footer = draft.settings.footer
     for (const part of ['header', 'footer']) {
@@ -64,8 +65,45 @@ function timesheetDesigner(draft, saveUrl, labels) {
                 ['padding' + side]: s.spacing + 'px'
             }
         },
-        get pageLabel() {
-            return { full: 'Page 1 of 1', short: 'Page 1', number: '1', fraction: '1 / 1' }[this.settings.footer.page_format]
+        roles: draft.roles,
+        dates: {'d M Y': '14 Dec 2026', 'd/m/Y': '14/12/2026', 'Y-m-d': '2026-12-14', 'd M Y H:i': '14 Dec 2026 16:30'},
+        sampleNames: {employee: 'QA-Employee', l1: 'QA-Manager', l2: 'QA-Director', client: 'QA-Client'},
+        get doc() { return this.settings.document },
+        get visibleRoles() { return this.doc.order.filter(key => this.doc.blocks[key].visible) },
+        get separate() { return this.doc.page_break === 'new' && this.visibleRoles.length > 0 },
+        slots(zone, page) {
+            if (page !== (this.separate ? 2 : 1)) return []
+            return this.visibleRoles.filter(role => this.doc.blocks[role].position === zone)
+        },
+        shiftRole(index, step) {
+            const order = this.doc.order
+            if (index + step < 0 || index + step >= order.length) return
+            const [role] = order.splice(index, 1)
+            order.splice(index + step, 0, role)
+        },
+        pageLabel(page) {
+            const count = this.separate ? 2 : 1
+            return {full: 'Page ' + page + ' of ' + count, short: 'Page ' + page,
+                number: String(page), fraction: page + ' / ' + count}[this.settings.footer.page_format]
+        },
+        get pageStyle() {
+            const m = this.doc.margins
+            const width = this.settings.orientation === 'landscape' ? 297 : 210
+            return {padding: [m.top,m.right,m.bottom,m.left].map(n => n * 100 / width + '%').join(' ')}
+        },
+        cellStyle(key, row) {
+            const t = this.doc.table
+            const line = t.border === 'none' ? 'none' : t.thickness + 'px ' + t.border + ' ' + t.colour
+            const style = {
+                height: t.height + 'px', padding: t.padding + 'px', border: t.grid ? line : 'none',
+                borderBottom: line, whiteSpace: 'normal', overflowWrap: 'anywhere'
+            }
+            if (row === -1) return {...style, width: this.columnWidth(key), backgroundColor: t.heading,
+                color: t.text, fontSize: t.size + 'px', fontWeight: t.bold ? 700 : 400,
+                fontFamily: {sans: 'Arial, sans-serif', serif: 'Georgia, serif', mono: 'monospace'}[t.font]}
+            if (row === 'total') return {...style, backgroundColor: this.doc.totals.fill,
+                fontWeight: this.doc.totals.bold ? 700 : 400, textAlign: key === 'date' ? 'left' : this.doc.totals.align}
+            return {...style, backgroundColor: t.striped && row % 2 ? t.stripe : 'transparent'}
         },
         get inlineHeader() {
             return this.logo && this.settings.header.type === 'text' && this.settings.header.layout === 'inline'
@@ -92,8 +130,9 @@ function timesheetDesigner(draft, saveUrl, labels) {
                 : { textAlign: h.align }
         },
         columnWidth(key) {
-            const weight = k => ({description: 25, project: 15, weekend_holiday: 12, day: 6, wfh: 6, total: 7, date: 9}[k] || 10)
-            return 100 * weight(key) / this.settings.columns.reduce((sum, k) => sum + weight(k), 0) + '%'
+            const widths = this.doc.widths
+            const total = this.settings.columns.reduce((sum, k) => sum + widths[k], 0)
+            return 100 * widths[key] / total + '%'
         },
         async chooseImage(input, target) {
             const key = target === 'logo' ? 'logoError' : 'markError'
@@ -161,6 +200,11 @@ function timesheetDesigner(draft, saveUrl, labels) {
         },
         async save(field) {
             if (this.busy || this.reading) return
+            if (!this.doc.totals.label.trim() || this.doc.order.some(key => !this.doc.blocks[key].label.trim())) {
+                this.error = 'Provide a totals label and a label for every signature slot.'
+                this.notify('warning', 'Label required', this.error)
+                return
+            }
             if (this.settings.watermark.type === 'image' && !this.watermark) {
                 this.error = 'Select a watermark image or choose Text or None.'
                 this.notify('warning', 'Watermark required', this.error)

@@ -38,6 +38,17 @@
 .td22 .fields25{display:flex;gap:6px;flex-wrap:wrap;margin:6px 0 12px}
 .td22 .fields25 button{font-size:12px}
 .td22 .fields25 label{margin:0}
+.td22 .slot26{border-top:1px solid var(--line);margin-top:8px}
+.td22 .slot26 details{padding:0 0 8px;border:0;font-size:13px}
+.td22 .sign26{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 6%;break-inside:avoid;margin-bottom:12px}
+.td22 .sign26.stack26{grid-template-columns:1fr}
+.td22 .block26{break-inside:avoid;line-height:1.4;font-size:11px;min-width:0}
+.td22 .line26{border-top:1px solid #61728c;margin:4px 0}
+.td22 .bottom26{margin-top:auto}
+.td22 .paper .foot22.pinned26{margin-top:0}
+.td22 .paper + .paper,.td22 .paper.next26{margin-top:18px;break-before:page}
+.td22 .paper tr{break-inside:avoid}
+.td22 .paper>*:not(.mark22){flex-shrink:0}
 .td22 .problem{background:#ffefeb;color:#912c18;border-radius:8px;padding:12px}
 @media(max-width:950px){.td22 .grid22{grid-template-columns:1fr}.td22 .desk{position:static;max-height:none}}
 </style>
@@ -71,6 +82,8 @@
             ];
         @endphp
         @php
+            $draft['documentDefaults'] = \App\Services\TimesheetDocumentLayout::defaults();
+            $draft['roles'] = \App\Services\TimesheetDocumentLayout::ROLES;
             $draft['appearance'] = [
                 'header' => \App\Services\ClientTimesheetLayout::appearance('header'),
                 'footer' => \App\Services\ClientTimesheetLayout::appearance('footer'),
@@ -237,15 +250,17 @@
                             @endif
                         </details>
                     @endforeach
-                    <details open>
+                    @include('admin.timesheet-document-controls')
+                    <details>
                         <summary>Columns</summary>
-                        <small>Date and Total are required.</small>
+                        <small>Date and Total are required. Drag a slider to change its share of the available width.</small>
                         <template x-for="(key, i) in settings.columns" :key="key">
                             <div class="row22">
-                                <span x-text="labels[key]"></span>
+                                <span x-text="labels[key] + ' · ' + Math.round(parseFloat(columnWidth(key))) + '%'"></span>
                                 <button class="mini" type="button" :aria-label="'Move up ' + labels[key]" :disabled="!i" @click="move(i,-1)">↑</button>
                                 <button class="mini" type="button" :aria-label="'Move down ' + labels[key]" :disabled="i === settings.columns.length-1" @click="move(i,1)">↓</button>
                                 <button class="mini" type="button" :aria-label="'Hide ' + labels[key]" :disabled="['date','total'].includes(key)" @click="remove(key)">×</button>
+                                <input type="range" min="3" max="60" :aria-label="labels[key] + ' width'" x-model.number="doc.widths[key]">
                             </div>
                         </template>
                         <div class="row22"><template x-for="key in available" :key="key">
@@ -263,7 +278,11 @@
             </form>
             <aside class="box desk" aria-label="Sample timesheet">
                 <div class="bar"><strong>Live preview</strong><small>Sample data · A4 · Draft only</small></div>
-                <div class="paper" :class="settings.orientation">
+                @foreach ([1, 2] as $page)
+                @if ($page === 2)
+                    <template x-if="separate">
+                @endif
+                <div class="paper {{ $page === 2 ? 'next26' : '' }}" :class="settings.orientation" :style="pageStyle">
                     <div class="mark22" x-show="settings.watermark.type === 'text'" :style="markStyle" x-text="settings.watermark.text"></div>
                     <template x-if="settings.watermark.type === 'image' && watermark">
                         <img class="mark22" alt="Watermark preview" :src="watermark" :style="markStyle"
@@ -280,23 +299,44 @@
                         <span style="display:inline-block;white-space:pre-wrap" :style="{width: inlineHeader ? '100%' : settings.header.width_percent + '%'}" x-text="displayText('header')"></span>
                     </div>
                     </div>
+                    @if ($page === 1)
+                    <div x-show="doc.employee === 'above'" :style="{textAlign:doc.employee_align}">QA-Employee · December 2026</div>
                     <h2 x-text="settings.name"></h2>
-                    <div>QA-Employee · December 2026</div>
+                    <div x-show="doc.employee === 'below'" :style="{textAlign:doc.employee_align}">QA-Employee · December 2026</div>
+                    <div x-show="doc.notes === 'before'" :style="{textAlign:doc.notes_align}">QA-Notes · Monthly work summary</div>
                     <table>
-                        <thead><tr><template x-for="key in settings.columns" :key="key"><th :data-field="key" :style="{width: columnWidth(key)}" x-text="labels[key]"></th></template></tr></thead>
+                        <thead><tr><template x-for="key in settings.columns" :key="key"><th :data-field="key" :style="cellStyle(key,-1)" x-text="labels[key]"></th></template></tr></thead>
                         <tbody>
                             @foreach ($samples as $sample)
                                 <tr x-data="{ cells: @js(array_combine(array_keys($labels), $sample)) }">
-                                    <template x-for="key in settings.columns" :key="key"><td :data-field="key" x-text="cells[key]"></td></template>
+                                    <template x-for="key in settings.columns" :key="key">
+                                        <td :data-field="key" :style="cellStyle(key, {{ $loop->last ? "'total'" : $loop->index }})"
+                                            x-text="{{ $loop->last ? "key === 'date' ? doc.totals.label : " : '' }}cells[key]"></td>
+                                    </template>
                                 </tr>
                             @endforeach
                         </tbody>
                     </table>
-                    <div class="foot22" :style="{...edgeStyle('footer'), textAlign: settings.footer.align, whiteSpace: 'normal'}">
+                    @else
+                        <h2 x-text="settings.name"></h2>
+                        <div>QA-Employee · Signatures · Sample only</div>
+                    @endif
+                    @include('admin.timesheet-signature-preview', ['zone' => 'totals'])
+                    @if ($page === 1)
+                        <div x-show="doc.employee === 'after'" :style="{textAlign:doc.employee_align}">QA-Employee · December 2026</div>
+                        <div x-show="doc.notes === 'after'" :style="{textAlign:doc.notes_align}">QA-Notes · Monthly work summary</div>
+                    @endif
+                    @include('admin.timesheet-signature-preview', ['zone' => 'notes'])
+                    @include('admin.timesheet-signature-preview', ['zone' => 'bottom'])
+                    <div class="foot22" :class="{pinned26: slots('bottom', {{ $page }}).length > 0}" :style="{...edgeStyle('footer'), textAlign: settings.footer.align, whiteSpace: 'normal'}">
                         <div :style="typeStyle('footer')" x-text="displayText('footer')"></div>
-                        <div x-show="settings.footer.page_numbers" :style="{...typeStyle('footer'), textAlign: settings.footer.page_align}" x-text="pageLabel"></div>
+                        <div x-show="settings.footer.page_numbers" :style="{...typeStyle('footer'), textAlign: settings.footer.page_align}" x-text="pageLabel({{ $page }})"></div>
                     </div>
                 </div>
+                @if ($page === 2)
+                    </template>
+                @endif
+                @endforeach
             </aside>
         </div>
     @endif

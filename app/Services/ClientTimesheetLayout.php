@@ -75,7 +75,8 @@ final class ClientTimesheetLayout
         $width = ['required', 'integer', 'between:1,100'];
         $data = Validator::make($input, [
             'revision' => ['required', 'integer', 'min:0', 'max:4294967294'],
-            'settings' => ['required', 'array:name,orientation,header,watermark,footer,columns'],
+            'settings' => ['required', 'array:name,orientation,header,watermark,footer,columns,document'],
+            'settings.document' => ['sometimes', 'required', 'array'],
             'settings.name' => ['required', 'string', 'max:120'],
             'settings.orientation' => ['required', 'in:portrait,landscape'],
             'settings.header' => ['required', 'array:type,text,align,width_percent,logo_align,logo_width_percent,layout,style'],
@@ -106,6 +107,9 @@ final class ClientTimesheetLayout
         ])->validate();
 
         $settings = $data['settings'];
+        if (isset($settings['document'])) {
+            $settings['document'] = TimesheetDocumentLayout::validate($settings['document']);
+        }
         foreach (['header', 'watermark'] as $key) {
             foreach ($settings[$key] as $field => $value) {
                 if (str_ends_with($field, '_percent')) {
