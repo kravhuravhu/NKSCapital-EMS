@@ -145,6 +145,21 @@
                 </div>
             </div>
 
+            @if ($selection && ($selection['groups'] || $selection['error']))
+                <section class="border rounded p-3 mb-3 small" aria-live="polite">
+                    <strong>Timesheet templates</strong>
+                    @foreach ($selection['groups'] as $group)
+                        <div>{{ $group['name'] }} · {{ implode(', ', $group['projects']) }} — {{ $group['label'] }}</div>
+                    @endforeach
+                    @if (collect($selection['groups'])->contains('template_id', '!=', null))
+                        <div>Uploaded files are references. Generated PDFs still use the standard layout.</div>
+                    @endif
+                    @if ($selection['error'])
+                        <div class="text-danger">{{ $selection['error'] }}</div>
+                    @endif
+                </section>
+            @endif
+
             <div class="ts-table-wrapper">
                 <table class="ts-table">
                     <colgroup>
