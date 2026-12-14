@@ -1,6 +1,12 @@
 <script>
 function timesheetDesigner(draft, saveUrl, labels) {
     const header = draft.settings.header
+    const footer = draft.settings.footer
+    for (const part of ['header', 'footer']) {
+        draft.settings[part].style = { ...draft.appearance[part], ...draft.settings[part].style }
+    }
+    footer.page_format ??= 'full'
+    footer.page_align ??= 'inherit'
     header.layout ??= 'stacked'
     header.logo_align ??= header.align
     header.logo_width_percent ??= 25
@@ -21,6 +27,45 @@ function timesheetDesigner(draft, saveUrl, labels) {
             if (typeof window.nksToast === 'function') {
                 window.nksToast(type, title, message, type === 'success' ? 5200 : 8500)
             }
+        },
+        displayText(part) {
+            return (this.settings[part].text || '').replace(/\[\[([a-z_]+)\]\]/g, (match, name) =>
+                Object.hasOwn(draft.samples, name) ? draft.samples[name] : match)
+        },
+        insertField(part, key, input) {
+            const value = input.value
+            const token = '[[' + key + ']]'
+            const start = input.selectionStart
+            const updated = value.slice(0, start) + token + value.slice(input.selectionEnd)
+            if (updated.length > input.maxLength) {
+                this.notify('warning', 'Text limit reached', 'Shorten the text before inserting another field.')
+                return
+            }
+            this.settings[part].text = updated
+            this.$nextTick(() => {
+                input.focus()
+                input.setSelectionRange(start + token.length, start + token.length)
+            })
+        },
+        typeStyle(part) {
+            const s = this.settings[part].style
+            return {
+                fontFamily: {sans: 'Arial, sans-serif', serif: 'Georgia, serif', mono: 'monospace'}[s.font],
+                fontSize: s.size + 'px', color: s.colour, fontWeight: s.bold ? 700 : 400,
+                fontStyle: s.italic ? 'italic' : 'normal', textDecoration: s.underline ? 'underline' : 'none',
+                whiteSpace: 'pre-wrap', textAlign: this.settings[part].align
+            }
+        },
+        edgeStyle(part) {
+            const s = this.settings[part].style
+            const side = part === 'header' ? 'Bottom' : 'Top'
+            return {
+                ['border' + side]: s.border === 'none' ? '0px none transparent' : s.border_width + 'px ' + s.border + ' ' + s.border_colour,
+                ['padding' + side]: s.spacing + 'px'
+            }
+        },
+        get pageLabel() {
+            return { full: 'Page 1 of 1', short: 'Page 1', number: '1', fraction: '1 / 1' }[this.settings.footer.page_format]
         },
         get inlineHeader() {
             return this.logo && this.settings.header.type === 'text' && this.settings.header.layout === 'inline'
