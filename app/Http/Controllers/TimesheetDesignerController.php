@@ -33,6 +33,7 @@ final class TimesheetDesignerController extends Controller
                 $error = 'This draft cannot be edited with this designer version.';
             } else {
                 $draft = $result['data'];
+                $draft['history'] = TimesheetPublication::history($clientId);
                 $draft['published'] = TimesheetPublication::revisions([$clientId])[$clientId] ?? null;
             }
         }
@@ -65,8 +66,14 @@ final class TimesheetDesignerController extends Controller
     public function preview(Request $request, int $clientId)
     {
         abort_unless(RoleCheck::has($request->user(), ['admin', 'super_admin']), 403);
-        $revision = (int) $request->validate(['revision' => 'required|integer|min:1'])['revision'];
-        $pdf = ClientTimesheetPdf::sample(TimesheetPublication::draft($clientId, $revision), $revision);
+        if ($request->has('event')) {
+            $event = $request->validate(['event'=>'required|integer|min:1'])['event'];
+            $row = TimesheetPublication::archived($clientId, (int) $event);
+            $pdf = ClientTimesheetPdf::sample($row, (int) $row->revision, true);
+        } else {
+            $revision = (int) $request->validate(['revision' => 'required|integer|min:1'])['revision'];
+            $pdf = ClientTimesheetPdf::sample(TimesheetPublication::draft($clientId, $revision), $revision);
+        }
 
         return response($pdf, 200, ['Content-Type' => 'application/pdf',
             'Content-Disposition' => 'inline; filename="timesheet-preview.pdf"', 'Cache-Control' => 'private, no-store']);
@@ -76,10 +83,14 @@ final class TimesheetDesignerController extends Controller
     {
         $user = $request->user();
         abort_unless(RoleCheck::has($user, ['admin', 'super_admin']), 403);
-        $input = $request->validate(['revision' => 'required|integer|min:1', 'password' => 'required|string']);
+        $input = $request->validate(['revision' => 'required|integer|min:1', 'password' => 'required|string',
+            'expected'=>'required|integer|min:0', 'restore'=>'nullable|integer|min:1']);
         abort_unless(Hash::check($input['password'], $user->password), 422, 'Incorrect password.');
-        TimesheetPublication::publish($clientId, (int) $input['revision'], $user->id);
+        TimesheetPublication::publish($clientId, (int) $input['revision'], $user->id,
+            (int) $input['expected'], isset($input['restore']) ? (int) $input['restore'] : null);
 
-        return response()->json(['revision' => (int) $input['revision']]);
+        $history = TimesheetPublication::history($clientId);
+
+        return response()->json(['revision' => (int) $history[0]->revision, 'history'=>$history]);
     }
 }

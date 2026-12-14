@@ -501,6 +501,10 @@ class PSTimesheetController extends Controller
             ], 422);
         }
 
+        if ($timesheet->signed_pdf_hash && !hash_equals($timesheet->signed_pdf_hash, hash_file('sha256', $signedPath))) {
+            return response()->json(['status'=>'error', 'message'=>'The signed PDF failed its integrity check. Contact your administrator.'], 409);
+        }
+
         try {
 
             $allowedEmails = ClientManager::where('client_id', $user->client_id)->pluck('email')

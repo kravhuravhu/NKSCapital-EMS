@@ -280,6 +280,25 @@
                     </div>
                     <small x-text="published ? 'Published revision ' + published : 'No published layout'"></small>
                     <small>Save before previewing. Re-enter your password to publish for future PDFs. Existing files stay unchanged.</small>
+                    <details>
+                        <summary>Publication history <span x-text="historyRows.length"></span></summary>
+                        <small x-show="!historyRows.length">No published versions yet.</small>
+                        <small>Restore switches future PDFs to an earlier layout. Your saved draft stays editable. Enter your password above to restore.</small>
+                        <div style="max-height:22rem;overflow:auto">
+                            <template x-for="(item,index) in historyRows" :key="item.id">
+                                <section style="padding:10px 0;border-bottom:1px solid #d7e1ec">
+                                    <strong x-text="'Revision ' + item.revision + (index === 0 ? ' · Active' : '')"></strong>
+                                    <small x-text="'#' + item.id + (item.restored_from ? ' · Restored from #' + item.restored_from : ' · Published') +
+                                        (item.actor_id ? ' · User #' + item.actor_id : '') + ' · ' + (item.created_at ?? '')"></small>
+                                    <div class="bar">
+                                        <button type="button" class="mini" @click="window.open(saveUrl + '/preview?event=' + item.id, '_blank', 'noopener')">Preview PDF</button>
+                                        <button type="button" class="mini" :disabled="busy || dirty || reading || published == item.revision"
+                                            @click="publishLayout($refs.secret,item)">Restore</button>
+                                    </div>
+                                </section>
+                            </template>
+                        </div>
+                    </details>
                 </fieldset>
                 <p role="alert" class="problem" x-show="error" x-text="error"></p>
                 <p role="status" x-show="notice && !dirty" x-text="notice"></p>

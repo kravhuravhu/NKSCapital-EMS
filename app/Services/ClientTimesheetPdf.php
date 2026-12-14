@@ -14,7 +14,7 @@ final class ClientTimesheetPdf
     private float $x, $y, $width, $limit, $top;
     private string $sample;
 
-    public static function sample(object $draft, int $revision): string
+    public static function sample(object $draft, int $revision, bool $published = false): string
     {
         $rows = [];
         foreach ([[11, 'standard', 8], [11, 'overtime', 2], [13, 'weekend_holiday', 3], [14, 'standard', 8]] as [$day, $kind, $hours]) {
@@ -27,7 +27,7 @@ final class ClientTimesheetPdf
 
         return (new self)->generate($draft->settings, ['client' => $draft->company, 'employee' => 'QA-Employee',
             'employee_no' => 'QA-001', 'project' => 'QA-Project', 'period' => 'December 2026'],
-            $rows, 'QA-Notes · Monthly work summary', null, "SAMPLE ONLY · Draft revision $revision");
+            $rows, 'QA-Notes · Monthly work summary', null, "SAMPLE ONLY · ".($published ? 'Published' : 'Draft')." revision $revision");
     }
 
     public function generate(string $json, array $fields, iterable $entries, ?string $notes, $approval = null, string $sample = ''): string

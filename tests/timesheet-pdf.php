@@ -7,6 +7,7 @@ use Illuminate\Support\Facades\DB;
 require __DIR__.'/timesheet-document.php';
 
 (require __DIR__.'/../database/migrations/2026_12_15_000028_create_client_timesheet_publications.php')->up();
+(require __DIR__.'/../database/migrations/2026_12_15_000029_create_timesheet_layout_history.php')->up();
 $rev = $layout['revision'] + 1;
 $draft = Publication::draft(1, $rev);
 $pdf = Renderer::sample($draft, $rev);
@@ -19,7 +20,7 @@ $attempt = function ($role, $method, $revision, $secret, $expected) use ($contro
     $actor = (new App\Models\User)->setRawAttributes(['id'=>1, 'role'=>$role, 'password'=>$hash]);
     $actor->setRelation('roles', collect());
     $request = Illuminate\Http\Request::create('/', $method === 'publish' ? 'POST' : 'GET',
-        ['revision'=>$revision, 'password'=>$secret]);
+        ['revision'=>$revision, 'password'=>$secret, 'expected'=>Publication::history(1)[0]->id]);
     $request->setUserResolver(fn () => $actor);
     try {
         $status = $controller->$method($request, 1)->getStatusCode();

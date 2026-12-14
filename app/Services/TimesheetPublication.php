@@ -30,23 +30,63 @@ final class TimesheetPublication
         return (object) ['company' => $client->company_name, 'settings' => $row->settings];
     }
 
-    public static function publish(int $id, int $revision, int $actor): void
+    public const HISTORY = 'timesheet_layout_history';
+
+    public static function history(int $id): array
     {
-        abort_unless(Schema::hasTable(self::TABLE), 503, 'Run migration 028 before publishing.');
-        DB::transaction(function () use ($id, $revision, $actor) {
+        if (!Schema::hasTable(self::HISTORY)) {
+            return [];
+        }
+
+        return DB::table(self::HISTORY)->where('client_id', $id)->latest('id')
+            ->get(['id','revision','actor_id','restored_from','created_at'])->all();
+    }
+
+    public static function archived(int $id, int $event): object
+    {
+        $client = Client::where('is_active', true)->where('status', 'active')->findOrFail($id);
+        $row = DB::table(self::HISTORY)->where('client_id', $id)->where('id', $event)->first();
+        abort_unless($row, 404);
+        abort_unless((int) $row->schema_version === ClientTimesheetLayout::VERSION
+            && hash_equals($row->sha256, hash('sha256', $row->settings)), 409, 'Invalid layout snapshot.');
+        $row->company = $client->company_name;
+
+        return $row;
+    }
+
+    public static function publish(int $id, int $revision, int $actor, int $expected = 0, ?int $restore = null): void
+    {
+        abort_unless(Schema::hasTable(self::TABLE) && Schema::hasTable(self::HISTORY), 503, 'Run migrations 028 and 029.');
+        DB::transaction(function () use ($id, $revision, $actor, $expected, $restore) {
             Client::lockForUpdate()->findOrFail($id);
             $draft = self::draft($id, $revision);
-            ClientTimesheetPdf::sample($draft, $revision);
             $table = DB::table(self::TABLE)->where('client_id', $id);
-            $values = ['settings' => $draft->settings, 'revision' => $revision,
+            $active = $table->lockForUpdate()->first();
+            $last = DB::table(self::HISTORY)->where('client_id', $id)->latest('id')->first();
+            abort_unless((int) ($last->id ?? 0) === $expected
+                && (int) ($active->revision ?? 0) === (int) ($last->revision ?? 0), 409, 'Reload publication history.');
+            $source = $restore === null ? $draft : self::archived($id, $restore);
+            $target = (int) ($source->revision ?? $revision);
+            if ((int) ($active->revision ?? 0) === $target) {
+                return;
+            }
+            ClientTimesheetPdf::sample($source, $target);
+            $values = ['settings' => $source->settings, 'revision' => $target,
                 'schema_version' => ClientTimesheetLayout::VERSION, 'updated_by' => $actor, 'updated_at' => now()];
-            if ($table->exists()) {
+            if ($active) {
                 $table->update($values);
             } else {
                 $table->insert($values + ['client_id' => $id, 'created_at' => now()]);
             }
-            AuditService::log('TIMESHEET_LAYOUT_PUBLISHED', self::TABLE, $id, null,
-                ['revision' => $revision, 'sha256' => hash('sha256', $draft->settings)], $actor);
+            $hash = hash('sha256', $source->settings);
+            $event = DB::table(self::HISTORY)->insertGetId([
+                'client_id'=>$id, 'revision'=>$target, 'schema_version'=>ClientTimesheetLayout::VERSION,
+                'settings'=>$source->settings, 'sha256'=>$hash, 'actor_id'=>$actor,
+                'restored_from'=>$restore, 'created_at'=>now(),
+            ]);
+            AuditService::log($restore ? 'TIMESHEET_LAYOUT_RESTORED' : 'TIMESHEET_LAYOUT_PUBLISHED',
+                self::TABLE, $id, ['revision'=>$active?->revision],
+                ['revision'=>$target, 'event'=>$event, 'restored_from'=>$restore, 'sha256'=>$hash], $actor);
         });
     }
 
