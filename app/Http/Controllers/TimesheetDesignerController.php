@@ -42,7 +42,7 @@ final class TimesheetDesignerController extends Controller
             return response()->json(['message' => self::UNAVAILABLE], 503);
         }
         $result = Api::put("/client/{$clientId}/timesheet-draft",
-            $request->only('password', 'revision', 'schema_version', 'settings'));
+            $request->only('password', 'revision', 'schema_version', 'settings', 'logo_upload', 'remove_logo'));
         if (! $result['ok']) {
             $message = match ($result['status']) {
                 409 => 'The draft changed or this client is inactive. Your edits remain here. Reload to discard them and check the latest version.',

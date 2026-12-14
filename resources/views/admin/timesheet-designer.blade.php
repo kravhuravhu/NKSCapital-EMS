@@ -60,8 +60,12 @@
                 ['Totals','','','','','16.00','2.00','3.00','21.00'],
             ];
         @endphp
+        @php
+            $logoData = $draft['logo_data'] ?? '';
+            unset($draft['logo_data']);
+        @endphp
         @include('admin.timesheet-designer-script')
-        <div class="grid22" x-cloak x-data="timesheetDesigner(@js($draft), @js(route('portal.admin.designer.save', $clientId, false)), @js($labels))"
+        <div class="grid22" data-logo="{{ $logoData }}" x-cloak x-data="timesheetDesigner(@js($draft), @js(route('portal.admin.designer.save', $clientId, false)), @js($labels))"
             x-on:livewire:navigate.document="if ((dirty || busy) && !confirm('Leave the designer and discard unsaved changes?')) $event.preventDefault()"
             x-on:beforeunload.window="if (dirty || busy) { $event.preventDefault(); $event.returnValue = true }">
             <form class="box" x-on:submit.prevent="save($refs.secret)" method="post">
@@ -74,6 +78,29 @@
                     <label>Page orientation
                         <select x-model="settings.orientation"><option value="portrait">Portrait</option><option value="landscape">Landscape</option></select>
                     </label>
+                    <details open>
+                        <summary>Client logo</summary>
+                        <small>PNG or JPEG · 1 MiB max · up to 2048 × 2048 px</small>
+                        <label><span x-text="logo ? 'Replace logo' : 'Upload logo'"></span>
+                            <input type="file" accept="image/png,image/jpeg" x-bind:disabled="reading" x-on:change="chooseLogo($event.target)">
+                        </label>
+                        <p x-show="reading" role="status">Reading image…</p>
+                        <p class="problem" x-show="logoError" role="alert" x-text="logoError"></p>
+                        <div x-show="logo">
+                            <label>Logo alignment
+                                <select x-model="settings.header.logo_align">
+                                    <option value="left">Left</option><option value="center">Center</option><option value="right">Right</option>
+                                </select>
+                            </label>
+                            <label>Logo width <span x-text="settings.header.logo_width_percent + '%'"></span>
+                                <input type="range" min="5" max="100" x-model.number="settings.header.logo_width_percent">
+                            </label>
+                            <button type="button" class="mini" :disabled="reading" @click="logo = ''; logoError = ''">Remove logo</button>
+                            <p><small>Set header display to None to show the logo alone.</small></p>
+                        </div>
+                        <button type="button" class="mini" x-show="logo !== savedLogo" :disabled="reading"
+                            @click="logo = savedLogo; logoError = ''">Undo logo change</button>
+                    </details>
                     @foreach (['header'=>'Header','watermark'=>'Watermark','footer'=>'Footer'] as $part => $caption)
                         <details @if ($part === 'header') open @endif>
                             <summary>{{ $caption }}</summary>
@@ -116,7 +143,7 @@
                     </details>
                     <label>Confirm your password<input type="password" autocomplete="current-password" x-ref="secret" required></label>
                     <div class="bar">
-                        <button type="submit" class="nks-btn nks-btn--primary" x-text="busy ? 'Saving…' : 'Save draft'"></button>
+                        <button type="submit" :disabled="reading || busy" class="nks-btn nks-btn--primary" x-text="busy ? 'Saving…' : 'Save draft'"></button>
                         <button type="button" class="mini" @click="location.reload()">Reload</button>
                     </div>
                 </fieldset>
@@ -127,6 +154,12 @@
                 <div class="bar"><strong>Live preview</strong><small>Sample data · A4 · Draft only</small></div>
                 <div class="paper" :class="settings.orientation">
                     <div class="mark22" x-show="settings.watermark.type === 'text'" :style="markStyle" x-text="settings.watermark.text"></div>
+                    <div x-show="logo" :style="{textAlign: settings.header.logo_align}">
+                        <template x-if="logo">
+                            <img alt="Client logo" :src="logo" :style="{width: settings.header.logo_width_percent + '%'}"
+                                 style="display:inline-block;height:auto;max-width:100%;vertical-align:middle;margin-bottom:10px">
+                        </template>
+                    </div>
                     <div class="brand22" x-show="settings.header.type === 'text'" :style="{textAlign: settings.header.align}">
                         <span style="display:inline-block" :style="{width: settings.header.width_percent + '%'}" x-text="settings.header.text"></span>
                     </div>

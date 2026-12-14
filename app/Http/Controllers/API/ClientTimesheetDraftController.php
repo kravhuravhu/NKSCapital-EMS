@@ -5,6 +5,7 @@ namespace App\Http\Controllers\API;
 use App\Http\Controllers\Controller;
 use App\Models\Client;
 use App\Services\AuditService;
+use App\Services\TimesheetLogo;
 use App\Services\ClientTimesheetLayout as Layout;
 use App\Support\RoleCheck;
 use Illuminate\Http\JsonResponse;
@@ -23,13 +24,18 @@ final class ClientTimesheetDraftController extends Controller
 
     private function responseFor(Client $client, ?object $draft): JsonResponse
     {
+        $settings = $draft
+            ? json_decode($draft->settings, true, 512, JSON_THROW_ON_ERROR)
+            : Layout::defaults($client->company_name);
+        $logo = $settings['_header_logo'] ?? null;
+        unset($settings['_header_logo']);
+
         return response()->json(['status' => 'success', 'data' => [
             'client_id' => $client->id,
             'revision' => (int) ($draft->revision ?? 0),
             'schema_version' => (int) ($draft->schema_version ?? Layout::VERSION),
-            'settings' => $draft
-                ? json_decode($draft->settings, true, 512, JSON_THROW_ON_ERROR)
-                : Layout::defaults($client->company_name),
+            'settings' => $settings,
+            'logo_data' => $logo,
             'updated_at' => $draft->updated_at ?? null,
             'updated_by' => $draft->updated_by ?? null,
         ]])->header('Cache-Control', 'private, no-store');
@@ -49,6 +55,9 @@ final class ClientTimesheetDraftController extends Controller
         $request->validate([
             'password' => ['required', 'string'],
             'client_id' => ['missing'],
+            'logo_data' => ['missing'],
+            'logo_upload' => ['sometimes', 'required', 'string', 'max:1398104', 'prohibits:remove_logo'],
+            'remove_logo' => ['sometimes', 'boolean'],
             'updated_by' => ['missing'],
             'schema_version' => ['required', 'integer', 'in:'.Layout::VERSION],
         ]);
@@ -59,7 +68,11 @@ final class ClientTimesheetDraftController extends Controller
             abort(422, 'Password is incorrect.');
         }
 
-        return DB::transaction(function () use ($clientId, $actor, $input) {
+        $remove = $request->boolean('remove_logo');
+        $replacement = $request->has('logo_upload')
+            ? TimesheetLogo::normalize($request->input('logo_upload')) : null;
+
+        return DB::transaction(function () use ($clientId, $actor, $input, $remove, $replacement) {
             // Lock the parent even on the first save, when no draft exists yet.
             $client = Client::lockForUpdate()->findOrFail($clientId);
             abort_unless($client->is_active && $client->status === 'active', 409, 'Client is inactive.');
@@ -68,9 +81,15 @@ final class ClientTimesheetDraftController extends Controller
             abort_if($old && (int) $old->schema_version !== Layout::VERSION, 409, 'Unsupported layout version.');
             abort_if((int) ($old->revision ?? 0) !== $input['revision'], 409, 'Draft changed. Reload before saving.');
 
+            $previous = $old ? json_decode($old->settings, true, 512, JSON_THROW_ON_ERROR) : [];
+            $settings = $input['settings'];
+            $logo = $remove ? null : ($replacement ?? $previous['_header_logo'] ?? null);
+            if ($logo !== null) {
+                $settings['_header_logo'] = $logo;
+            }
             $revision = $input['revision'] + 1;
             $values = [
-                'settings' => json_encode($input['settings'], JSON_THROW_ON_ERROR),
+                'settings' => json_encode($settings, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES),
                 'schema_version' => Layout::VERSION,
                 'revision' => $revision,
                 'updated_by' => $actor->id,
@@ -82,7 +101,8 @@ final class ClientTimesheetDraftController extends Controller
                 $query->insert($values + ['client_id' => $clientId, 'created_at' => now()]);
             }
             AuditService::log('TIMESHEET_DRAFT_SAVED', self::TABLE, $clientId,
-                ['revision' => $input['revision']], ['revision' => $revision], $actor->id);
+                ['revision' => $input['revision']], ['revision' => $revision,
+                    'logo_action' => $remove ? 'remove' : ($replacement ? 'upload' : 'keep')], $actor->id);
 
             return $this->responseFor($client, $query->first());
         });
