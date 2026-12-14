@@ -28,7 +28,8 @@ final class ClientTimesheetDraftController extends Controller
             ? json_decode($draft->settings, true, 512, JSON_THROW_ON_ERROR)
             : Layout::defaults($client->company_name);
         $logo = $settings['_header_logo'] ?? null;
-        unset($settings['_header_logo']);
+        $watermark = $settings['_watermark_image'] ?? null;
+        unset($settings['_header_logo'], $settings['_watermark_image']);
 
         return response()->json(['status' => 'success', 'data' => [
             'client_id' => $client->id,
@@ -36,6 +37,7 @@ final class ClientTimesheetDraftController extends Controller
             'schema_version' => (int) ($draft->schema_version ?? Layout::VERSION),
             'settings' => $settings,
             'logo_data' => $logo,
+            'watermark_data' => $watermark,
             'updated_at' => $draft->updated_at ?? null,
             'updated_by' => $draft->updated_by ?? null,
         ]])->header('Cache-Control', 'private, no-store');
@@ -58,6 +60,9 @@ final class ClientTimesheetDraftController extends Controller
             'logo_data' => ['missing'],
             'logo_upload' => ['sometimes', 'required', 'string', 'max:1398104', 'prohibits:remove_logo'],
             'remove_logo' => ['sometimes', 'boolean'],
+            'watermark_data' => ['missing'],
+            'watermark_upload' => ['sometimes', 'required', 'string', 'max:1398104', 'prohibits:remove_watermark'],
+            'remove_watermark' => ['sometimes', 'boolean'],
             'updated_by' => ['missing'],
             'schema_version' => ['required', 'integer', 'in:'.Layout::VERSION],
         ]);
@@ -72,7 +77,11 @@ final class ClientTimesheetDraftController extends Controller
         $replacement = $request->has('logo_upload')
             ? TimesheetLogo::normalize($request->input('logo_upload')) : null;
 
-        return DB::transaction(function () use ($clientId, $actor, $input, $remove, $replacement) {
+        $removeMark = $request->boolean('remove_watermark');
+        $newMark = $request->has('watermark_upload')
+            ? TimesheetLogo::normalize($request->input('watermark_upload'), 'watermark_upload') : null;
+
+        return DB::transaction(function () use ($clientId, $actor, $input, $remove, $replacement, $removeMark, $newMark) {
             // Lock the parent even on the first save, when no draft exists yet.
             $client = Client::lockForUpdate()->findOrFail($clientId);
             abort_unless($client->is_active && $client->status === 'active', 409, 'Client is inactive.');
@@ -86,6 +95,15 @@ final class ClientTimesheetDraftController extends Controller
             $logo = $remove ? null : ($replacement ?? $previous['_header_logo'] ?? null);
             if ($logo !== null) {
                 $settings['_header_logo'] = $logo;
+            }
+            // Hiding an image or switching to text must not discard it.
+            $mark = $removeMark ? null : ($newMark ?? $previous['_watermark_image'] ?? null);
+            if ($mark !== null) {
+                $settings['_watermark_image'] = $mark;
+            } elseif ($settings['watermark']['type'] === 'image') {
+                throw \Illuminate\Validation\ValidationException::withMessages([
+                    'watermark_upload' => 'Select a watermark image or choose Text or None.',
+                ]);
             }
             $revision = $input['revision'] + 1;
             $values = [
@@ -102,6 +120,7 @@ final class ClientTimesheetDraftController extends Controller
             }
             AuditService::log('TIMESHEET_DRAFT_SAVED', self::TABLE, $clientId,
                 ['revision' => $input['revision']], ['revision' => $revision,
+                    'watermark_action' => $removeMark ? 'remove' : ($newMark ? 'upload' : 'keep'),
                     'logo_action' => $remove ? 'remove' : ($replacement ? 'upload' : 'keep')], $actor->id);
 
             return $this->responseFor($client, $query->first());

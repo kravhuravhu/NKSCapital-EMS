@@ -17,7 +17,7 @@
 .td22 .row22{margin-top:8px;gap:5px}
 .td22 .row22 span{flex:1}
 .td22 .desk{background:#e6ecf3;color:#273c58;position:sticky;top:12px;max-height:88vh;overflow:auto}
-.td22 .paper{position:relative;box-sizing:border-box;display:flex;flex-direction:column;background:white;margin:auto;width:100%;max-width:680px;min-width:490px;padding:5%;box-shadow:0 4px 18px #1c34441c;font-size:12px;overflow-wrap:anywhere}
+.td22 .paper{position:relative;box-sizing:border-box;display:flex;flex-direction:column;background:white;margin:auto;width:100%;max-width:680px;min-width:570px;padding:5%;box-shadow:0 4px 18px #1c34441c;font-size:12px;overflow-wrap:anywhere}
 .td22 .paper.landscape{max-width:950px;aspect-ratio:297/210}
 .td22 .paper.portrait{aspect-ratio:210/297}
 .td22 .brand22{font-size:19px;font-weight:750;color:var(--ink)}
@@ -26,7 +26,11 @@
 .td22 .paper :is(td,th){padding:7px 3px;text-align:left;border-bottom:1px solid #d7e1ec;white-space:normal;overflow-wrap:anywhere}
 .td22 .paper th{background:#203f64;color:white}
 .td22 .paper .foot22{margin-top:auto;border-top:1px solid #d7e1ec;padding-top:10px;white-space:pre-line}
-.td22 .mark22{position:absolute;font-size:clamp(15px,3vw,40px);text-align:center;font-weight:bold;pointer-events:none}
+.td22 .paper th{overflow-wrap:normal;font-size:10px}
+.td22 .paper th[data-field="description"]{white-space:nowrap}
+.td22 .paper td[data-field="description"]{word-break:normal;overflow-wrap:break-word;hyphens:auto}
+.td22 .paper{isolation:isolate}
+.td22 .mark22{position:absolute;z-index:-1;max-height:100%;overflow:hidden;font-size:clamp(15px,3vw,40px);text-align:center;font-weight:bold;pointer-events:none}
 .td22 [x-cloak]{display:none!important}
 .td22 .problem{background:#ffefeb;color:#912c18;border-radius:8px;padding:12px}
 @media(max-width:950px){.td22 .grid22{grid-template-columns:1fr}.td22 .desk{position:static;max-height:none}}
@@ -62,10 +66,11 @@
         @endphp
         @php
             $logoData = $draft['logo_data'] ?? '';
-            unset($draft['logo_data']);
+            $watermarkData = $draft['watermark_data'] ?? '';
+            unset($draft['logo_data'], $draft['watermark_data']);
         @endphp
         @include('admin.timesheet-designer-script')
-        <div class="grid22" data-logo="{{ $logoData }}" x-cloak x-data="timesheetDesigner(@js($draft), @js(route('portal.admin.designer.save', $clientId, false)), @js($labels))"
+        <div class="grid22" data-logo="{{ $logoData }}" data-watermark="{{ $watermarkData }}" x-cloak x-data="timesheetDesigner(@js($draft), @js(route('portal.admin.designer.save', $clientId, false)), @js($labels))"
             x-on:livewire:navigate.document="if ((dirty || busy) && !confirm('Leave the designer and discard unsaved changes?')) $event.preventDefault()"
             x-on:beforeunload.window="if (dirty || busy) { $event.preventDefault(); $event.returnValue = true }">
             <form class="box" x-on:submit.prevent="save($refs.secret)" method="post">
@@ -74,7 +79,7 @@
                     <small x-text="dirty ? 'Unsaved changes' : revision ? 'Draft · revision ' + revision : 'New draft'"></small>
                 </div>
                 <fieldset x-bind:disabled="busy">
-                    <label>Template name<input required maxlength="120" x-model="settings.name"></label>
+                    <label>Template name<input required maxlength="120" x-model="settings.name" x-on:invalid="notify('warning', 'Template name required')"></label>
                     <label>Page orientation
                         <select x-model="settings.orientation"><option value="portrait">Portrait</option><option value="landscape">Landscape</option></select>
                     </label>
@@ -82,7 +87,7 @@
                         <summary>Client logo</summary>
                         <small>PNG or JPEG · 1 MiB max · up to 2048 × 2048 px</small>
                         <label><span x-text="logo ? 'Replace logo' : 'Upload logo'"></span>
-                            <input type="file" accept="image/png,image/jpeg" x-bind:disabled="reading" x-on:change="chooseLogo($event.target)">
+                            <input type="file" accept="image/png,image/jpeg" x-bind:disabled="reading" x-on:change="chooseImage($event.target, 'logo')">
                         </label>
                         <p x-show="reading" role="status">Reading image…</p>
                         <p class="problem" x-show="logoError" role="alert" x-text="logoError"></p>
@@ -105,10 +110,39 @@
                         <details @if ($part === 'header') open @endif>
                             <summary>{{ $caption }}</summary>
                             @if ($part !== 'footer')
-                                <label>Display<select x-model="settings.{{ $part }}.type"><option value="none">None</option><option value="text">Text</option></select></label>
+                                <label>Display<select x-model="settings.{{ $part }}.type">
+                                    <option value="none">None</option><option value="text">Text</option>
+                                    @if ($part === 'watermark')
+                                        <option value="image">Image</option>
+                                    @endif
+                                </select></label>
+                                @if ($part === 'header')
+                                    <label x-show="logo && settings.header.type === 'text'">Header layout
+                                        <select x-model="settings.header.layout">
+                                            <option value="stacked">Stacked</option>
+                                            <option value="inline">Side by side</option>
+                                        </select>
+                                        <small x-show="inlineHeader">Logo alignment controls the order. Widths shrink to fit the row.</small>
+                                    </label>
+                                @else
+                                    <div x-show="settings.watermark.type === 'image'">
+                                        <label><span x-text="watermark ? 'Replace watermark' : 'Upload watermark'"></span>
+                                            <input type="file" accept="image/png,image/jpeg" :disabled="reading"
+                                                @change="chooseImage($event.target, 'watermark')">
+                                        </label>
+                                        <small>PNG or JPEG · 1 MiB max · up to 2048 × 2048 px</small>
+                                        <p role="alert" class="problem" x-show="markError" x-text="markError"></p>
+                                    </div>
+                                    <div class="row22">
+                                        <button type="button" class="mini" x-show="watermark" :disabled="reading"
+                                            @click="watermark = ''; markError = ''; if (settings.watermark.type === 'image') settings.watermark.type = 'none'">Remove watermark image</button>
+                                        <button type="button" class="mini" x-show="watermark !== savedWatermark" :disabled="reading"
+                                            @click="watermark = savedWatermark; settings.watermark.type = originalType; markError = ''">Undo image change</button>
+                                    </div>
+                                @endif
                             @endif
-                            <div @if ($part !== 'footer') x-show="settings.{{ $part }}.type === 'text'" @endif>
-                                <label>{{ $caption }} text<textarea rows="2" maxlength="{{ $part === 'footer' ? 500 : 255 }}" x-model="settings.{{ $part }}.text"></textarea></label>
+                            <div @if ($part !== 'footer') x-show="settings.{{ $part }}.type !== 'none'" @endif>
+                                <label @if ($part === 'watermark') x-show="settings.watermark.type === 'text'" @endif>{{ $caption }} text<textarea rows="2" maxlength="{{ $part === 'footer' ? 500 : 255 }}" x-model="settings.{{ $part }}.text"></textarea></label>
                                 @if ($part !== 'watermark')
                                     <label>Alignment<select x-model="settings.{{ $part }}.align">
                                         <option value="left">Left</option><option value="center">Center</option><option value="right">Right</option>
@@ -141,7 +175,7 @@
                             <button class="mini" type="button" @click="settings.columns.push(key)" x-text="'+ ' + labels[key]"></button>
                         </template></div>
                     </details>
-                    <label>Confirm your password<input type="password" autocomplete="current-password" x-ref="secret" required></label>
+                    <label>Confirm your password<input type="password" autocomplete="current-password" x-ref="secret" required x-on:invalid="notify('warning', 'Password required', 'Confirm your password to save this draft.')"></label>
                     <div class="bar">
                         <button type="submit" :disabled="reading || busy" class="nks-btn nks-btn--primary" x-text="busy ? 'Saving…' : 'Save draft'"></button>
                         <button type="button" class="mini" @click="location.reload()">Reload</button>
@@ -154,23 +188,29 @@
                 <div class="bar"><strong>Live preview</strong><small>Sample data · A4 · Draft only</small></div>
                 <div class="paper" :class="settings.orientation">
                     <div class="mark22" x-show="settings.watermark.type === 'text'" :style="markStyle" x-text="settings.watermark.text"></div>
-                    <div x-show="logo" :style="{textAlign: settings.header.logo_align}">
+                    <template x-if="settings.watermark.type === 'image' && watermark">
+                        <img class="mark22" alt="Watermark preview" :src="watermark" :style="markStyle"
+                             style="display:block;height:auto;object-fit:contain">
+                    </template>
+                    <div :style="rowStyle">
+                    <div x-show="logo" :style="logoStyle">
                         <template x-if="logo">
-                            <img alt="Client logo" :src="logo" :style="{width: settings.header.logo_width_percent + '%'}"
+                            <img alt="Client logo" :src="logo" :style="{width: inlineHeader ? '100%' : settings.header.logo_width_percent + '%'}"
                                  style="display:inline-block;height:auto;max-width:100%;vertical-align:middle;margin-bottom:10px">
                         </template>
                     </div>
-                    <div class="brand22" x-show="settings.header.type === 'text'" :style="{textAlign: settings.header.align}">
-                        <span style="display:inline-block" :style="{width: settings.header.width_percent + '%'}" x-text="settings.header.text"></span>
+                    <div class="brand22" x-show="settings.header.type === 'text'" :style="textStyle">
+                        <span style="display:inline-block" :style="{width: inlineHeader ? '100%' : settings.header.width_percent + '%'}" x-text="settings.header.text"></span>
+                    </div>
                     </div>
                     <h2 x-text="settings.name"></h2>
                     <div>QA-Employee · December 2026</div>
                     <table>
-                        <thead><tr><template x-for="key in settings.columns" :key="key"><th x-text="labels[key]"></th></template></tr></thead>
+                        <thead><tr><template x-for="key in settings.columns" :key="key"><th :data-field="key" :style="{width: columnWidth(key)}" x-text="labels[key]"></th></template></tr></thead>
                         <tbody>
                             @foreach ($samples as $sample)
                                 <tr x-data="{ cells: @js(array_combine(array_keys($labels), $sample)) }">
-                                    <template x-for="key in settings.columns" :key="key"><td x-text="cells[key]"></td></template>
+                                    <template x-for="key in settings.columns" :key="key"><td :data-field="key" x-text="cells[key]"></td></template>
                                 </tr>
                             @endforeach
                         </tbody>

@@ -10,23 +10,26 @@ final class TimesheetLogo
     public const MAX_SIDE = 2048;
 
     // Store only re-encoded pixels, never the original file or an external path.
-    public static function normalize(string $encoded): string
+    public static function normalize(string $encoded, string $field = 'logo_upload'): string
     {
+        $reject = static function (string $message) use ($field): never {
+            throw ValidationException::withMessages([$field => $message]);
+        };
         $raw = base64_decode($encoded, true);
         if (! $raw || strlen($raw) > self::MAX_BYTES) {
-            self::reject('Choose a PNG or JPEG up to 1 MiB.');
+            $reject('Choose a PNG or JPEG up to 1 MiB.');
         }
         $info = @getimagesizefromstring($raw);
         if (! $info || ! in_array($info[2], [IMAGETYPE_PNG, IMAGETYPE_JPEG], true)
             || min($info[0], $info[1]) < 1 || max($info[0], $info[1]) > self::MAX_SIDE) {
-            self::reject('Use a PNG or JPEG no larger than 2048 × 2048 pixels.');
+            $reject('Use a PNG or JPEG no larger than 2048 × 2048 pixels.');
         }
         if (! function_exists('imagecreatefromstring') || ! function_exists('imagepng') || ! function_exists('imagejpeg')) {
-            self::reject('Logo processing requires PHP GD with PNG and JPEG support.');
+            $reject('Image processing requires PHP GD with PNG and JPEG support.');
         }
         $image = @imagecreatefromstring($raw);
         if (! $image) {
-            self::reject('The logo cannot be decoded. Export a new PNG or JPEG.');
+            $reject('The image cannot be decoded. Export a new PNG or JPEG.');
         }
 
         $scale = min(1, 1024 / max($info[0], $info[1]));
@@ -47,14 +50,9 @@ final class TimesheetLogo
             ob_end_clean();
         }
         if (! $ok || ! $bytes || strlen($bytes) > self::MAX_BYTES) {
-            self::reject('The processed logo is too large. Try a smaller image.');
+            $reject('The processed image is too large. Try a smaller image.');
         }
 
         return 'data:'.$info['mime'].';base64,'.base64_encode($bytes);
-    }
-
-    private static function reject(string $message): never
-    {
-        throw ValidationException::withMessages(['logo_upload' => $message]);
     }
 }

@@ -1,0 +1,46 @@
+<?php
+
+require __DIR__.'/timesheet-logo.php';
+
+$payload['revision'] = 6;
+$payload['settings']['header']['layout'] = 'inline';
+$payload['settings']['header']['type'] = 'text';
+$payload['settings']['header']['text'] = 'QA-Alpha';
+$payload['settings']['watermark']['type'] = 'image';
+$payload['settings']['watermark']['opacity_percent'] = 17;
+$payload['settings']['watermark']['x_percent'] = 23;
+$payload['settings']['watermark']['y_percent'] = 61;
+$both = ['logo_upload' => $png, 'watermark_upload' => $jpeg];
+$call('save', 'admin', 1, $payload, 422);
+$call('save', 'admin', 1, $payload + ['watermark_upload' => base64_encode('<svg/>')], 422);
+$call('save', 'admin', 1, $payload + ['watermark_data' => 'QA-direct'], 422);
+$call('save', 'admin', 1, $payload + $both + ['remove_watermark' => true], 422);
+$call('save', 'manager', 1, $payload + $both, 403);
+$bad = $payload;
+$bad['settings']['header']['layout'] = 'unsupported';
+$call('save', 'admin', 1, $bad + $both, 422);
+$check($call('show', 'admin', 1)['revision'] === 6, 'Invalid uploads, conflicting fields and unauthorized requests rejected');
+$combined = $call('save', 'super_admin', 1, $payload + $both);
+$reopened = $call('show', 'admin', 1);
+$check($reopened === $combined && $combined['revision'] === 7, 'Combined header and watermark survive reopen');
+$check($reopened['settings'] === $payload['settings'], 'Inline layout, original text, opacity and position retained');
+$check(str_starts_with($combined['logo_data'], 'data:image/png;') && str_starts_with($combined['watermark_data'], 'data:image/jpeg;'), 'Independent logo and watermark formats');
+$check($call('show', 'admin', 2)['watermark_data'] === null, 'Watermark isolated to client');
+$call('save', 'admin', 1, $payload + ['watermark_upload' => $png], 409);
+$payload['revision'] = 7;
+$payload['settings']['watermark']['type'] = 'text';
+$text = $call('save', 'admin', 1, $payload);
+$check($text['watermark_data'] === $combined['watermark_data'], 'Switching to text preserves the hidden image');
+$payload['revision'] = 8;
+$payload['settings']['watermark']['type'] = 'image';
+$newImage = $call('save', 'admin', 1, $payload + ['watermark_upload' => $png]);
+$check($newImage['watermark_data'] !== $combined['watermark_data'] && $newImage['logo_data'] === $combined['logo_data'], 'Replacing the watermark leaves logo unchanged');
+$payload['revision'] = 9;
+$call('save', 'admin', 1, $payload + ['remove_watermark' => true], 422);
+$payload['settings']['watermark']['type'] = 'none';
+$clear = $call('save', 'admin', 1, $payload + ['remove_watermark' => true]);
+$check($clear['watermark_data'] === null && $clear['logo_data'] === $combined['logo_data'], 'Remove only the watermark');
+$masked = $mask->testMask(['watermark_upload' => $jpeg, 'watermark_data' => $combined['watermark_data']]);
+$check(array_unique(array_values($masked)) === ['***MASKED***'], 'Watermark redacted in audit middleware');
+$markup = $render($combined);
+$check(str_contains($markup, 'data-watermark="data:image/jpeg;') && str_contains($markup, 'Side by side'), 'Designer receives watermark and layout controls');
