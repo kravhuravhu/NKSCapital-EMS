@@ -210,15 +210,17 @@ class PRTimesheetController extends Controller
 
         $overtimeAuth = app(TimesheetPolicyService::class)->approvedAuthorization($timesheet->user, $timesheet->month_year);
 
-        $pdf = Pdf::loadView('pdf.pr-timesheet', [
-            'timesheet' => $timesheet,
-            'user' => $timesheet->user,
-            'details' => $details,
-            'overtime_authorization' => $overtimeAuth,
-            'generated_at' => now()->format('d M Y H:i'),
-        ]);
-
-        $output = $pdf->output();
+        $selection = \App\Services\TimesheetTemplateSelection::resolve($timesheet->user, $details, null);
+        $output = \App\Services\TimesheetPublication::render($selection, $timesheet, $timesheet->user, $details);
+        if ($output === null) {
+            $output = Pdf::loadView('pdf.pr-timesheet', [
+                'timesheet' => $timesheet,
+                'user' => $timesheet->user,
+                'details' => $details,
+                'overtime_authorization' => $overtimeAuth,
+                'generated_at' => now()->format('d M Y H:i'),
+            ])->output();
+        }
         $writtenPdf = 'pr-timesheets/final/' . Str::uuid() . '.pdf';
         if (! Storage::disk('local')->put($writtenPdf, $output)) {
             throw new \RuntimeException('Unable to store the approved timesheet PDF.');

@@ -172,6 +172,36 @@ function timesheetDesigner(draft, saveUrl, labels) {
         },
         settings: draft.settings,
         revision: draft.revision,
+        saveUrl,
+        published: draft.published ?? null,
+        async publishLayout(field) {
+            if (!field.value) return this.notify('warning', 'Password required', 'Enter your password to publish.')
+            if (this.busy || this.dirty || !this.revision || this.reading) return
+            if (!confirm('Publish revision ' + this.revision + ' for future PDFs for this client?')) return
+            this.busy = true
+            try {
+                const body = JSON.stringify({revision: this.revision, password: field.value})
+                field.value = ''
+                const response = await fetch(saveUrl + '/publish', {
+                    method: 'POST', mode: 'same-origin', credentials: 'same-origin', redirect: 'error',
+                    headers: {'Content-Type': 'application/json', Accept: 'application/json',
+                        'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]').content}, body
+                })
+                const result = await response.json()
+                if (!response.ok || result.revision !== this.revision) {
+                    this.notify('error', 'Publication failed', response.status === 422 ? result.message :
+                        response.status === 409 ? 'Reload the latest revision.' : 'Check your session and publication storage.')
+                    return
+                }
+                this.published = result.revision
+                this.notice = 'Published revision ' + result.revision
+                this.notify('success', 'Layout published', this.notice)
+            } catch {
+                this.notify('error', 'Publication unconfirmed', 'Reload to check the published revision.')
+            } finally {
+                this.busy = false
+            }
+        },
         labels,
         saved: JSON.stringify(draft.settings),
         busy: false,

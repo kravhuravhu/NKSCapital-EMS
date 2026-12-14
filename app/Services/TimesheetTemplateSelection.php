@@ -56,6 +56,7 @@ final class TimesheetTemplateSelection
             $groups[$ps ? $profile : 0][] = $manual ? 'Other' : 'Leave';
         }
         $clients = Client::with('template')->whereKey(array_filter(array_keys($groups)))->get()->keyBy('id');
+        $published = TimesheetPublication::revisions($clients->keys()->all());
         $selections = [];
         $error = null;
         foreach ($groups as $id => $names) {
@@ -66,12 +67,15 @@ final class TimesheetTemplateSelection
             if ($id && !$active) {
                 $error = 'A project client is missing or inactive. Contact your administrator.';
             }
+            $revision = $active ? ($published[$id] ?? null) : null;
             $selections[$id] = [
                 'client_id' => $id ?: null,
                 'name' => $id ? ($client?->company_name ?? 'Unavailable client') : 'NKS internal',
                 'projects' => $names,
-                'template_id' => $uploaded ? $template->id : null,
-                'label' => $id && !$active ? 'Unavailable' : ($uploaded ? 'Client upload on file' : 'Standard layout'),
+                'published_revision' => $revision,
+                'template_id' => !$revision && $uploaded ? $template->id : null,
+                'label' => $revision ? "Published layout · revision $revision"
+                    : ($id && !$active ? 'Unavailable' : ($uploaded ? 'Client upload on file' : 'Standard layout')),
             ];
         }
         if ($unknown) {
