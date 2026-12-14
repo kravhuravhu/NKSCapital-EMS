@@ -613,7 +613,9 @@
                             {{ \Carbon\Carbon::parse($date)->format('d M') }} · {{ $decision['project']['name'] ?? 'All projects including Other' }}
                             · {{ ucfirst($decision['status']) }} · {{ self::formatHours((float) $hours) }}
                             @if ($decision['status'] === 'approved')
-                                @php($usedHours = $this->usedExtraHours($date, $decision['project_id'] ?? null))
+                                @php
+                                    $usedHours = $this->usedExtraHours($date, $decision['project_id'] ?? null);
+                                @endphp
                                 · Used {{ self::formatHours($usedHours) }} · Remaining {{ self::formatHours(max(0, $hours - $usedHours)) }}
                             @endif
                         </p>
