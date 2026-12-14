@@ -38,3 +38,9 @@ $check(!str_contains($html, '<script>alert(1)') && str_contains($html, 'timeshee
     && str_contains($html, '/portal/admin/timesheet-designer/1'), 'Escaped draft and client-specific save URL');
 $check(str_contains($html, 'Live preview') && str_contains($html, 'Save draft'), 'Editor and sample preview');
 $check(!str_contains($html, $password), 'No password included in rendered editor');
+
+$check(str_contains($html, 'function timesheetDesigner(')
+    && strpos($html, 'function timesheetDesigner(') < strpos($html, 'x-data="timesheetDesigner('),
+    'Designer is defined before Alpine initializes');
+$check(!str_contains($html, 'http://') && str_contains($html, 'value="/portal/admin/timesheet-designer/1"')
+    && str_contains($html, "mode: 'same-origin'"), 'Designer stays on the current secure origin');

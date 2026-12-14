@@ -33,12 +33,12 @@
 </style>
 <section class="td22">
     <div class="bar">
-        <a href="{{ route('portal.admin.client-templates') }}">← Client Templates</a>
+        <a href="{{ route('portal.admin.client-templates', [], false) }}">← Client Templates</a>
         <label>Active client
             <select onchange="if(this.value) { const url = this.value; this.selectedIndex = Array.from(this.options).findIndex(o => o.defaultSelected); location.assign(url) }">
                 <option value="" disabled @selected(!$clientId)>Select a client</option>
                 @foreach ($clients as $id => $company)
-                    <option value="{{ route('portal.admin.designer', $id) }}" @selected($clientId === $id)>{{ $company }} · #{{ $id }}</option>
+                    <option value="{{ route('portal.admin.designer', $id, false) }}" @selected($clientId === $id)>{{ $company }} · #{{ $id }}</option>
                 @endforeach
             </select>
         </label>
@@ -60,8 +60,8 @@
                 ['Totals','','','','','16.00','2.00','3.00','21.00'],
             ];
         @endphp
-        <script src="{{ asset('js/timesheet-designer.js') }}"></script>
-        <div class="grid22" x-cloak x-data="timesheetDesigner(@js($draft), @js(route('portal.admin.designer.save', $clientId)), @js($labels))"
+        @include('admin.timesheet-designer-script')
+        <div class="grid22" x-cloak x-data="timesheetDesigner(@js($draft), @js(route('portal.admin.designer.save', $clientId, false)), @js($labels))"
             x-on:livewire:navigate.document="if ((dirty || busy) && !confirm('Leave the designer and discard unsaved changes?')) $event.preventDefault()"
             x-on:beforeunload.window="if (dirty || busy) { $event.preventDefault(); $event.returnValue = true }">
             <form class="box" x-on:submit.prevent="save($refs.secret)" method="post">
