@@ -289,6 +289,11 @@ class PSTimesheetController extends Controller
             ], 422);
         }
 
+        $selection = \App\Services\TimesheetTemplateSelection::external($user, $timesheet, false);
+        if ($selection['error']) {
+            return response()->json(['status' => 'error', 'message' => $selection['error']], 422);
+        }
+
         $client = $user->client;
 
         // Generate PDF
@@ -316,7 +321,7 @@ class PSTimesheetController extends Controller
             action: 'PS_TEMPLATE_GENERATED',
             tableName: 'ps_timesheets',
             recordId: $timesheet->id,
-            newValues: ['pdf_hash' => $pdfHash, 'template_generated_at' => now()->toIso8601String()]
+            newValues: ['selection' => array_intersect_key($selection['groups'][$client->id], array_flip(['client_id', 'template_id'])), 'pdf_hash' => $pdfHash, 'template_generated_at' => now()->toIso8601String()]
         );
 
         return response()->json([
@@ -406,6 +411,11 @@ class PSTimesheetController extends Controller
             ], 422);
         }
 
+        $selection = \App\Services\TimesheetTemplateSelection::external($user, $timesheet, true);
+        if ($selection['error']) {
+            return response()->json(['status' => 'error', 'message' => $selection['error']], 422);
+        }
+
         $file = $request->file('signed_file');
         $filename = 'ps-timesheet-signed-' . $timesheet->id . '-' . time() . '.pdf';
         $path = $file->storeAs('ps-timesheets/signed', $filename, 'public');
@@ -470,6 +480,11 @@ class PSTimesheetController extends Controller
             ], 422);
         }
 
+        $selection = \App\Services\TimesheetTemplateSelection::external($user, $timesheet, true);
+        if ($selection['error']) {
+            return response()->json(['status' => 'error', 'message' => $selection['error']], 422);
+        }
+
         $month = $timesheet->month_year->format('F Y');
         $signedPath = Storage::disk('public')->path((string) $timesheet->signed_pdf_path);
 
@@ -488,7 +503,7 @@ class PSTimesheetController extends Controller
                 ->map(fn ($e) => strtolower(trim($e)))
                 ->unique();
 
-            if ($allowedEmails->isNotEmpty() && !$allowedEmails->contains(strtolower(trim($request->client_manager_email)))) {
+            if (!$allowedEmails->contains(strtolower(trim($request->client_manager_email)))) {
                 return response()->json([
                     'status' => 'error',
                     'message' => 'Select a registered client manager email for your assigned client.',

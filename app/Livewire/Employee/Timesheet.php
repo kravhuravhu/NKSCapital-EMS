@@ -27,6 +27,7 @@ class Timesheet extends Component
 
     public ?array $timesheet = null;
     public array $entries = [];
+    #[\Livewire\Attributes\Locked]
     public array $projects = [];
     public array $leaveBalances = [];
     public array $leaveDays = [];
@@ -1456,7 +1457,12 @@ class Timesheet extends Component
 
     public function render()
     {
-        return view('livewire.employee.timesheet')
+        $selection = $this->loading || !$this->isEditable ? null
+            : \App\Services\TimesheetTemplateSelection::resolve(
+                auth()->user(), $this->entries, array_map('intval', array_column($this->projects, 'id'))
+            );
+
+        return view('livewire.employee.timesheet', ['selection' => $selection])
             ->layout('layouts.portal', ['title' => 'Timesheets', 'breadcrumb' => 'Timesheets']);
     }
 }
