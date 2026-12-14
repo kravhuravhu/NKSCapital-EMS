@@ -1,0 +1,59 @@
+<?php
+
+namespace App\Http\Controllers;
+
+use App\Models\Client;
+use App\Services\ClientTimesheetLayout;
+use App\Support\Api;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Schema;
+
+final class TimesheetDesignerController extends Controller
+{
+    private const UNAVAILABLE = 'Draft storage is unavailable. Check the Patch 021 migration before editing.';
+
+    public function show(?int $clientId = null)
+    {
+        $clients = Client::where('is_active', true)->where('status', 'active')
+            ->orderBy('company_name')->pluck('company_name', 'id');
+        $draft = $error = null;
+        if (! Schema::hasTable('client_timesheet_drafts')) {
+            $error = self::UNAVAILABLE;
+        } elseif ($clientId !== null) {
+            abort_unless($clients->has($clientId), 404);
+            $result = Api::get("/client/{$clientId}/timesheet-draft");
+            if (! $result['ok']) {
+                $error = 'Could not load this draft. Refresh the page or sign in again.';
+            } elseif (($result['data']['schema_version'] ?? null) !== ClientTimesheetLayout::VERSION
+                || (int) ($result['data']['client_id'] ?? 0) !== $clientId) {
+                $error = 'This draft cannot be edited with this designer version.';
+            } else {
+                $draft = $result['data'];
+            }
+        }
+
+        return response()->view('admin.timesheet-designer', compact('clients', 'clientId', 'draft', 'error'))
+            ->header('Cache-Control', 'private, no-store');
+    }
+
+    public function save(Request $request, int $clientId)
+    {
+        if (! Schema::hasTable('client_timesheet_drafts')) {
+            return response()->json(['message' => self::UNAVAILABLE], 503);
+        }
+        $result = Api::put("/client/{$clientId}/timesheet-draft",
+            $request->only('password', 'revision', 'schema_version', 'settings'));
+        if (! $result['ok']) {
+            $message = match ($result['status']) {
+                409 => 'The draft changed or this client is inactive. Your edits remain here. Reload to discard them and check the latest version.',
+                422 => collect($result['errors'])->flatten()->first() ?: 'Check your password and layout settings.',
+                429 => 'Too many attempts. Please wait one minute before saving again.',
+                default => 'Save could not be confirmed. Check your session and reload before retrying.',
+            };
+
+            return response()->json(['message' => $message], $result['status'] >= 400 ? $result['status'] : 502);
+        }
+
+        return response()->json(['revision' => $result['data']['revision']]);
+    }
+}
