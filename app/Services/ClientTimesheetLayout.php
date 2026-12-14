@@ -28,8 +28,7 @@ final class ClientTimesheetLayout
         ];
     }
 
-    // Full replacement. Only plain data is accepted. Asset references require
-    // the client-scoped upload workflow and are intentionally unavailable in v1.
+    // The server keeps image bytes separate from editable layout fields.
     public static function validate(array $input): array
     {
         $alignment = ['required', 'in:left,center,right'];
@@ -40,11 +39,13 @@ final class ClientTimesheetLayout
             'settings' => ['required', 'array:name,orientation,header,watermark,footer,columns'],
             'settings.name' => ['required', 'string', 'max:120'],
             'settings.orientation' => ['required', 'in:portrait,landscape'],
-            'settings.header' => ['required', 'array:type,text,align,width_percent'],
+            'settings.header' => ['required', 'array:type,text,align,width_percent,logo_align,logo_width_percent'],
             'settings.header.type' => ['required', 'in:none,text'],
             'settings.header.text' => ['present', 'required_if:settings.header.type,text', ...$text],
             'settings.header.align' => $alignment,
             'settings.header.width_percent' => $width,
+            'settings.header.logo_align' => ['sometimes', ...$alignment],
+            'settings.header.logo_width_percent' => ['sometimes', 'required', 'integer', 'between:5,100'],
             'settings.watermark' => ['required', 'array:type,text,x_percent,y_percent,width_percent,opacity_percent'],
             'settings.watermark.type' => ['required', 'in:none,text'],
             'settings.watermark.text' => ['present', 'required_if:settings.watermark.type,text', ...$text],
