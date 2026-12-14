@@ -174,13 +174,18 @@ function timesheetDesigner(draft, saveUrl, labels) {
         revision: draft.revision,
         saveUrl,
         published: draft.published ?? null,
-        async publishLayout(field) {
+        historyRows: draft.history ?? [],
+        async publishLayout(field, source = null) {
             if (!field.value) return this.notify('warning', 'Password required', 'Enter your password to publish.')
             if (this.busy || this.dirty || !this.revision || this.reading) return
-            if (!confirm('Publish revision ' + this.revision + ' for future PDFs for this client?')) return
+            const target = source ? source.revision : this.revision
+            const action = source ? 'Restore' : 'Publish'
+            if (!confirm(action + ' revision ' + target + ' for ' + draft.samples.client +
+                '? Only future PDFs will change. The saved draft and existing PDFs will stay unchanged.')) return
             this.busy = true
             try {
-                const body = JSON.stringify({revision: this.revision, password: field.value})
+                const body = JSON.stringify({revision: this.revision, password: field.value,
+                    expected: this.historyRows[0]?.id ?? 0, restore: source?.id ?? null})
                 field.value = ''
                 const response = await fetch(saveUrl + '/publish', {
                     method: 'POST', mode: 'same-origin', credentials: 'same-origin', redirect: 'error',
@@ -188,14 +193,15 @@ function timesheetDesigner(draft, saveUrl, labels) {
                         'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]').content}, body
                 })
                 const result = await response.json()
-                if (!response.ok || result.revision !== this.revision) {
+                if (!response.ok || Number(result.revision) !== Number(target)) {
                     this.notify('error', 'Publication failed', response.status === 422 ? result.message :
                         response.status === 409 ? 'Reload the latest revision.' : 'Check your session and publication storage.')
                     return
                 }
+                this.historyRows = result.history
                 this.published = result.revision
                 this.notice = 'Published revision ' + result.revision
-                this.notify('success', 'Layout published', this.notice)
+                this.notify('success', source ? 'Layout restored' : 'Layout published', this.notice)
             } catch {
                 this.notify('error', 'Publication unconfirmed', 'Reload to check the published revision.')
             } finally {

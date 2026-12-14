@@ -212,6 +212,7 @@ class PRTimesheetController extends Controller
 
         $selection = \App\Services\TimesheetTemplateSelection::resolve($timesheet->user, $details, null);
         $output = \App\Services\TimesheetPublication::render($selection, $timesheet, $timesheet->user, $details);
+        $layout = $output === null ? null : reset($selection['groups']);
         if ($output === null) {
             $output = Pdf::loadView('pdf.pr-timesheet', [
                 'timesheet' => $timesheet,
@@ -226,7 +227,13 @@ class PRTimesheetController extends Controller
             throw new \RuntimeException('Unable to store the approved timesheet PDF.');
         }
 
-        return [$writtenPdf, hash('sha256', $output)];
+        $digest = hash('sha256', $output);
+        AuditService::log('PR_FINAL_PDF_STORED', 'pr_timesheets', $timesheet->id, null, [
+            'pdf_hash'=>$digest, 'client_id'=>$layout['client_id'] ?? null,
+            'published_revision'=>$layout['published_revision'] ?? null,
+        ]);
+
+        return [$writtenPdf, $digest];
     }
 
     /** Run approval side effects with the row locked, and discard a new file on rollback. */
@@ -1277,6 +1284,11 @@ class PRTimesheetController extends Controller
 
         $disk = Storage::disk($timesheet->hasSignedFinalPdf() ? 'local' : 'public');
         abort_unless($disk->exists($timesheet->pdf_path), 404);
+
+        if ($timesheet->hasSignedFinalPdf() && $timesheet->pdf_hash) {
+            abort_unless(hash_equals($timesheet->pdf_hash, hash_file('sha256', $disk->path($timesheet->pdf_path))),
+                409, 'The approved PDF failed its integrity check. Contact your administrator.');
+        }
 
         return $disk->response(
             $timesheet->pdf_path,
