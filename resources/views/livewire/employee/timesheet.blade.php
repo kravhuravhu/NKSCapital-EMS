@@ -151,7 +151,9 @@
                     @foreach ($selection['groups'] as $group)
                         <div>{{ $group['name'] }} · {{ implode(', ', $group['projects']) }} — {{ $group['label'] }}</div>
                     @endforeach
-                    @if (collect($selection['groups'])->contains('template_id', '!=', null))
+                    @if ($workflow === 'pr' && count($selection['groups']) > 1)
+                        <div>The combined internal PDF uses the standard layout to keep client branding separate.</div>
+                    @elseif (collect($selection['groups'])->contains('template_id', '!=', null))
                         <div>Uploaded files are references. Generated PDFs still use the standard layout.</div>
                     @endif
                     @if ($selection['error'])

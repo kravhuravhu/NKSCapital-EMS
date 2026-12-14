@@ -297,19 +297,25 @@ class PSTimesheetController extends Controller
         $client = $user->client;
 
         // Generate PDF
-        $pdf = Pdf::loadView('pdf.ps-timesheet-template', [
-            'timesheet' => $timesheet,
-            'user' => $user,
-            'client' => $client,
-            'details' => $timesheet->details,
-            'generated_at' => now()->format('d M Y H:i'),
-        ]);
+        $output = \App\Services\TimesheetPublication::render($selection, $timesheet, $user, $timesheet->details);
+        if ($output === null) {
+            $output = Pdf::loadView('pdf.ps-timesheet-template', [
+                'timesheet' => $timesheet,
+                'user' => $user,
+                'client' => $client,
+                'details' => $timesheet->details,
+                'generated_at' => now()->format('d M Y H:i'),
+            ])->output();
+        }
+
 
         // Store PDF
         $filename = 'ps-timesheet-' . $user->id . '-' . $timesheet->month_year->format('Y-m') . '.pdf';
         $path = 'ps-timesheets/' . $filename;
-        Storage::disk('public')->put($path, $pdf->output());
-        $pdfHash = hash('sha256', $pdf->output());
+        if (!Storage::disk('public')->put($path, $output)) {
+            throw new \RuntimeException('Unable to store the client timesheet PDF.');
+        }
+        $pdfHash = hash('sha256', $output);
 
         // Update timesheet
         $timesheet->status = 'template_generated';
@@ -321,7 +327,7 @@ class PSTimesheetController extends Controller
             action: 'PS_TEMPLATE_GENERATED',
             tableName: 'ps_timesheets',
             recordId: $timesheet->id,
-            newValues: ['selection' => array_intersect_key($selection['groups'][$client->id], array_flip(['client_id', 'template_id'])), 'pdf_hash' => $pdfHash, 'template_generated_at' => now()->toIso8601String()]
+            newValues: ['selection' => array_intersect_key($selection['groups'][$client->id], array_flip(['client_id', 'template_id', 'published_revision'])), 'pdf_hash' => $pdfHash, 'template_generated_at' => now()->toIso8601String()]
         );
 
         return response()->json([

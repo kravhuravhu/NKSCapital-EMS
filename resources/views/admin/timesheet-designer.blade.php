@@ -272,6 +272,14 @@
                         <button type="submit" :disabled="reading || busy" class="nks-btn nks-btn--primary" x-text="busy ? 'Saving…' : 'Save draft'"></button>
                         <button type="button" class="mini" @click="location.reload()">Reload</button>
                     </div>
+                    <div class="bar">
+                        <button class="mini" type="button" :disabled="!revision || dirty || reading || busy"
+                            @click="window.open(saveUrl + '/preview?revision=' + revision, '_blank', 'noopener')">Preview PDF</button>
+                        <button class="mini" type="button" :disabled="!revision || dirty || reading || busy || published == revision"
+                            @click="publishLayout($refs.secret)">Publish layout</button>
+                    </div>
+                    <small x-text="published ? 'Published revision ' + published : 'No published layout'"></small>
+                    <small>Save before previewing. Re-enter your password to publish for future PDFs. Existing files stay unchanged.</small>
                 </fieldset>
                 <p role="alert" class="problem" x-show="error" x-text="error"></p>
                 <p role="status" x-show="notice && !dirty" x-text="notice"></p>

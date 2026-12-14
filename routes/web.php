@@ -183,6 +183,10 @@ Route::middleware(['auth', 'api.token', '2fa.enrolled'])->prefix('portal')->name
             Route::get('/roles', Roles::class)->name('roles');
             Route::get('/clients', Clients::class)->name('clients');
             Route::get('/client-templates', ClientTemplates::class)->name('client-templates');
+            Route::get('/timesheet-designer/{clientId}/preview', [TimesheetDesignerController::class, 'preview'])
+                ->whereNumber('clientId')->middleware('throttle:20,1')->name('designer.preview');
+            Route::post('/timesheet-designer/{clientId}/publish', [TimesheetDesignerController::class, 'publish'])
+                ->whereNumber('clientId')->middleware('throttle:5,1')->name('designer.publish');
             Route::get('/timesheet-designer/{clientId?}', [TimesheetDesignerController::class, 'show'])
                 ->whereNumber('clientId')->name('designer');
             Route::post('/timesheet-designer/{clientId}', [TimesheetDesignerController::class, 'save'])

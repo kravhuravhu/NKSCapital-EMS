@@ -3,6 +3,10 @@
 namespace App\Http\Controllers;
 
 use App\Models\Client;
+use App\Services\TimesheetPublication;
+use App\Services\ClientTimesheetPdf;
+use App\Support\RoleCheck;
+use Illuminate\Support\Facades\Hash;
 use App\Services\ClientTimesheetLayout;
 use App\Support\Api;
 use Illuminate\Http\Request;
@@ -29,6 +33,7 @@ final class TimesheetDesignerController extends Controller
                 $error = 'This draft cannot be edited with this designer version.';
             } else {
                 $draft = $result['data'];
+                $draft['published'] = TimesheetPublication::revisions([$clientId])[$clientId] ?? null;
             }
         }
 
@@ -55,5 +60,26 @@ final class TimesheetDesignerController extends Controller
         }
 
         return response()->json(['revision' => $result['data']['revision']]);
+    }
+
+    public function preview(Request $request, int $clientId)
+    {
+        abort_unless(RoleCheck::has($request->user(), ['admin', 'super_admin']), 403);
+        $revision = (int) $request->validate(['revision' => 'required|integer|min:1'])['revision'];
+        $pdf = ClientTimesheetPdf::sample(TimesheetPublication::draft($clientId, $revision), $revision);
+
+        return response($pdf, 200, ['Content-Type' => 'application/pdf',
+            'Content-Disposition' => 'inline; filename="timesheet-preview.pdf"', 'Cache-Control' => 'private, no-store']);
+    }
+
+    public function publish(Request $request, int $clientId)
+    {
+        $user = $request->user();
+        abort_unless(RoleCheck::has($user, ['admin', 'super_admin']), 403);
+        $input = $request->validate(['revision' => 'required|integer|min:1', 'password' => 'required|string']);
+        abort_unless(Hash::check($input['password'], $user->password), 422, 'Incorrect password.');
+        TimesheetPublication::publish($clientId, (int) $input['revision'], $user->id);
+
+        return response()->json(['revision' => (int) $input['revision']]);
     }
 }
