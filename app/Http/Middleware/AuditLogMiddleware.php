@@ -17,7 +17,7 @@ class AuditLogMiddleware
      * Sensitive keys to mask in request/response payloads.
      */
     protected array $sensitiveKeys = [
-        'logo_upload', 'logo_data', 'password', 'password_confirmation', 'current_password',
+        'watermark_upload', 'watermark_data', 'logo_upload', 'logo_data', 'password', 'password_confirmation', 'current_password',
         'new_password', 'token', 'access_token', 'refresh_token',
         'api_key', 'secret', 'two_factor_secret', '2fa_code',
         'recovery_codes', 'otp', 'pin', 'credit_card', 'cvv', 'ssn',

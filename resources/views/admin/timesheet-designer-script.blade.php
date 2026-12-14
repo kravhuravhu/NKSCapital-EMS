@@ -1,23 +1,67 @@
 <script>
 function timesheetDesigner(draft, saveUrl, labels) {
     const header = draft.settings.header
+    header.layout ??= 'stacked'
     header.logo_align ??= header.align
     header.logo_width_percent ??= 25
     return {
+        watermark: '',
+        savedWatermark: '',
+        markError: '',
+        originalType: draft.settings.watermark.type,
         logo: '',
         savedLogo: '',
         reading: false,
         logoError: '',
         init() {
+            this.watermark = this.savedWatermark = this.$el.dataset.watermark || ''
             this.logo = this.savedLogo = this.$el.dataset.logo || ''
         },
-        async chooseLogo(input) {
+        notify(type, title, message = '') {
+            if (typeof window.nksToast === 'function') {
+                window.nksToast(type, title, message, type === 'success' ? 5200 : 8500)
+            }
+        },
+        get inlineHeader() {
+            return this.logo && this.settings.header.type === 'text' && this.settings.header.layout === 'inline'
+        },
+        get rowStyle() {
+            if (!this.inlineHeader) return {}
+            const h = this.settings.header
+            return {
+                display: 'flex', gap: '3%', alignItems: 'center',
+                flexDirection: h.logo_align === 'right' ? 'row-reverse' : 'row',
+                justifyContent: h.logo_align === 'center' ? 'center' : 'space-between'
+            }
+        },
+        get logoStyle() {
+            const h = this.settings.header
+            return this.inlineHeader
+                ? { width: h.logo_width_percent + '%', minWidth: '0', flexShrink: 1 }
+                : { textAlign: h.logo_align }
+        },
+        get textStyle() {
+            const h = this.settings.header
+            return this.inlineHeader
+                ? { width: h.width_percent + '%', minWidth: '0', textAlign: h.align, flexShrink: 1 }
+                : { textAlign: h.align }
+        },
+        columnWidth(key) {
+            const weight = k => ({description: 25, project: 15, weekend_holiday: 12, day: 6, wfh: 6, total: 7, date: 9}[k] || 10)
+            return 100 * weight(key) / this.settings.columns.reduce((sum, k) => sum + weight(k), 0) + '%'
+        },
+        async chooseImage(input, target) {
+            const key = target === 'logo' ? 'logoError' : 'markError'
+            const reject = message => {
+                this[key] = message
+                this.notify('error', 'Image could not be loaded', message)
+            }
             const file = input.files[0]
             input.value = ''
             if (!file || this.busy || this.reading) return
-            this.logoError = this.notice = ''
+            this[key] = this.notice = ''
             if (!['image/png', 'image/jpeg'].includes(file.type) || !file.size || file.size > 1048576) {
-                this.logoError = 'Select a PNG or JPEG up to 1 MiB.'
+                reject('Select a PNG or JPEG up to 1 MiB.')
                 return
             }
             this.reading = true
@@ -32,12 +76,12 @@ function timesheetDesigner(draft, saveUrl, labels) {
                 image.src = url
                 await image.decode()
                 if (Math.max(image.naturalWidth, image.naturalHeight) > 2048) {
-                    this.logoError = 'Choose a logo no larger than 2048 × 2048 pixels.'
+                    reject('Choose an image no larger than 2048 × 2048 pixels.')
                     return
                 }
-                this.logo = url
+                this[target] = url
             } catch {
-                this.logoError = 'Could not open this image. Select another PNG or JPEG.'
+                reject('Could not open this image. Select another PNG or JPEG.')
             } finally {
                 this.reading = false
             }
@@ -49,7 +93,7 @@ function timesheetDesigner(draft, saveUrl, labels) {
         busy: false,
         error: '',
         notice: '',
-        get dirty() { return this.logo !== this.savedLogo || this.saved !== JSON.stringify(this.settings) },
+        get dirty() { return this.watermark !== this.savedWatermark || this.logo !== this.savedLogo || this.saved !== JSON.stringify(this.settings) },
         get available() { return Object.keys(labels).filter(key => !this.settings.columns.includes(key)) },
         get markStyle() {
             const mark = this.settings.watermark
@@ -72,12 +116,21 @@ function timesheetDesigner(draft, saveUrl, labels) {
         },
         async save(field) {
             if (this.busy || this.reading) return
+            if (this.settings.watermark.type === 'image' && !this.watermark) {
+                this.error = 'Select a watermark image or choose Text or None.'
+                this.notify('warning', 'Watermark required', this.error)
+                return
+            }
             this.busy = true
             this.error = this.notice = ''
             const snapshot = JSON.stringify(this.settings)
             try {
                 const change = this.logo === this.savedLogo ? {}
                     : this.logo ? { logo_upload: this.logo.split(',')[1] } : { remove_logo: true }
+                if (this.watermark !== this.savedWatermark) {
+                    if (this.watermark) change.watermark_upload = this.watermark.split(',')[1]
+                    else change.remove_watermark = true
+                }
                 const body = JSON.stringify({
                     ...change,
                     settings: JSON.parse(snapshot), revision: this.revision,
@@ -91,18 +144,30 @@ function timesheetDesigner(draft, saveUrl, labels) {
                         'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]').content
                     }, body
                 })
+                if (response.status === 413) {
+                    this.error = 'The server rejected the image size. Try smaller images.'
+                    this.notify('error', 'Upload failed', this.error)
+                    return
+                }
                 const data = await response.json()
                 if (!response.ok || data.revision !== this.revision + 1) {
                     this.error = response.status < 500 && data.message
                         ? data.message : 'Save could not be confirmed. Your edits are still here.'
+                    const warning = [409, 422, 429].includes(response.status)
+                    this.notify(warning ? 'warning' : 'error',
+                        response.status === 409 ? 'Editing conflict' : 'Draft not saved', this.error)
                     return
                 }
                 this.revision = data.revision
+                this.savedWatermark = this.watermark
+                this.originalType = this.settings.watermark.type
                 this.savedLogo = this.logo
                 this.saved = snapshot
                 this.notice = 'Draft saved. Published timesheets are unchanged.'
+                this.notify('success', 'Draft saved', 'Revision ' + this.revision + ' · Published timesheets are unchanged.')
             } catch {
                 this.error = 'Save could not be confirmed. Check your connection and sign-in before retrying.'
+                this.notify('error', 'Save failed', this.error)
             } finally {
                 this.busy = false
             }
