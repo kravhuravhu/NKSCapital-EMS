@@ -88,7 +88,7 @@
                                 </td>
                                 <td>{{ \Carbon\Carbon::parse($row['month_year'])->format('F Y') }}</td>
                                 <td class="ov-hours">
-                                    {{ \App\Livewire\Employee\Timesheet::formatHours((float) $row['total_regular_hours'] + (float) $row['total_overtime_hours']) }}
+                                    {{ \App\Livewire\Employee\Timesheet::formatHours(\App\Services\TimesheetPresentation::summary($row)['total']) }}
                                 </td>
                                 <td>
                                     {{ $rejectedAt ? \Carbon\Carbon::parse($rejectedAt)->format('d M Y H:i') : '—' }}
@@ -148,9 +148,11 @@
     </div>
 
     @if ($showView && $viewData)
-        @php $detail = $viewData['timesheet'] ?? null; @endphp
+        @php $detail = $viewData['timesheet'] ?? null;
+            $sheetReport = \App\Services\TimesheetPresentation::table($detail['details'] ?? []);
+        @endphp
         <div class="ov-modal-backdrop" wire:click.self="closeView">
-            <div class="ov-modal ov-modal--lg">
+            <div class="ov-modal ov-modal--lg" style="width:min(1180px,96vw);max-width:96vw">
                 <header class="ov-modal-head">
                     <h3>Rejected Timesheet Details</h3>
                     <button type="button" wire:click="closeView" class="ov-modal-close">
@@ -181,7 +183,7 @@
                             <div>
                                 <span class="ov-detail-label">Total Hours</span>
                                 <span class="ov-detail-value">
-                                    {{ \App\Livewire\Employee\Timesheet::formatHours((float) ($viewData['total_hours'] ?? 0)) }}
+                                    {{ \App\Livewire\Employee\Timesheet::formatHours($sheetReport['totals']['total']) }}
                                 </span>
                             </div>
                         </div>
@@ -201,38 +203,7 @@
                         @endif
 
                         <div class="ov-detail-table-wrapper">
-                            <table class="ov-detail-table">
-                                <thead>
-                                    <tr>
-                                        <th>Date</th>
-                                        <th>Day</th>
-                                        <th>Project</th>
-                                        <th>Description</th>
-                                        <th style="text-align: right;">Hours</th>
-                                    </tr>
-                                </thead>
-                                <tbody>
-                                    @foreach (($detail['details'] ?? []) as $entry)
-                                        <tr>
-                                            <td>{{ \Carbon\Carbon::parse($entry['work_date'])->format('d M Y') }}</td>
-                                            <td>{{ \Carbon\Carbon::parse($entry['work_date'])->format('D') }}</td>
-                                            <td>
-                                            @if (($entry['entry_type'] ?? 'work') === 'leave')
-                                                <x-nks.badge tone="gold">Leave</x-nks.badge>
-                                            @elseif (($entry['entry_type'] ?? 'work') === 'holiday')
-                                                <x-nks.badge tone="gold">Holiday</x-nks.badge>
-                                            @else
-                                                {{ $entry['project']['project_code'] ?? '—' }}
-                                            @endif
-                                        </td>
-                                            <td>{{ $entry['task_description'] ?? '—' }}</td>
-                                            <td style="text-align: right;">
-                                                {{ \App\Livewire\Employee\Timesheet::formatHours((float) $entry['hours_worked']) }}
-                                            </td>
-                                        </tr>
-                                    @endforeach
-                                </tbody>
-                            </table>
+                            @include('shared.timesheet-rows', ['sheetReport' => $sheetReport, 'tableClass' => 'ov-detail-table'])
                         </div>
                     @endif
                 </div>

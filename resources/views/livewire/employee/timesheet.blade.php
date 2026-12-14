@@ -663,9 +663,7 @@
                                         ? \Carbon\Carbon::parse($row['month_year'])->format('Y-m-d')
                                         : null;
                                     $isCurrent = $monthKey === \Carbon\Carbon::parse($monthYear)->startOfMonth()->format('Y-m-d');
-                                    $total = (float) ($row['total_regular_hours'] ?? 0)
-                                        + (float) ($row['total_overtime_hours'] ?? 0)
-                                        + (float) ($row['total_weekend_holiday_hours'] ?? 0);
+                                    $total = \App\Services\TimesheetPresentation::summary($row)['total'];
                                 @endphp
                                 <div class="ts-history-item {{ $isCurrent ? 'is-current' : '' }}">
                                     <div class="ts-history-body">

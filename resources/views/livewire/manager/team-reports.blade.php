@@ -123,6 +123,15 @@
                         </div>
                     </div>
                 </div>
+                <div class="rp-stat rp-stat--purple">
+                    <div class="rp-stat-icon"><i class="fa-solid fa-hourglass-half"></i></div>
+                    <div class="rp-stat-body">
+                        <div class="rp-stat-label">Weekend / Holiday</div>
+                        <div class="rp-stat-value">
+                            {{ \App\Livewire\Employee\Timesheet::formatHours((float) ($summary['total_weekend_holiday_hours'] ?? 0)) }}
+                        </div>
+                    </div>
+                </div>
                 <div class="rp-stat rp-stat--gold">
                     <div class="rp-stat-icon"><i class="fa-solid fa-umbrella-beach"></i></div>
                     <div class="rp-stat-body">
@@ -155,6 +164,7 @@
                                         <th>Pending</th>
                                         <th>Regular</th>
                                         <th>Overtime</th>
+                                        <th>Weekend / Holiday</th>
                                         <th>Requested Leave Days</th>
                                         <th>Approval Rate</th>
                                     </tr>
@@ -179,6 +189,7 @@
                                             <td><span class="rp-num rp-num--warning">{{ $emp['pending'] ?? 0 }}</span></td>
                                             <td>{{ \App\Livewire\Employee\Timesheet::formatHours((float) ($emp['total_regular_hours'] ?? 0)) }}</td>
                                             <td>{{ \App\Livewire\Employee\Timesheet::formatHours((float) ($emp['total_overtime_hours'] ?? 0)) }}</td>
+                                            <td>{{ \App\Livewire\Employee\Timesheet::formatHours((float) ($emp['total_weekend_holiday_hours'] ?? 0)) }}</td>
                                             <td>{{ \App\Livewire\Manager\TeamReports::formatDays((float) ($emp['leave_days'] ?? 0)) }}</td>
                                             <td>
                                                 <div class="rp-rate">

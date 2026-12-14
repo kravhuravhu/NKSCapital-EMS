@@ -64,6 +64,7 @@ class ReportingService
                 'total_timesheets' => $timesheets->count(),
                 'total_regular_hours' => $timesheets->sum('total_regular_hours'),
                 'total_overtime_hours' => $timesheets->sum('total_overtime_hours'),
+                'total_weekend_holiday_hours' => $timesheets->sum('total_weekend_holiday_hours'),
                 'approved' => $timesheets->where('status', 'approved')->count(),
                 'rejected' => $timesheets->where('status', 'rejected')->count(),
                 'pending' => $timesheets->whereIn('status', ['pending_l1', 'pending_l2'])->count(),
@@ -74,6 +75,7 @@ class ReportingService
                 'status' => $t->status,
                 'regular_hours' => $t->total_regular_hours,
                 'overtime_hours' => $t->total_overtime_hours,
+                'weekend_holiday_hours' => $t->total_weekend_holiday_hours,
                 'approved_at' => $t->approvedAt(),
             ]),
         ];
@@ -116,6 +118,7 @@ class ReportingService
                     'pending' => $group->whereIn('status', ['pending_l1', 'pending_l2', 'draft'])->count(),
                     'total_regular_hours' => round($group->sum('total_regular_hours'), 2),
                     'total_overtime_hours' => round($group->sum('total_overtime_hours'), 2),
+                    'total_weekend_holiday_hours' => round($group->sum('total_weekend_holiday_hours'), 2),
                     'approval_rate' => $count > 0 ? round($approved / $count * 100, 2) : 0,
                     'leave_requests' => $requests->count(),
                     'leave_days' => round($requests->sum('days_taken'), 2),
@@ -132,6 +135,7 @@ class ReportingService
                 'total_rejected' => $timesheets->where('status', 'rejected')->count(),
                 'total_regular_hours' => round($timesheets->sum('total_regular_hours'), 2),
                 'total_overtime_hours' => round($timesheets->sum('total_overtime_hours'), 2),
+                'total_weekend_holiday_hours' => round($timesheets->sum('total_weekend_holiday_hours'), 2),
                 'total_leave_requests' => $leaves->count(),
                 'total_leave_days' => round($leaves->sum('days_taken'), 2),
             ],
@@ -197,6 +201,7 @@ class ReportingService
                 'ps_completed' => $psTimesheets->where('status', 'submitted_to_client')->count(),
                 'total_regular_hours' => round($prTimesheets->sum('total_regular_hours'), 2),
                 'total_overtime_hours' => round($prTimesheets->sum('total_overtime_hours'), 2),
+                'total_weekend_holiday_hours' => round($prTimesheets->sum('total_weekend_holiday_hours'), 2),
             ],
             'leave' => [
                 'total_requests' => $leaves->count(),
@@ -314,6 +319,7 @@ class ReportingService
                         ]),
                         'regular_hours' => round($reg, 2),
                         'overtime_hours' => round($ot, 2),
+                        'weekend_holiday_hours' => round($group->sum('total_weekend_holiday_hours'), 2),
                         'hourly_rate' => $rate,
                         'estimated_cost' => round(
                             ($reg * $rate) + ($ot * $rate * $overtimeMultiplier),

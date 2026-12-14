@@ -44,6 +44,7 @@
                                 <th>Month</th>
                                 <th>Regular</th>
                                 <th>Overtime</th>
+                                <th>Weekend / Holiday</th>
                                 <th>Total</th>
                                 <th>Status</th>
                                 <th>L1 Approver</th>
@@ -72,8 +73,9 @@
                                     <td>{{ \Carbon\Carbon::parse($ts['month_year'])->format('F Y') }}</td>
                                     <td>{{ \App\Livewire\Employee\Timesheet::formatHours((float) $ts['total_regular_hours']) }}</td>
                                     <td>{{ \App\Livewire\Employee\Timesheet::formatHours((float) $ts['total_overtime_hours']) }}</td>
+                                    <td>{{ \App\Livewire\Employee\Timesheet::formatHours((float) ($ts['total_weekend_holiday_hours'] ?? 0)) }}</td>
                                     <td class="tt-total">
-                                        {{ \App\Livewire\Employee\Timesheet::formatHours((float) $ts['total_regular_hours'] + (float) $ts['total_overtime_hours']) }}
+                                        {{ \App\Livewire\Employee\Timesheet::formatHours(\App\Services\TimesheetPresentation::summary($ts)['total']) }}
                                     </td>
                                     <td>
                                         @php
@@ -100,7 +102,11 @@
                                         @endif
                                     </td>
                                     <td>
-                                        @if (!empty($ts['level2_approver']))
+                                        @if (\App\Services\TimesheetPresentation::finalizedAtL1($ts))
+                                            Not required — finalized at L1
+                                        @elseif (($ts['status'] ?? '') === 'pending_l2')
+                                            Pending
+                                        @elseif (! empty($ts['level2_approver']))
                                             <span class="tt-approver">
                                                 {{ $ts['level2_approver']['first_name'] ?? '' }}
                                                 {{ $ts['level2_approver']['last_name'] ?? '' }}
@@ -150,9 +156,11 @@
     @endif
 
     @if ($showView && $viewData)
-        @php $detail = $viewData['timesheet'] ?? null; @endphp
+        @php $detail = $viewData['timesheet'] ?? null;
+            $sheetReport = \App\Services\TimesheetPresentation::table($detail['details'] ?? []);
+        @endphp
         <div class="tt-modal-backdrop" wire:click.self="closeView">
-            <div class="tt-modal tt-modal--lg">
+            <div class="tt-modal tt-modal--lg" style="width:min(1180px,96vw);max-width:96vw">
                 <header class="tt-modal-head">
                     <h3>Timesheet Details</h3>
                     <button type="button" wire:click="closeView" class="tt-modal-close">
@@ -183,7 +191,7 @@
                             <div>
                                 <span class="tt-detail-label">Total Hours</span>
                                 <span class="tt-detail-value">
-                                    {{ \App\Livewire\Employee\Timesheet::formatHours((float) ($viewData['total_hours'] ?? 0)) }}
+                                    {{ \App\Livewire\Employee\Timesheet::formatHours($sheetReport['totals']['total']) }}
                                 </span>
                             </div>
                         </div>
@@ -195,38 +203,7 @@
                                     <div style="white-space: pre-wrap; overflow-wrap: anywhere;">{{ $detail['notes'] }}</div>
                                 </div>
                             @endif
-                            <table class="tt-detail-table">
-                                <thead>
-                                    <tr>
-                                        <th>Date</th>
-                                        <th>Day</th>
-                                        <th>Project</th>
-                                        <th>Description</th>
-                                        <th style="text-align: right;">Hours</th>
-                                    </tr>
-                                </thead>
-                                <tbody>
-                                    @foreach (($detail['details'] ?? []) as $row)
-                                        <tr>
-                                            <td>{{ \Carbon\Carbon::parse($row['work_date'])->format('d M Y') }}</td>
-                                            <td>{{ \Carbon\Carbon::parse($row['work_date'])->format('D') }}</td>
-                                            <td>
-                                            @if (($row['entry_type'] ?? 'work') === 'leave')
-                                                <x-nks.badge tone="gold">Leave</x-nks.badge>
-                                            @elseif (($row['entry_type'] ?? 'work') === 'holiday')
-                                                <x-nks.badge tone="gold">Holiday</x-nks.badge>
-                                            @else
-                                                {{ $row['project']['project_code'] ?? '—' }}
-                                            @endif
-                                        </td>
-                                            <td>{{ $row['task_description'] ?? '—' }}</td>
-                                            <td style="text-align: right;">
-                                                {{ \App\Livewire\Employee\Timesheet::formatHours((float) $row['hours_worked']) }}
-                                            </td>
-                                        </tr>
-                                    @endforeach
-                                </tbody>
-                            </table>
+                            @include('shared.timesheet-rows', ['sheetReport' => $sheetReport, 'tableClass' => 'tt-detail-table'])
                         </div>
                     @endif
                 </div>

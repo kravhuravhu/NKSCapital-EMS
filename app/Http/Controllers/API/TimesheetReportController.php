@@ -168,7 +168,8 @@ class TimesheetReportController extends Controller
             'draft' => $timesheets->where('status', 'draft')->count(),
             'total_regular_hours' => round($timesheets->sum('total_regular_hours'), 2),
             'total_overtime_hours' => round($timesheets->sum('total_overtime_hours'), 2),
-            'total_hours' => round($timesheets->sum('total_regular_hours') + $timesheets->sum('total_overtime_hours'), 2),
+            'total_weekend_holiday_hours' => round($timesheets->sum('total_weekend_holiday_hours'), 2),
+            'total_hours' => round($timesheets->sum('total_regular_hours') + $timesheets->sum('total_overtime_hours') + $timesheets->sum('total_weekend_holiday_hours'), 2),
         ];
 
         // Approval rate
@@ -198,7 +199,7 @@ class TimesheetReportController extends Controller
             ->map(function ($group) {
                 return [
                     'count' => $group->count(),
-                    'total_hours' => round($group->sum('total_regular_hours') + $group->sum('total_overtime_hours'), 2),
+                    'total_hours' => round($group->sum('total_regular_hours') + $group->sum('total_overtime_hours') + $group->sum('total_weekend_holiday_hours'), 2),
                     'approved' => $group->where('status', 'approved')->count(),
                 ];
             });
@@ -218,6 +219,7 @@ class TimesheetReportController extends Controller
                         'status' => $ts->status,
                         'regular_hours' => (float) $ts->total_regular_hours,
                         'overtime_hours' => (float) $ts->total_overtime_hours,
+                        'weekend_holiday_hours' => (float) $ts->total_weekend_holiday_hours,
                         'submitted_at' => $ts->created_at->format('Y-m-d H:i'),
                         'approved_at' => $ts->approvedAt()?->format('Y-m-d H:i'),
                     ];
@@ -448,6 +450,7 @@ class TimesheetReportController extends Controller
                     'rejected' => $group->where('status', 'rejected')->count(),
                     'total_regular_hours' => round($group->sum('total_regular_hours'), 2),
                     'total_overtime_hours' => round($group->sum('total_overtime_hours'), 2),
+                    'total_weekend_holiday_hours' => round($group->sum('total_weekend_holiday_hours'), 2),
                     'approval_rate' => $group->count() > 0
                         ? round(($group->where('status', 'approved')->count() / $group->count()) * 100, 2)
                         : 0,
@@ -503,11 +506,11 @@ class TimesheetReportController extends Controller
             ->get();
 
         // For now, return CSV (Excel-compatible)
-        $csv = "Employee No,Name,Department,Position,Status,Regular Hours,Overtime Hours,Total Hours,L1 Approver,L2 Approver,Submitted At\n";
+        $csv = "Employee No,Name,Department,Position,Status,Regular Hours,Overtime Hours,Weekend/Holiday Hours,Total Hours,L1 Approver,L2 Approver,Submitted At\n";
 
         foreach ($timesheets as $ts) {
             $csv .= sprintf(
-                "%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s\n",
+                "%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s\n",
                 $ts->user->employee_number,
                 $ts->user->full_name,
                 $ts->user->department ?? 'N/A',
@@ -515,7 +518,8 @@ class TimesheetReportController extends Controller
                 $ts->status,
                 $ts->total_regular_hours,
                 $ts->total_overtime_hours,
-                $ts->total_regular_hours + $ts->total_overtime_hours,
+                $ts->total_weekend_holiday_hours,
+                $ts->total_regular_hours + $ts->total_overtime_hours + $ts->total_weekend_holiday_hours,
                 $ts->level1Approver?->full_name ?? 'N/A',
                 $ts->level2Approver?->full_name ?? 'N/A',
                 $ts->created_at->format('Y-m-d H:i')
@@ -593,7 +597,7 @@ class TimesheetReportController extends Controller
                 'approved' => $timesheets->where('status', 'approved')->count(),
                 'pending' => $timesheets->whereIn('status', ['pending_l1', 'pending_l2'])->count(),
                 'rejected' => $timesheets->where('status', 'rejected')->count(),
-                'total_hours' => round($timesheets->sum('total_regular_hours') + $timesheets->sum('total_overtime_hours'), 2),
+                'total_hours' => round($timesheets->sum('total_regular_hours') + $timesheets->sum('total_overtime_hours') + $timesheets->sum('total_weekend_holiday_hours'), 2),
             ],
         ]);
 

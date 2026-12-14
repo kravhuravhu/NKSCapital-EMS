@@ -103,7 +103,9 @@ class Dashboard extends Component
             ?? 0);
         $overtime = (float) ($this->currentTimesheet['overtime_hours'] ?? 0);
 
-        $this->totalLogged = $regular + $overtime;
+        $this->totalLogged = isset($this->currentTimesheet['regular_hours'])
+            ? $regular + $overtime + (float) ($this->currentTimesheet['weekend_holiday_hours'] ?? 0)
+            : $regular;
 
         $monthStart = now()->startOfMonth();
         $daysInMonth = now()->daysInMonth;

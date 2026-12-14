@@ -20,6 +20,7 @@
         .approval-box h3 { margin: 0 0 10px; font-size: 12px; color: #1a56db; }
         .approved { color: #059669; font-weight: bold; }
         .status-badge { background: #d1fae5; color: #065f46; padding: 3px 10px; border-radius: 12px; font-size: 10px; }
+        .timesheet-table th, .timesheet-table td { padding: 3px; font: 8px "DejaVu Sans"; word-wrap: break-word; text-transform: none; }
     </style>
 </head>
 <body>
@@ -46,46 +47,10 @@
         </table>
     </div>
 
-    <table class="timesheet-table">
-        <thead>
-            <tr>
-                <th>Date</th>
-                <th>Day</th>
-                <th>Project</th>
-                <th>Task Description</th>
-                <th style="text-align: right;">Hours</th>
-            </tr>
-        </thead>
-        <tbody>
-            @foreach($details->sortBy('work_date') as $detail)
-                @if(($detail->entry_type ?? 'work') === 'leave')
-                    <tr style="background: #fef3c7;">
-                        <td>{{ $detail->work_date->format('d M Y') }}</td>
-                        <td>{{ $detail->work_date->format('D') }}</td>
-                        <td><strong>LEAVE</strong></td>
-                        <td>{{ $detail->task_description ?? 'On leave' }}</td>
-                        <td style="text-align: right; color: #64748b;">{{ $detail->hours_worked > 0 ? number_format($detail->hours_worked, 2) : "—" }}</td>
-                    </tr>
-                @elseif(($detail->entry_type ?? 'work') === 'holiday')
-                    <tr style="background: #eef2f7;">
-                        <td>{{ $detail->work_date->format('d M Y') }}</td>
-                        <td>{{ $detail->work_date->format('D') }}</td>
-                        <td><strong>HOLIDAY</strong></td>
-                        <td>{{ $detail->task_description ?? 'Public holiday' }}</td>
-                        <td style="text-align: right;">-</td>
-                    </tr>
-                @else
-                    <tr>
-                        <td>{{ $detail->work_date->format('d M Y') }}</td>
-                        <td>{{ $detail->work_date->format('D') }}</td>
-                        <td>{{ $detail->project->project_code ?? ($detail->project_id ? 'N/A' : 'Other') }}</td>
-                        <td>{{ $detail->task_description ?? '-' }}{{ $detail->is_overtime ? ' (overtime)' : '' }}</td>
-                        <td style="text-align: right;">{{ number_format($detail->hours_worked, 2) }}</td>
-                    </tr>
-                @endif
-            @endforeach
-        </tbody>
-    </table>
+    @php
+        $sheetReport = \App\Services\TimesheetPresentation::table($details);
+    @endphp
+    @include('shared.timesheet-rows', ['sheetReport' => $sheetReport, 'tableClass' => 'timesheet-table', 'printSheet' => true])
 
     @if (filled($timesheet->notes))
         <div style="margin-top: 16px; overflow-wrap: break-word;">
@@ -96,21 +61,19 @@
 
     <div class="summary">
         <table>
-            <tr>
-                <td><strong>Regular Hours:</strong></td>
-                <td style="text-align: right;">{{ number_format($timesheet->total_regular_hours, 2) }}</td>
-            </tr>
-            <tr>
-                <td><strong>Overtime Hours:</strong></td>
-                <td style="text-align: right;">{{ number_format($timesheet->total_overtime_hours, 2) }}</td>
-            </tr>
+            @foreach (['regular' => 'Standard', 'overtime' => 'Overtime', 'weekend' => 'Weekend / Holiday'] as $key => $label)
+                <tr>
+                    <td><strong>{{ $label }} Hours:</strong></td>
+                    <td style="text-align:right">{{ number_format($sheetReport['totals'][$key], 2) }}</td>
+                </tr>
+            @endforeach
             <tr>
                 <td><strong>Leave Days:</strong></td>
-                <td style="text-align: right;">{{ $details->where('entry_type', 'leave')->count() }}</td>
+                <td style="text-align: right;">{{ $details->where('entry_type', 'leave')->unique('work_date')->count() }}</td>
             </tr>
             <tr style="border-top: 2px solid #1a56db;">
                 <td><strong>Total Hours:</strong></td>
-                <td style="text-align: right;"><strong>{{ number_format($details->sum('hours_worked'), 2) }}</strong></td>
+                <td style="text-align: right;"><strong>{{ number_format($sheetReport['totals']['total'], 2) }}</strong></td>
             </tr>
         </table>
     </div>

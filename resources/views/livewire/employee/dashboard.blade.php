@@ -111,12 +111,12 @@
                         <div class="nks-bar-chart">
                             @php
                                 $maxHours = collect($timesheetHistory)
-                                    ->map(fn ($t) => (float) ($t['total_regular_hours'] ?? 0) + (float) ($t['total_overtime_hours'] ?? 0))
+                                    ->map(fn ($t) => \App\Services\TimesheetPresentation::summary($t)['total'])
                                     ->max() ?: 1;
                             @endphp
                             @foreach ($timesheetHistory as $row)
                                 @php
-                                    $hours = (float) ($row['total_regular_hours'] ?? 0) + (float) ($row['total_overtime_hours'] ?? 0);
+                                    $hours = \App\Services\TimesheetPresentation::summary($row)['total'];
                                     $height = $maxHours > 0 ? max(8, round(($hours / $maxHours) * 100)) : 8;
                                     $monthLabel = isset($row['month_year'])
                                         ? \Carbon\Carbon::parse($row['month_year'])->format('M')
