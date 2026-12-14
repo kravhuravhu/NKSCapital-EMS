@@ -7,6 +7,7 @@ use App\Http\Controllers\API\RoleController;
 use App\Http\Controllers\API\EmployeeTypeController;
 use App\Http\Controllers\API\EmployeeController;
 use App\Http\Controllers\API\ClientController;
+use App\Http\Controllers\API\ClientTimesheetDraftController;
 use App\Http\Controllers\API\ProjectController;
 use App\Http\Controllers\API\HolidayController;
 use App\Http\Controllers\API\PSTimesheetController;
@@ -142,6 +143,9 @@ Route::prefix('v1')->middleware(['auth:sanctum'])->group(function () {
         Route::post('deactivate/{id}', [ClientController::class, 'deactivateClient'])->whereNumber('id');
         Route::post('manager/add', [ClientController::class, 'addClientManager']);
         Route::get('manager/list/{clientId}', [ClientController::class, 'listClientManagers'])->whereNumber('clientId');
+        Route::get('{clientId}/timesheet-draft', [ClientTimesheetDraftController::class, 'show'])->whereNumber('clientId');
+        Route::put('{clientId}/timesheet-draft', [ClientTimesheetDraftController::class, 'save'])
+            ->whereNumber('clientId')->middleware('throttle:10,1');
         Route::get('template/list', [ClientController::class, 'listTemplates']);
         Route::post('template/upload', [ClientController::class, 'uploadClientTemplate']);
         // Template update: PUT for normal updates, POST for multipart file uploads
