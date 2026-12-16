@@ -70,7 +70,9 @@ final class ClientTimesheetDraftController extends Controller
         $actor = $request->user();
         if (! Hash::check($request->input('password'), $actor->password)) {
             AuditService::logWarning('TIMESHEET_DRAFT_PASSWORD_FAILED', self::TABLE, $clientId, ['actor_id' => $actor->id]);
-            abort(422, 'Password is incorrect.');
+            throw \Illuminate\Validation\ValidationException::withMessages([
+                'password' => ['Incorrect password. Enter the password for the signed-in account.'],
+            ]);
         }
 
         $remove = $request->boolean('remove_logo');

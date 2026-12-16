@@ -52,12 +52,17 @@ final class TimesheetDesignerController extends Controller
         if (! $result['ok']) {
             $message = match ($result['status']) {
                 409 => 'The draft changed or this client is inactive. Your edits remain here. Reload to discard them and check the latest version.',
-                422 => collect($result['errors'])->flatten()->first() ?: 'Check your password and layout settings.',
+                422 => collect($result['errors'])->flatten()->first() ?: 'Review the layout settings and try again.',
                 429 => 'Too many attempts. Please wait one minute before saving again.',
                 default => 'Save could not be confirmed. Check your session and reload before retrying.',
             };
 
-            return response()->json(['message' => $message], $result['status'] >= 400 ? $result['status'] : 502);
+            $payload = ['message' => $message];
+            if ($result['status'] === 422) {
+                $payload['field'] = isset($result['errors']['password']) ? 'password' : 'layout';
+            }
+
+            return response()->json($payload, $result['status'] >= 400 ? $result['status'] : 502);
         }
 
         return response()->json(['revision' => $result['data']['revision']]);
@@ -85,7 +90,9 @@ final class TimesheetDesignerController extends Controller
         abort_unless(RoleCheck::has($user, ['admin', 'super_admin']), 403);
         $input = $request->validate(['revision' => 'required|integer|min:1', 'password' => 'required|string',
             'expected'=>'required|integer|min:0', 'restore'=>'nullable|integer|min:1']);
-        abort_unless(Hash::check($input['password'], $user->password), 422, 'Incorrect password.');
+        if (! Hash::check($input['password'], $user->password)) {
+            return response()->json(['field' => 'password', 'message' => 'Incorrect password. Enter the password for the signed-in account.'], 422);
+        }
         TimesheetPublication::publish($clientId, (int) $input['revision'], $user->id,
             (int) $input['expected'], isset($input['restore']) ? (int) $input['restore'] : null);
 
