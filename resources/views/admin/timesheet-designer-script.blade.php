@@ -175,6 +175,22 @@ function timesheetDesigner(draft, saveUrl, labels) {
         saveUrl,
         published: draft.published ?? null,
         historyRows: draft.history ?? [],
+        async readResult(response, saving) {
+            if ([401, 419].includes(response.status)) {
+                this.error = 'Sign in again and refresh the designer. Copy any unsaved changes before refreshing.'
+                this.notify('warning', 'Session expired', this.error)
+                return null
+            }
+            const data = await response.json()
+            if (response.status !== 422) return data ?? {}
+
+            const password = data.field === 'password' || data.errors?.password
+            const title = password ? 'Password confirmation failed' :
+                saving ? 'Invalid layout settings' : 'Publication request invalid'
+            this.error = data.errors?.password?.[0] || data.message || 'Review the submitted values and try again.'
+            this.notify('warning', title, this.error)
+            return null
+        },
         async publishLayout(field, source = null) {
             if (!field.value) return this.notify('warning', 'Password required', 'Enter your password to publish.')
             if (this.busy || this.dirty || !this.revision || this.reading) return
@@ -183,6 +199,7 @@ function timesheetDesigner(draft, saveUrl, labels) {
             if (!confirm(action + ' revision ' + target + ' for ' + draft.samples.client +
                 '? Only future PDFs will change. The saved draft and existing PDFs will stay unchanged.')) return
             this.busy = true
+            this.error = this.notice = ''
             try {
                 const body = JSON.stringify({revision: this.revision, password: field.value,
                     expected: this.historyRows[0]?.id ?? 0, restore: source?.id ?? null})
@@ -192,10 +209,10 @@ function timesheetDesigner(draft, saveUrl, labels) {
                     headers: {'Content-Type': 'application/json', Accept: 'application/json',
                         'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]').content}, body
                 })
-                const result = await response.json()
+                const result = await this.readResult(response, false)
+                if (result === null) return
                 if (!response.ok || Number(result.revision) !== Number(target)) {
-                    this.notify('error', 'Publication failed', response.status === 422 ? result.message :
-                        response.status === 409 ? 'Reload the latest revision.' : 'Check your session and publication storage.')
+                    this.notify('error', 'Publication failed', response.status === 409 ? 'Reload the latest revision.' : 'Check your session and publication storage.')
                     return
                 }
                 this.historyRows = result.history
@@ -274,11 +291,12 @@ function timesheetDesigner(draft, saveUrl, labels) {
                     this.notify('error', 'Upload failed', this.error)
                     return
                 }
-                const data = await response.json()
+                const data = await this.readResult(response, true)
+                if (data === null) return
                 if (!response.ok || data.revision !== this.revision + 1) {
                     this.error = response.status < 500 && data.message
                         ? data.message : 'Save could not be confirmed. Your edits are still here.'
-                    const warning = [409, 422, 429].includes(response.status)
+                    const warning = [409, 429].includes(response.status)
                     this.notify(warning ? 'warning' : 'error',
                         response.status === 409 ? 'Editing conflict' : 'Draft not saved', this.error)
                     return
