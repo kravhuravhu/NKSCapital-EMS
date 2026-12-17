@@ -3,6 +3,7 @@
 namespace App\Livewire\Employee;
 
 use App\Services\TimesheetLeaveService;
+use App\Services\TimesheetPresentation;
 use App\Services\TimesheetRulesService;
 use App\Services\WorkingDayService;
 use App\Support\Api;
@@ -323,6 +324,7 @@ class Timesheet extends Component
         $this->overtimeForm = [];
         unset($this->submissionDeadline);
         $this->error = null;
+        $this->loadProjects();
         $this->loadLeaveDays();
         $this->loadTimesheet();
         $this->loadOvertimeAndPolicy();
@@ -347,7 +349,21 @@ class Timesheet extends Component
         }
 
         if (! $valid) {
-            $this->entries[$index]['work_date'] = $this->nextWorkingDate($index) ?? '';
+            $date = $this->entries[$index]['work_date'] = $this->nextWorkingDate($index) ?? '';
+        }
+
+        $selected = $this->entries[$index]['project_id'] ?? null;
+        $choice = TimesheetPresentation::selectionForDate($this->projects, $date, $selected);
+        if ($choice !== $selected) {
+            $this->entries[$index]['project_id'] = $choice;
+            $this->entries[$index]['other_project'] = '';
+            if ($valid) {
+                $this->error = $choice === 'other'
+                    ? 'No assigned project covers this date. Enter a manual task or change the date.'
+                    : 'Your previous project is unavailable on this date. Select a project or choose Other.';
+            }
+        }
+        if (!$valid) {
             return;
         }
 
@@ -879,6 +895,8 @@ class Timesheet extends Component
             return false;
         }
 
+        // Recheck assignments on save and submission, including drafts left open.
+        $this->loadProjects();
         foreach ($this->entries as $entry) {
             $standard = $this->hours($entry['hours_worked']);
             $overtime = $this->hours($entry['overtime_hours']);
@@ -903,6 +921,12 @@ class Timesheet extends Component
 
             if (($entry['project_id'] ?? '') === 'other' && str_contains($entry['other_project'] ?? '', '|')) {
                 $this->error = "The project or task name for {$label} cannot contain a vertical bar.";
+                return false;
+            }
+
+            $project = $entry['project_id'] ?? null;
+            if (TimesheetPresentation::selectionForDate($this->projects, $entry['work_date'], $project) !== $project) {
+                $this->error = "Project unavailable on {$label}. Select an eligible project or choose Other.";
                 return false;
             }
 

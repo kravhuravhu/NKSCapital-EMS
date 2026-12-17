@@ -18,6 +18,40 @@ final class TimesheetPresentation
         return (new \DateTimeImmutable($value, $snapshot ? new \DateTimeZone('UTC') : $local))->setTimezone($local);
     }
 
+    private static function coversDate(array $project, string $date): bool
+    {
+        return $date !== ''
+            && (empty($project['start_date']) || $date >= $project['start_date'])
+            && (empty($project['end_date']) || $date <= $project['end_date'])
+            && (empty($project['assigned_date']) || $date >= $project['assigned_date'])
+            && (empty($project['assigned_until']) || $date <= $project['assigned_until']);
+    }
+
+    /** Keep every eligible choice in API order, including overlapping assignments. */
+    public static function projectsForDate(array $projects, string $date): array
+    {
+        return array_values(array_filter($projects, static fn (array $project): bool =>
+            self::coversDate($project, $date)
+        ));
+    }
+
+    /** Never silently transfer entered hours to a different project. */
+    public static function selectionForDate(array $projects, string $date, int|string|null $selected): int|string|null
+    {
+        if ($selected === 'other' || !$selected) {
+            return $selected;
+        }
+
+        $choices = self::projectsForDate($projects, $date);
+        foreach ($choices as $choice) {
+            if ((string) $choice['id'] === (string) $selected) {
+                return $selected;
+            }
+        }
+
+        return $choices === [] ? 'other' : '';
+    }
+
     /** Pick an eligible default without widening a project-specific approval. */
     public static function projectForDate(array $projects, string $date, int $scope = 0): int|string|null
     {
@@ -25,13 +59,9 @@ final class TimesheetPresentation
             if ($scope && (int) $project['id'] !== $scope) {
                 continue;
             }
-            if ((!empty($project['start_date']) && $date < $project['start_date'])
-                || (!empty($project['end_date']) && $date > $project['end_date'])
-                || (!empty($project['assigned_date']) && $date < $project['assigned_date'])
-                || (!empty($project['assigned_until']) && $date > $project['assigned_until'])) {
-                continue;
+            if (self::coversDate($project, $date)) {
+                return $project['id'];
             }
-            return $project['id'];
         }
 
         return $scope ? null : 'other';

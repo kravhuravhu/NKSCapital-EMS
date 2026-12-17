@@ -42,3 +42,26 @@ $expect(Report::projectForDate($projects, '2026-11-29', 1), null, 'Restricted ap
 $expect(Report::projectForDate($projects, '2026-11-30', 2), 2, 'Assignment end inclusive');
 $expect(Report::projectForDate($projects, '2026-12-01', 2), null, 'Expired assignment excluded');
 $expect(Report::projectForDate($projects, '2026-10-31'), 'other', 'Manual option when none eligible');
+
+$windows = [
+    ['id'=>30, 'start_date'=>'2026-11-01', 'end_date'=>'2026-11-30'],
+    ['id'=>1, 'start_date'=>'2026-12-11', 'assigned_date'=>'2026-12-13', 'assigned_until'=>'2026-12-20'],
+    ['id'=>2, 'assigned_date'=>'2026-12-15', 'end_date'=>'2026-12-31'],
+];
+$options = static fn ($date) => array_column(Report::projectsForDate($windows, $date), 'id');
+$expect($options('2026-10-31'), [], 'October excludes later projects');
+$expect($options('2026-11-01'), [30], 'Project start inclusive');
+$expect($options('2026-11-30'), [30], 'Project end inclusive');
+$expect($options('2026-12-12'), [], 'Project exists but assignment has not begun');
+$expect($options('2026-12-13'), [1], 'Assignment start inclusive');
+$expect($options('2026-12-20'), [1,2], 'Both projects available through last assigned day');
+$expect($options('2026-12-21'), [2], 'Ended assignment hidden');
+$expect($options('2027-01-01'), [], 'No expired projects after year end');
+$expect(Report::projectsForDate([['id'=>5]], ''), [], 'Empty date has no project choices');
+$expect(Report::projectsForDate([['id'=>5]], '2026-12-15'), [['id'=>5]], 'Open dates allowed');
+$expect(Report::selectionForDate($windows, '2026-12-16', '2'), '2', 'Keep valid non-default string ID');
+$expect(Report::selectionForDate($windows, '2026-12-16', 'other'), 'other', 'Preserve manual tasks');
+$expect(Report::selectionForDate($windows, '2026-12-21', 1), '', 'No silent reassignment');
+$expect(Report::selectionForDate($windows, '2026-12-12', 1), 'other', 'Require manual task if no match');
+$expect(Report::selectionForDate($windows, '2026-12-16', 999), '', 'Unknown project rejected');
+$expect(Report::projectForDate($windows, '2026-12-21', 1), null, 'Restricted hours stay with original project');

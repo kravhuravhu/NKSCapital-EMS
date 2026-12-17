@@ -247,11 +247,23 @@
                                         {{ \Carbon\Carbon::parse($entry['work_date'])->format('D') }}
                                     </td>
                                     <td>
-                                        <select wire:model.live="entries.{{ $index }}.project_id"
+                                        @php
+                                            $rowDate = $entry['work_date'] ?? '';
+                                            $choices = $editable ? \App\Services\TimesheetPresentation::projectsForDate($projects, $rowDate) : $projects;
+                                            $current = $entry['project_id'] ?? null;
+                                            $missing = $current && $current !== 'other' && !in_array($current, array_column($choices, 'id'));
+                                        @endphp
+                                        <select wire:key="project-{{ $index }}-{{ $rowDate }}-{{ implode('-', array_column($choices, 'id')) }}"
+                                                wire:model.live="entries.{{ $index }}.project_id"
                                                 class="ts-cell-input"
                                                 @disabled(! $editable)>
                                             <option value="">Select project</option>
-                                            @foreach ($projects as $assigned)
+                                            @if ($missing)
+                                                <option disabled value="{{ $current }}">
+                                                    {{ $this->projectLabel($current) ?: 'Project #'.$current }}{{ $editable ? ' (unavailable)' : '' }}
+                                                </option>
+                                            @endif
+                                            @foreach ($choices as $assigned)
                                                 <option value="{{ $assigned['id'] }}">
                                                     {{ $assigned['name'] ?: $assigned['project_code'] }}
                                                 </option>
