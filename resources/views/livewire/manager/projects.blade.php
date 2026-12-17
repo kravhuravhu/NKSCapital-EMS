@@ -242,7 +242,7 @@
                                         <th>Role</th>
                                         <th>Allocation</th>
                                         <th>Since</th>
-                                        <th style="width: 60px;"></th>
+                                        <th scope="col">Actions</th>
                                     </tr>
                                 </thead>
                                 <tbody>
@@ -272,29 +272,19 @@
                                                 {{ !empty($row['assigned_date']) ? \Carbon\Carbon::parse($row['assigned_date'])->format('d M Y') : '—' }}
                                             </td>
                                             <td>
-                                                @if ($canManageTeam && $isProjectManager)
-                                                    <button type="button"
-                                                            wire:click="openRemove({{ $user['id'] ?? 0 }}, '{{ addslashes($fullName) }}')"
-                                                            class="mp-remove-btn"
-                                                            title="Remove from project">
-                                                        <i class="fa-solid fa-user-minus"></i>
-                                                    </button>
-                                                @endif
-                                            </td>
-                                            <td>
-                                                <div style="display: flex; gap: 4px;">
+                                                <div style="display: flex; flex-wrap: wrap; gap: 6px;">
                                                     <button type="button"
                                                             wire:click="openOnboarding({{ $user['id'] ?? 0 }})"
                                                             class="nks-btn nks-btn--outline nks-btn--sm"
-                                                            title="Onboarding">
-                                                        <i class="fa-solid fa-list-check"></i>
+                                                            aria-label="Onboarding for {{ $fullName ?: ($user['employee_number'] ?? 'employee') }}">
+                                                        <i class="fa-solid fa-list-check" aria-hidden="true"></i> Onboarding
                                                     </button>
                                                     @if ($canManageTeam && $isProjectManager)
                                                         <button type="button"
-                                                                wire:click="openRemove({{ $user['id'] ?? 0 }}, '{{ addslashes($fullName) }}')"
-                                                                class="mp-remove-btn"
-                                                                title="Remove from project">
-                                                            <i class="fa-solid fa-user-minus"></i>
+                                                                wire:click="openRemove({{ $user['id'] ?? 0 }}, @js($fullName))"
+                                                                class="nks-btn nks-btn--danger nks-btn--sm"
+                                                                aria-label="Remove {{ $fullName ?: ($user['employee_number'] ?? 'employee') }} from project">
+                                                            <i class="fa-solid fa-user-minus" aria-hidden="true"></i> Remove
                                                         </button>
                                                     @endif
                                                 </div>
