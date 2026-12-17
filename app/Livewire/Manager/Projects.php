@@ -2,6 +2,7 @@
 
 namespace App\Livewire\Manager;
 
+use App\Support\Access;
 use App\Support\Api;
 use Livewire\Component;
 use App\Livewire\Concerns\HasFlashMessages;
@@ -125,6 +126,8 @@ class Projects extends Component
 
     public function openAssign(): void
     {
+        abort_unless(Access::canManageOwnProjects(auth()->user()), 403);
+
         // only role=employee users are eligible for project assignment
         $response = Api::get('/employee/list', [
             'per_page' => 100,
@@ -168,6 +171,8 @@ class Projects extends Component
 
     public function submitAssign(): void
     {
+        abort_unless(Access::canManageOwnProjects(auth()->user()), 403);
+
         $this->error = null;
         $this->flash = null;
 
@@ -211,6 +216,8 @@ class Projects extends Component
 
     public function openRemove(int $userId, string $name): void
     {
+        abort_unless(Access::canManageOwnProjects(auth()->user()), 403);
+
         $this->removeUserId = $userId;
         $this->removeName = $name;
         $this->showRemove = true;
@@ -225,6 +232,8 @@ class Projects extends Component
 
     public function submitRemove(): void
     {
+        abort_unless(Access::canManageOwnProjects(auth()->user()), 403);
+
         $this->error = null;
         $this->flash = null;
 
@@ -292,7 +301,9 @@ class Projects extends Component
 
     public function render()
     {
-        return view('livewire.manager.projects')
+        return view('livewire.manager.projects', [
+            'canManageTeam' => Access::canManageOwnProjects(auth()->user()),
+        ])
             ->layout('layouts.portal', ['title' => 'Projects', 'breadcrumb' => 'Projects']);
     }
 }

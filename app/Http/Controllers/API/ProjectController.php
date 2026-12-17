@@ -154,7 +154,7 @@ class ProjectController extends Controller
     {
         $actor = Auth::user();
         // Check permission
-        if (!RoleCheck::has(Auth::user(), ['admin', 'super_admin', 'manager', 'director', 'operational_manager'])) {
+        if (! Access::canManageOwnProjects(Auth::user())) {
             return response()->json([
                 'status' => 'error',
                 'message' => 'Unauthorized to create projects'
@@ -211,7 +211,7 @@ class ProjectController extends Controller
     {
         $actor = Auth::user();
         // Check permission
-        if (!RoleCheck::has(Auth::user(), ['admin', 'super_admin', 'manager', 'director', 'operational_manager'])) {
+        if (! Access::canManageOwnProjects(Auth::user())) {
             return response()->json([
                 'status' => 'error',
                 'message' => 'Unauthorized to update projects',
@@ -271,7 +271,7 @@ class ProjectController extends Controller
      */
     public function archiveProject($id)
     {
-        if (!RoleCheck::has(Auth::user(), ['admin', 'super_admin', 'director', 'operational_manager'])) {
+        if (! Access::canAdministerProjects(Auth::user())) {
             return response()->json([
                 'status' => 'error',
                 'message' => 'Unauthorized to archive projects',
@@ -308,7 +308,7 @@ class ProjectController extends Controller
     public function assignEmployee(Request $request)
     {
         // Check permission
-        if (!RoleCheck::has(Auth::user(), ['admin', 'super_admin', 'manager', 'director', 'operational_manager'])) {
+        if (! Access::canManageOwnProjects(Auth::user())) {
             return response()->json([
                 'status' => 'error',
                 'message' => 'Unauthorized to assign employees',
@@ -404,7 +404,7 @@ class ProjectController extends Controller
     public function removeEmployee(Request $request)
     {
         // Check permission
-        if (!RoleCheck::has(Auth::user(), ['admin', 'super_admin', 'manager', 'director', 'operational_manager'])) {
+        if (! Access::canManageOwnProjects(Auth::user())) {
             return response()->json([
                 'status' => 'error',
                 'message' => 'Unauthorized to remove employees'
@@ -479,7 +479,7 @@ class ProjectController extends Controller
     public function assignProjectManager(Request $request)
     {
         // Check permission
-        if (!RoleCheck::has(Auth::user(), ['admin', 'super_admin', 'director', 'operational_manager'])) {
+        if (! Access::canAdministerProjects(Auth::user())) {
             return response()->json([
                 'status' => 'error',
                 'message' => 'Unauthorized to assign project managers',

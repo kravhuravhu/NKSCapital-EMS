@@ -23,6 +23,7 @@ final class PortalAccess
     public static function allowedRoles(string $routeName): ?array
     {
         return match (true) {
+            $routeName === 'portal.admin.projects' => self::DIRECTOR_UP,
             $routeName === 'portal.admin.leave-reasons' => ['admin', 'super_admin', 'director', 'operational_manager'],
             $routeName === 'portal.manager.half-day-notices' => self::MANAGER_UP,
             $routeName === 'portal.director.delegation' => self::MANAGER_UP,

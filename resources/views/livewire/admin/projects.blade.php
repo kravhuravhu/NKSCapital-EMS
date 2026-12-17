@@ -47,12 +47,14 @@
             <div class="page-toolbar">
                 <div>
                     <h2>Projects</h2>
-                    <p>Create and manage client projects, teams, and hours</p>
+                    <p>{{ $canManageProjects ? 'Create and manage client projects, teams, and hours' : 'View projects, teams, and hours (read-only)' }}</p>
                 </div>
-                <button type="button" wire:click="openCreate" class="nks-btn nks-btn--primary">
-                    <i class="fa-solid fa-plus"></i>
-                    Create project
-                </button>
+                @if ($canManageProjects)
+                    <button type="button" wire:click="openCreate" class="nks-btn nks-btn--primary">
+                        <i class="fa-solid fa-plus"></i>
+                        Create project
+                    </button>
+                @endif
             </div>
 
             <div class="ap-filters">
@@ -169,10 +171,12 @@
                                     <i class="fa-solid fa-eye"></i>
                                     View
                                 </button>
-                                <button type="button" wire:click="openEdit({{ $p['id'] }})" class="nks-btn nks-btn--primary nks-btn--sm">
-                                    <i class="fa-solid fa-pen"></i>
-                                    Edit
-                                </button>
+                                @if ($canManageProjects)
+                                    <button type="button" wire:click="openEdit({{ $p['id'] }})" class="nks-btn nks-btn--primary nks-btn--sm">
+                                        <i class="fa-solid fa-pen"></i>
+                                        Edit
+                                    </button>
+                                @endif
                             </footer>
                         </article>
                     @endforeach
@@ -265,29 +269,33 @@
                                 <span class="ap-muted">Not assigned</span>
                             @endif
                         </div>
-                        <button type="button"
-                                wire:click="openAssignManager({{ $p['id'] }}, {{ $p['project_manager_id'] ?? 'null' }})"
-                                class="nks-btn nks-btn--outline nks-btn--sm">
-                            <i class="fa-solid fa-user-shield"></i>
-                            {{ ! empty($p['project_manager']) ? 'Change' : 'Assign' }}
-                        </button>
+                        @if ($canManageProjects)
+                            <button type="button"
+                                    wire:click="openAssignManager({{ $p['id'] }}, {{ $p['project_manager_id'] ?? 'null' }})"
+                                    class="nks-btn nks-btn--outline nks-btn--sm">
+                                <i class="fa-solid fa-user-shield"></i>
+                                {{ ! empty($p['project_manager']) ? 'Change' : 'Assign' }}
+                            </button>
+                        @endif
                     </div>
 
                     <div class="ap-section-head">
                         <div>
                             <h4 class="ap-section-title">Team ({{ count($team) }})</h4>
                         </div>
-                        <button type="button" wire:click="openAssignEmployee({{ $p['id'] }})"
-                                class="nks-btn nks-btn--primary nks-btn--sm">
-                            <i class="fa-solid fa-user-plus"></i>
-                            Assign
-                        </button>
+                        @if ($canManageProjects)
+                            <button type="button" wire:click="openAssignEmployee({{ $p['id'] }})"
+                                    class="nks-btn nks-btn--primary nks-btn--sm">
+                                <i class="fa-solid fa-user-plus"></i>
+                                Assign
+                            </button>
+                        @endif
                     </div>
 
                     @if (count($team) === 0)
                         <div class="nks-card-empty" style="padding: 20px 12px;">
                             <i class="fa-solid fa-users-slash"></i>
-                            <p>No active team members. Assign employees to start tracking hours.</p>
+                            <p>No active team members.</p>
                         </div>
                     @else
                         <div class="nks-table-wrapper">
@@ -298,7 +306,9 @@
                                         <th>Role</th>
                                         <th>Allocation</th>
                                         <th>Since</th>
-                                        <th style="width: 60px;"></th>
+                                        @if ($canManageProjects)
+                                            <th style="width: 60px;"></th>
+                                        @endif
                                     </tr>
                                 </thead>
                                 <tbody>
@@ -322,13 +332,15 @@
                                                 </x-nks.badge>
                                             </td>
                                             <td>{{ ! empty($row['assigned_date']) ? \Carbon\Carbon::parse($row['assigned_date'])->format('d M Y') : '—' }}</td>
-                                            <td>
-                                                <button type="button"
-                                                        wire:click="openRemoveEmployee({{ $p['id'] }}, {{ $u['id'] ?? 0 }}, '{{ addslashes($fullName) }}')"
-                                                        class="nks-btn nks-btn--danger nks-btn--sm">
-                                                    <i class="fa-solid fa-user-minus"></i>
-                                                </button>
-                                            </td>
+                                            @if ($canManageProjects)
+                                                <td>
+                                                    <button type="button"
+                                                            wire:click="openRemoveEmployee({{ $p['id'] }}, {{ $u['id'] ?? 0 }}, '{{ addslashes($fullName) }}')"
+                                                            class="nks-btn nks-btn--danger nks-btn--sm">
+                                                        <i class="fa-solid fa-user-minus"></i>
+                                                    </button>
+                                                </td>
+                                            @endif
                                         </tr>
                                     @endforeach
                                 </tbody>
@@ -404,15 +416,18 @@
                 </div>
                 <footer class="nks-modal-foot">
                     <button type="button" wire:click="closeView" class="nks-btn nks-btn--outline">Close</button>
-                    <button type="button" wire:click="openEdit({{ $p['id'] }})" class="nks-btn nks-btn--primary">
-                        <i class="fa-solid fa-pen"></i>
-                        Edit project
-                    </button>
+                    @if ($canManageProjects)
+                        <button type="button" wire:click="openEdit({{ $p['id'] }})" class="nks-btn nks-btn--primary">
+                            <i class="fa-solid fa-pen"></i>
+                            Edit project
+                        </button>
+                    @endif
                 </footer>
             </div>
         </div>
     @endif
 
+    @if ($canManageProjects)
     {{-- Create modal --}}
     @if ($showCreate)
         <div class="nks-modal-backdrop" wire:click.self="closeCreate" @keydown.escape.window="$wire.closeCreate()">
@@ -724,5 +739,6 @@
                 </footer>
             </div>
         </div>
+    @endif
     @endif
 </div>
