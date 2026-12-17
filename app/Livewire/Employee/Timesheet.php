@@ -943,7 +943,7 @@ class Timesheet extends Component
             'date' => $deadline->format('d M Y'),
             'days' => $days,
             'late' => $days < 0,
-            'closed' => $rules->closedReason($this->monthStart()),
+            'closed' => app(TimesheetRulesService::class)->closedReason($this->monthStart()),
         ];
     }
 
