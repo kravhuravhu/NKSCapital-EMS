@@ -66,7 +66,7 @@ final class ClientTimesheetPdf
             if ($this->doc['employee'] === 'above') {
                 $employee();
             }
-            $this->paragraph($this->layout['name'], 'center', 13, true);
+            $this->paragraph(ClientTimesheetLayout::title($this->layout['name'], $fields['period']), 'center', 13, true);
             if ($this->doc['employee'] === 'below') {
                 $employee();
             }
@@ -411,8 +411,10 @@ final class ClientTimesheetPdf
                     $label = $this->lines($block['label'], $width, ['size'=>8,'bold'=>true]);
                     if ($signed) {
                         $text[] = 'Final approval ('.strtoupper($role).') · '.$approval->final_approver_name;
-                        $at = \Carbon\CarbonImmutable::parse($approval->final_approved_at, 'UTC')
-                            ->setTimezone(config('app.timezone'));
+                        $at = TimesheetPresentation::approvalTime([
+                            'final_approval_level' => $role,
+                            'final_approved_at' => $approval->final_approved_at,
+                        ], $role, config('app.timezone'));
                         $text[] = $at->format($block['format']).' '.$at->format(str_contains($block['format'], 'H:i') ? 'T' : 'H:i:s T');
                     } else {
                         if ($block['name']) {

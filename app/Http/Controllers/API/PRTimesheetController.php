@@ -272,6 +272,8 @@ class PRTimesheetController extends Controller
         ?string &$writtenPdf
     ): void {
         $approvedAt = now('UTC');
+        // The signed snapshot stores UTC. Eloquent's ordinary datetime columns use app time.
+        $localApproval = $approvedAt->copy()->setTimezone(config('app.timezone'));
         $timesheet->status = 'approved';
         $timesheet->final_approver_id = $actor->id;
         $timesheet->final_approver_name = $actor->full_name;
@@ -281,11 +283,11 @@ class PRTimesheetController extends Controller
         $timesheet->final_signature_png = $signature->signature_png;
 
         if ($level === 'l1') {
-            $timesheet->level1_approved_at = $approvedAt;
+            $timesheet->level1_approved_at = $localApproval;
             $timesheet->level1_approval_comment = $comment;
         } else {
             $timesheet->level2_approver_id = $actor->id;
-            $timesheet->level2_approved_at = $approvedAt;
+            $timesheet->level2_approved_at = $localApproval;
             $timesheet->level2_rejection_reason = null;
             $timesheet->level2_approval_comment = $comment;
         }
@@ -1381,7 +1383,7 @@ class PRTimesheetController extends Controller
                     'total_regular_hours' => $ts->total_regular_hours,
                     'total_overtime_hours' => $ts->total_overtime_hours,
                     'total_weekend_holiday_hours' => $ts->total_weekend_holiday_hours,
-                    'submitted_at' => $ts->created_at,
+                    'submitted_at' => $ts->submitted_at,
                     'level1_approved_at' => $ts->level1_approved_at,
                     'level2_approved_at' => $ts->level2_approved_at,
                     'final_approved_at' => $ts->approvedAt()?->toIso8601String(),

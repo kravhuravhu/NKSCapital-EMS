@@ -29,6 +29,19 @@ function timesheetDesigner(draft, saveUrl, labels) {
                 window.nksToast(type, title, message, type === 'success' ? 5200 : 8500)
             }
         },
+        get documentTitle() {
+            const period = draft.samples.period
+            const [month, year] = period.split(' ')
+            const fields = {period, month, year}
+            return this.settings.name.replace(/\[\[(period|month|year)\]\]/g, (_, key) => fields[key])
+        },
+        useMonthlyTitle() {
+            const name = this.settings.name.trim()
+            const fixed = /\b(January|February|March|April|May|June|July|August|September|October|November|December)(?: +\d{4})?\b/i
+            const title = fixed.test(name) ? name.replace(fixed, '[[period]]') : (name || 'Timesheet') + ' [[period]]'
+            if (title.length > 120) return this.notify('warning', 'Shorten the template name before adding the period.')
+            this.settings.name = title
+        },
         displayText(part) {
             return (this.settings[part].text || '').replace(/\[\[([a-z_]+)\]\]/g, (match, name) =>
                 Object.hasOwn(draft.samples, name) ? draft.samples[name] : match)

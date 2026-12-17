@@ -157,6 +157,7 @@ class Timesheet extends Component
                 'start_date' => substr((string) ($p['start_date'] ?? ''), 0, 10),
                 'end_date' => substr((string) ($p['end_date'] ?? ''), 0, 10),
                 'assigned_date' => $p['my_engagement']['assigned_date'] ?? null,
+                'assigned_until' => $p['my_engagement']['end_date'] ?? null,
             ])->values()->all();
     }
 
@@ -294,6 +295,8 @@ class Timesheet extends Component
         usort($loaded, fn ($a, $b) => strcmp($a['work_date'], $b['work_date']));
 
         $this->entries = $loaded;
+        // A guard can read these computed values before submit or recall changes status.
+        unset($this->isEditable, $this->deadlineInfo);
     }
 
     protected function loadOvertimeAndPolicy(): void
@@ -312,6 +315,13 @@ class Timesheet extends Component
     public function updatedMonthYear(): void
     {
         $this->monthYear = substr($this->monthYear, 0, 7);
+        $this->notes = '';
+        $this->flash = null;
+        $this->overtimeAuth = null;
+        $this->overtimeHistory = [];
+        $this->showOvertimeRequest = false;
+        $this->overtimeForm = [];
+        unset($this->submissionDeadline);
         $this->error = null;
         $this->loadLeaveDays();
         $this->loadTimesheet();
@@ -494,7 +504,7 @@ class Timesheet extends Component
 
     protected function guardEditable(): bool
     {
-        if ($this->isEditable) {
+        if ($this->getIsEditableProperty()) {
             return true;
         }
 
@@ -521,7 +531,7 @@ class Timesheet extends Component
     {
         return array_merge([
             'work_date' => $date,
-            'project_id' => $this->projects[0]['id'] ?? 'other',
+            'project_id' => \App\Services\TimesheetPresentation::projectForDate($this->projects, $date),
             'other_project' => '',
             'task_description' => '',
             'hours_worked' => '8.00',
@@ -910,6 +920,11 @@ class Timesheet extends Component
         return true;
     }
 
+    public function getSubmissionDeadlineProperty(): Carbon
+    {
+        return app(TimesheetRulesService::class)->deadline($this->monthStart());
+    }
+
     /** Deadline banner: when the sheet is due, or how late it is. Null once the sheet is with approvers. */
     public function getDeadlineInfoProperty(): ?array
     {
@@ -917,8 +932,7 @@ class Timesheet extends Component
             return null;
         }
 
-        $rules = app(TimesheetRulesService::class);
-        $deadline = $rules->deadline($this->monthStart());
+        $deadline = $this->submissionDeadline;
         $days = (int) now()->startOfDay()->diffInDays($deadline->copy()->startOfDay(), false);
 
         if ($this->monthStart()->gt(now()->startOfMonth())) {
@@ -1419,15 +1433,9 @@ class Timesheet extends Component
                 (int) ($this->overtimeAuth['project_id'] ?? 0) => $approvedDates === null ? $dailyLimit : ($approvedDates[$key] ?? 0),
             ];
             foreach ($budgets as $scope => $approved) {
-                $projectId = $scope ?: ($this->projects[0]['id'] ?? 'other');
-                $project = collect($this->projects)->firstWhere('id', $projectId);
-                if ((! empty($project['start_date']) && $key < $project['start_date'])
-                    || (! empty($project['end_date']) && $key > $project['end_date'])
-                    || (! empty($project['assigned_date']) && $key < $project['assigned_date'])) {
-                    if ($scope) {
-                        continue;
-                    }
-                    $projectId = 'other';
+                $projectId = \App\Services\TimesheetPresentation::projectForDate($this->projects, $key, (int) $scope);
+                if ($projectId === null) {
+                    continue;
                 }
                 $consumed = $scope ? $entries->where('project_id', $scope)
                     ->sum(fn ($row) => $this->hours($row['weekend_holiday_hours'] ?? 0)) : $logged;
@@ -1457,12 +1465,13 @@ class Timesheet extends Component
 
     public function render()
     {
-        $selection = $this->loading || !$this->isEditable ? null
+        $editable = $this->getIsEditableProperty();
+        $selection = $this->loading || !$editable ? null
             : \App\Services\TimesheetTemplateSelection::resolve(
                 auth()->user(), $this->entries, array_map('intval', array_column($this->projects, 'id'))
             );
 
-        return view('livewire.employee.timesheet', ['selection' => $selection])
+        return view('livewire.employee.timesheet', ['selection' => $selection, 'editable' => $editable])
             ->layout('layouts.portal', ['title' => 'Timesheets', 'breadcrumb' => 'Timesheets']);
     }
 }

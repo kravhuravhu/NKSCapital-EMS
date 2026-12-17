@@ -55,7 +55,7 @@ final class ClientTimesheetLayout
     public static function defaults(string $company): array
     {
         return [
-            'name' => 'Timesheet',
+            'name' => '[[period]] Timesheet',
             'orientation' => 'portrait',
             'header' => ['type' => 'text', 'text' => $company, 'align' => 'left', 'width_percent' => 30],
             'watermark' => [
@@ -65,6 +65,12 @@ final class ClientTimesheetLayout
             'footer' => ['text' => null, 'align' => 'center', 'page_numbers' => true],
             'columns' => self::COLUMNS,
         ];
+    }
+
+    public static function title(string $name, string $period): string
+    {
+        [$month, $year] = array_pad(explode(' ', trim($period), 2), 2, '');
+        return strtr($name, ['[[period]]' => $period, '[[month]]' => $month, '[[year]]' => $year]);
     }
 
     // The server keeps image bytes separate from editable layout fields.
@@ -104,7 +110,7 @@ final class ClientTimesheetLayout
             'settings.footer.page_numbers' => ['required', 'boolean'],
             'settings.columns' => ['required', 'array', 'list', 'contains:date,total'],
             'settings.columns.*' => ['required', 'string', 'distinct', Rule::in(self::COLUMNS)],
-        ])->validate();
+        ], [], ['settings.name' => 'template name'])->validate();
 
         $settings = $data['settings'];
         if (isset($settings['document'])) {

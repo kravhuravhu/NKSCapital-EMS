@@ -4,6 +4,39 @@ namespace App\Services;
 
 final class TimesheetPresentation
 {
+    /** Also handles older signed records whose level timestamp was stored in UTC. */
+    public static function approvalTime(array $sheet, string $level, string $zone): ?\DateTimeImmutable
+    {
+        $final = strtolower($sheet['final_approval_level'] ?? '') === $level;
+        $snapshot = $final ? ($sheet['final_approved_at'] ?? null) : null;
+        $value = $snapshot ?: ($sheet[$level === 'l1' ? 'level1_approved_at' : 'level2_approved_at'] ?? null);
+        if (!$value) {
+            return null;
+        }
+
+        $local = new \DateTimeZone($zone);
+        return (new \DateTimeImmutable($value, $snapshot ? new \DateTimeZone('UTC') : $local))->setTimezone($local);
+    }
+
+    /** Pick an eligible default without widening a project-specific approval. */
+    public static function projectForDate(array $projects, string $date, int $scope = 0): int|string|null
+    {
+        foreach ($projects as $project) {
+            if ($scope && (int) $project['id'] !== $scope) {
+                continue;
+            }
+            if ((!empty($project['start_date']) && $date < $project['start_date'])
+                || (!empty($project['end_date']) && $date > $project['end_date'])
+                || (!empty($project['assigned_date']) && $date < $project['assigned_date'])
+                || (!empty($project['assigned_until']) && $date > $project['assigned_until'])) {
+                continue;
+            }
+            return $project['id'];
+        }
+
+        return $scope ? null : 'other';
+    }
+
     public static function finalizedAtL1(array $sheet): bool
     {
         return ($sheet['status'] ?? '') === 'approved'
