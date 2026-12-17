@@ -52,3 +52,26 @@ async function main() {
     await check('restore', 200, {revision:4, history:[]}, 'Layout restored')
 }
 main().catch(error => { console.error(error); process.exitCode = 1 })
+
+function checkMonthlyLayout() {
+    const context = {}
+    vm.runInNewContext(script, context)
+    const editor = context.timesheetDesigner({
+        samples: {period:'November 2026'}, appearance:{},
+        settings: {name:'QA-December Timesheet', header:{}, footer:{}, watermark:{type:'none'},
+            document:{order:['l1'], blocks:{l1:{visible:true, position:'notes'}}, page_break:'new'}}
+    }, '/test', {})
+    assert.equal(editor.documentTitle, 'QA-December Timesheet')
+    editor.useMonthlyTitle()
+    assert.equal(editor.settings.name, 'QA-[[period]] Timesheet')
+    assert.equal(editor.documentTitle, 'QA-November 2026 Timesheet')
+    assert.equal(editor.dirty, true)
+    editor.settings.name = '[[year]] / [[month]]'
+    assert.equal(editor.documentTitle, '2026 / November')
+    assert.equal(editor.slots('notes', 2).length, 1)
+    editor.doc.page_break = 'auto'
+    assert.equal(editor.slots('notes', 1).length, 1)
+    assert.equal(editor.slots('notes', 2).length, 0)
+    console.log('PASS monthly title and signature page selection')
+}
+checkMonthlyLayout()

@@ -128,6 +128,7 @@
                                         ? \Carbon\Carbon::parse($row['month_year'])
                                         : null;
                                     $hours = \App\Services\TimesheetPresentation::summary($row);
+                                    $submittedAt = $workflow === 'pr' ? ($row['submitted_at'] ?? null) : ($row['created_at'] ?? null);
                                     $approvedAt = $row['final_approved_at']
                                         ?? $row['level2_approved_at']
                                         ?? $row['client_signature_date']
@@ -147,10 +148,10 @@
                                     <td>{{ \App\Livewire\Employee\Timesheet::formatHours($hours['weekend']) }}</td>
                                     <td><strong>{{ \App\Livewire\Employee\Timesheet::formatHours($hours['total']) }}</strong></td>
                                     <td>
-                                        {{ ! empty($row['created_at']) ? \Carbon\Carbon::parse($row['created_at'])->format('d M Y') : '—' }}
+                                        {{ $submittedAt ? \Carbon\Carbon::parse($submittedAt)->setTimezone(config('app.timezone'))->format('d M Y') : '—' }}
                                     </td>
                                     <td>
-                                        {{ $approvedAt ? \Carbon\Carbon::parse($approvedAt)->format('d M Y') : '—' }}
+                                        {{ $approvedAt ? \Carbon\Carbon::parse($approvedAt, !empty($row['final_approved_at']) ? 'UTC' : config('app.timezone'))->setTimezone(config('app.timezone'))->format('d M Y') : '—' }}
                                     </td>
                                     <td>
                                         <button type="button" wire:click.stop="view({{ $row['id'] }})" class="tsh-open-btn">
@@ -260,8 +261,8 @@
                                     <span>
                                         @if (! empty($ts['level1_approver']))
                                             {{ $ts['level1_approver']['first_name'] ?? '' }} {{ $ts['level1_approver']['last_name'] ?? '' }}
-                                            @if (! empty($ts['level1_approved_at']))
-                                                &middot; {{ \Carbon\Carbon::parse($ts['level1_approved_at'])->format('d M Y H:i') }}
+                                            @if ($approvalTime = \App\Services\TimesheetPresentation::approvalTime($ts, 'l1', config('app.timezone')))
+                                                &middot; {{ $approvalTime->format('d M Y H:i T') }}
                                             @endif
                                         @else
                                             Pending
@@ -280,8 +281,8 @@
                                             Pending
                                         @elseif (! empty($ts['level2_approver']))
                                             {{ $ts['level2_approver']['first_name'] ?? '' }} {{ $ts['level2_approver']['last_name'] ?? '' }}
-                                            @if (! empty($ts['level2_approved_at']))
-                                                &middot; {{ \Carbon\Carbon::parse($ts['level2_approved_at'])->format('d M Y H:i') }}
+                                            @if ($approvalTime = \App\Services\TimesheetPresentation::approvalTime($ts, 'l2', config('app.timezone')))
+                                                &middot; {{ $approvalTime->format('d M Y H:i T') }}
                                             @endif
                                         @else
                                             Pending

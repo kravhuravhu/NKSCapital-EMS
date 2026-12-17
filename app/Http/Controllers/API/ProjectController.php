@@ -139,7 +139,7 @@ class ProjectController extends Controller
                         'user' => $assignment->user,
                         'role' => $assignment->role,
                         'allocation' => $assignment->allocation_percentage,
-                        'assigned_date' => $assignment->assigned_date,
+                        'assigned_date' => $assignment->assigned_date?->toDateString(),
                     ];
                 }),
             ],

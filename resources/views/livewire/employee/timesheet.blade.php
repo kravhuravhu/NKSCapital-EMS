@@ -24,7 +24,7 @@
                 </span>
 
                 <span class="ts-header-deadline">
-                    Deadline: {{ \Carbon\Carbon::parse($monthYear)->endOfMonth()->format('d F Y') }}
+                    Deadline: {{ $this->submissionDeadline->format('d F Y') }}
                 </span>
 
                 <input type="month" wire:model.live="monthYear" class="ts-header-month">
@@ -59,7 +59,7 @@
                     {{ $timesheet['rejection_reason'] ?? 'No reason was given.' }}
                     Update the rows and submit again.
                 </x-nks.notice>
-            @elseif ($timesheet && $workflow === 'pr' && ! $this->isEditable)
+            @elseif ($timesheet && $workflow === 'pr' && ! $editable)
                 <x-nks.notice icon="fa-solid fa-lock" title="Timesheet locked">
                     This timesheet is {{ str_replace('_', ' ', $timesheet['status']) }} and cannot be edited.
                     @if (in_array($timesheet['status'], ['pending_l1', 'pending_l2'], true))
@@ -233,7 +233,7 @@
                                 @endphp
                                 <tr wire:key="entry-{{ $index }}" class="{{ $isWh ? 'is-weekend-row' : '' }}">
                                     <td class="ts-td-date">
-                                        @if ($this->isEditable)
+                                        @if ($editable)
                                             <input type="date"
                                                    wire:model.blur="entries.{{ $index }}.work_date"
                                                    min="{{ \Carbon\Carbon::parse($monthYear . '-01')->format('Y-m-d') }}"
@@ -249,7 +249,7 @@
                                     <td>
                                         <select wire:model.live="entries.{{ $index }}.project_id"
                                                 class="ts-cell-input"
-                                                @disabled(! $this->isEditable)>
+                                                @disabled(! $editable)>
                                             <option value="">Select project</option>
                                             @foreach ($projects as $assigned)
                                                 <option value="{{ $assigned['id'] }}">
@@ -261,7 +261,7 @@
                                         @if (($entry['project_id'] ?? null) === 'other')
                                             <input type="text" wire:model="entries.{{ $index }}.other_project"
                                                    class="ts-cell-input mt-1" aria-label="Project or task name"
-                                                   placeholder="Enter project or task name" @disabled(! $this->isEditable)>
+                                                   placeholder="Enter project or task name" @disabled(! $editable)>
                                         @endif
                                     </td>
                                     <td>
@@ -269,14 +269,14 @@
                                                wire:model="entries.{{ $index }}.task_description"
                                                class="ts-cell-input"
                                                placeholder="What did you work on?"
-                                               @disabled(! $this->isEditable)>
+                                               @disabled(! $editable)>
                                     </td>
                                     <td style="text-align: center;">
                                         <input type="checkbox"
                                                wire:model="entries.{{ $index }}.is_wfh"
                                                class="ts-wfh-check"
                                                title="Worked from home"
-                                               @disabled(! $this->isEditable || ! ($policy['allow_wfh'] ?? true))>
+                                               @disabled(! $editable || ! ($policy['allow_wfh'] ?? true))>
                                     </td>
                                     {{-- Standard Hours --}}
                                     <td>
@@ -295,7 +295,7 @@
                                                    wire:model.live.debounce.400ms="entries.{{ $index }}.hours_worked"
                                                    class="ts-cell-input ts-cell-input--hours"
                                                    placeholder="0.00"
-                                                   @disabled(! $this->isEditable)>
+                                                   @disabled(! $editable)>
                                         @endif
                                     </td>
                                     {{-- Overtime --}}
@@ -317,7 +317,7 @@
                                                    placeholder="0.00"
                                                    wire:click="openOvertimeRequest"
                                                    title="{{ ! $canLogOt ? 'Overtime beyond 160h requires manager pre-approval. Click Request Pre-Approval below.' : 'Overtime hours' }}"
-                                                   @disabled(! $this->isEditable || ! $canLogOt)>
+                                                   @disabled(! $editable || ! $canLogOt)>
                                         @endif
                                     </td>
                                     {{-- Weekend / Holiday --}}
@@ -328,7 +328,7 @@
                                                    class="ts-cell-input ts-cell-input--hours {{ ! $canLogWh ? 'ts-cell-input--disabled' : '' }}"
                                                    placeholder="0.00"
                                                    title="{{ ! $canLogWh ? 'Request manager pre-approval before logging weekend or public holiday hours.' : 'Weekend / public holiday hours' }}"
-                                                   @disabled(! $this->isEditable || ! $canLogWh)>
+                                                   @disabled(! $editable || ! $canLogWh)>
                                         @else
                                             <div class="ts-weekend-lock"
                                                  title="Only available on weekends and public holidays.">
@@ -345,7 +345,7 @@
                                         {{ self::formatHours((float) str_replace(',', '.', $entry['hours_worked']) + (float) str_replace(',', '.', $entry['overtime_hours']) + (float) str_replace(',', '.', $entry['weekend_holiday_hours'] ?? 0)) }}
                                     </td>
                                     <td>
-                                        @if ($this->isEditable)
+                                        @if ($editable)
                                             <div class="ts-row-actions">
                                                 <button type="button"
                                                         wire:click="duplicateRow({{ $index }})"
@@ -386,7 +386,7 @@
                 </table>
             </div>
 
-            @if ($this->isEditable)
+            @if ($editable)
                 <div class="ts-toolbar" role="group" aria-label="Timesheet row actions">
                     <button type="button" wire:click="addRow" class="nks-btn nks-btn--outline nks-btn--sm">
                         <i class="fa-solid fa-plus"></i>
@@ -420,7 +420,7 @@
                     <h3 class="ts-bottom-title">Additional Notes <span>(Optional)</span></h3>
                     <textarea wire:model="notes"
                               class="ts-bottom-textarea"
-                              @disabled(! $this->isEditable)
+                              @disabled(! $editable)
                               placeholder="Anything the approver should know about this month"></textarea>
                 </div>
 
@@ -450,7 +450,7 @@
                             @else
                                 @php $psStatus = $timesheet['status'] ?? 'draft'; @endphp
 
-                                @if ($this->isEditable)
+                                @if ($editable)
                                     <button type="button" wire:click="saveDraft"
                                             class="nks-btn nks-btn--outline nks-btn--sm"
                                             wire:loading.attr="disabled" wire:target="saveDraft,generateTemplate">
@@ -521,7 +521,7 @@
                                 @endif
                             @endif
                         @else
-                            @if ($this->isEditable)
+                            @if ($editable)
                                 <button type="button" wire:click="saveDraft"
                                         class="nks-btn nks-btn--outline nks-btn--sm"
                                         wire:loading.attr="disabled" wire:target="saveDraft,submitForApproval">
@@ -565,13 +565,13 @@
                             @elseif (collect($overtimeHistory)->contains('status', 'pending'))
                                 &middot; pre-approval request is pending manager review
                             @elseif (($policy['require_overtime_pre_approval'] ?? true) || ($policy['require_weekend_holiday_pre_approval'] ?? true))
-                                &middot; locked until latest approval byyour manager
+                                &middot; locked until your manager approves extra hours
                             @else
                                 &middot; pre-approval not required
                             @endif
                         </span>
                     </div>
-                    @if ($this->isEditable)
+                    @if ($editable)
                         <button type="button" wire:click="openOvertimeRequest" class="nks-btn nks-btn--outline nks-btn--sm">
                             <i class="fa-solid fa-paper-plane"></i>
                             Request Pre-Approval
@@ -947,7 +947,7 @@
                 </header>
                 <div class="nks-modal-body">
                     <p style="font-size: 12px; color: var(--nks-muted); margin-bottom: 14px;">
-                        Overtime for {{ \Carbon\Carbon::parse($monthYear)->format('F Y') }} must be latest approval byyour manager before you can log overtime hours.
+                        Overtime for {{ \Carbon\Carbon::parse($monthYear)->format('F Y') }} requires your manager’s approval before you can log overtime hours.
                     </p>
                     @include('livewire.shared.overtime-dates', [
                         'dateOptions' => $this->overtimeDateOptions($monthYear, (int) auth()->id()),

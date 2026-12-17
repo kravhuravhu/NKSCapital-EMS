@@ -107,6 +107,12 @@
                 </div>
                 <fieldset x-bind:disabled="busy">
                     <label>Template name<input required maxlength="120" x-model="settings.name" x-on:invalid="notify('warning', 'Template name required')"></label>
+                    <small>Printed title supports [[month]], [[year]] and [[period]] (month and year).</small>
+                    <button type="button" x-show="!settings.name.includes('[[')" x-on:click="useMonthlyTitle()">Use timesheet month and year</button>
+                    <small x-show="separate">Signatures start on a separate page.</small>
+                    <button type="button" x-show="separate" x-on:click="doc.page_break = 'auto'">Fit signatures below the table when space allows</button>
+                    <button type="button" x-show="doc.order.some(role => doc.blocks[role].format !== 'd M Y')"
+                            x-on:click="doc.order.forEach(role => doc.blocks[role].format = 'd M Y')">Use 14 Dec 2026 date style for all signatures</button>
                     <label>Page orientation
                         <select x-model="settings.orientation"><option value="portrait">Portrait</option><option value="landscape">Landscape</option></select>
                     </label>
@@ -328,7 +334,7 @@
                     </div>
                     @if ($page === 1)
                     <div x-show="doc.employee === 'above'" :style="{textAlign:doc.employee_align}">QA-Employee · December 2026</div>
-                    <h2 x-text="settings.name"></h2>
+                    <h2 x-text="documentTitle"></h2>
                     <div x-show="doc.employee === 'below'" :style="{textAlign:doc.employee_align}">QA-Employee · December 2026</div>
                     <div x-show="doc.notes === 'before'" :style="{textAlign:doc.notes_align}">QA-Notes · Monthly work summary</div>
                     <table>
@@ -345,7 +351,7 @@
                         </tbody>
                     </table>
                     @else
-                        <h2 x-text="settings.name"></h2>
+                        <h2 x-text="documentTitle"></h2>
                         <div>QA-Employee · Signatures · Sample only</div>
                     @endif
                     @include('admin.timesheet-signature-preview', ['zone' => 'totals'])
