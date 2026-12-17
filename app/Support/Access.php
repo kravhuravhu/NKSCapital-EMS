@@ -18,6 +18,18 @@ class Access
 {
     public const ORG_WIDE = ['super_admin', 'admin', 'director', 'operational_manager'];
 
+    public static function canAdministerProjects(?User $user): bool
+    {
+        return RoleCheck::has($user, ['admin', 'super_admin']);
+    }
+
+    // Manager endpoints still enforce ownership and direct-report checks.
+    public static function canManageOwnProjects(?User $user): bool
+    {
+        return self::canAdministerProjects($user)
+            || (!self::isOrgWide($user) && RoleCheck::has($user, ['manager']));
+    }
+
     public static function isOrgWide(?User $user): bool
     {
         return RoleCheck::has($user, self::ORG_WIDE);

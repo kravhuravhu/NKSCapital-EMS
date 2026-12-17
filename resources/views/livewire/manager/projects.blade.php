@@ -218,7 +218,7 @@
 
                     <div class="mp-assignments-head">
                         <h4>Assigned Team ({{ count($assigned) }})</h4>
-                        @if ($isProjectManager)
+                        @if ($canManageTeam && $isProjectManager)
                             <button type="button"
                                     wire:click="openAssign"
                                     class="nks-btn nks-btn--primary nks-btn--sm">
@@ -272,7 +272,7 @@
                                                 {{ !empty($row['assigned_date']) ? \Carbon\Carbon::parse($row['assigned_date'])->format('d M Y') : '—' }}
                                             </td>
                                             <td>
-                                                @if ($isProjectManager)
+                                                @if ($canManageTeam && $isProjectManager)
                                                     <button type="button"
                                                             wire:click="openRemove({{ $user['id'] ?? 0 }}, '{{ addslashes($fullName) }}')"
                                                             class="mp-remove-btn"
@@ -289,7 +289,7 @@
                                                             title="Onboarding">
                                                         <i class="fa-solid fa-list-check"></i>
                                                     </button>
-                                                    @if ($isProjectManager)
+                                                    @if ($canManageTeam && $isProjectManager)
                                                         <button type="button"
                                                                 wire:click="openRemove({{ $user['id'] ?? 0 }}, '{{ addslashes($fullName) }}')"
                                                                 class="mp-remove-btn"
@@ -315,7 +315,7 @@
         </div>
     @endif
 
-    @if ($showAssign)
+    @if ($canManageTeam && $showAssign)
         <div class="mp-modal-backdrop" wire:click.self="closeAssign">
             <div class="mp-modal">
                 <header class="mp-modal-head">
@@ -401,7 +401,7 @@
         </div>
     @endif
 
-    @if ($showRemove)
+    @if ($canManageTeam && $showRemove)
         <div class="mp-modal-backdrop" wire:click.self="closeRemove">
             <div class="mp-modal">
                 <header class="mp-modal-head">

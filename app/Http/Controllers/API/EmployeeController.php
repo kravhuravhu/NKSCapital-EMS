@@ -441,6 +441,12 @@ class EmployeeController extends Controller
             ], 403);
         }
 
+        $mayAssignProject = Access::canAdministerProjects($authUser);
+        if (!$mayAssignProject && $request->has('project_id')
+            && (string) $request->input('project_id') !== (string) $user->project_id) {
+            return response()->json(['status' => 'error', 'message' => 'Only administrators can change project assignments.'], 403);
+        }
+
         $validator = Validator::make($request->all(), [
             'first_name' => 'sometimes|string|max:255',
             'last_name' => 'sometimes|string|max:255',
@@ -515,7 +521,7 @@ class EmployeeController extends Controller
 
         $user->update($request->only($fields));
 
-        if ($nextType === 'pr' && $nextProject) {
+        if ($mayAssignProject && $nextType === 'pr' && $nextProject) {
             $assignmentCreated = $this->ensurePrimaryProjectAssignment($user, (int) $nextProject, $authUser);
             if ($assignmentCreated) {
                 AuditService::log(
@@ -843,6 +849,14 @@ class EmployeeController extends Controller
      */
     public function assignProject(Request $request)
     {
+        // Check permission
+        if (! Access::canAdministerProjects(Auth::user())) {
+            return response()->json([
+                'status' => 'error',
+                'message' => 'Unauthorized to assign projects'
+            ], 403);
+        }
+
         $validator = Validator::make($request->all(), [
             'user_id' => 'required|exists:users,id',
             'project_id' => 'required|exists:projects,id',
@@ -854,14 +868,6 @@ class EmployeeController extends Controller
                 'message' => 'Validation failed',
                 'errors' => $validator->errors()
             ], 422);
-        }
-
-        // Check permission
-        if (! Access::isOrgWide(Auth::user())) {
-            return response()->json([
-                'status' => 'error',
-                'message' => 'Unauthorized to assign projects'
-            ], 403);
         }
 
         $user = User::findOrFail($request->user_id);

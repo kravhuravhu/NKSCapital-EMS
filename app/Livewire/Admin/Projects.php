@@ -2,6 +2,7 @@
 
 namespace App\Livewire\Admin;
 
+use App\Support\Access;
 use App\Support\Api;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\Auth;
@@ -81,6 +82,10 @@ class Projects extends Component
         $cl = Api::get('/client/list', ['is_active' => 1, 'per_page' => 200]);
         if ($cl['ok']) {
             $this->clients = $cl['data']['data'] ?? [];
+        }
+
+        if (! Access::canAdministerProjects(Auth::user())) {
+            return;
         }
 
         $usr = Api::get('/employee/list', ['is_active' => 1, 'per_page' => 300]);
@@ -234,6 +239,8 @@ class Projects extends Component
 
     public function openCreate(): void
     {
+        abort_unless(Access::canAdministerProjects(Auth::user()), 403);
+
         $this->resetCreateForm();
         $this->error = null;
         $this->showCreate = true;
@@ -246,6 +253,8 @@ class Projects extends Component
 
     public function submitCreate(): void
     {
+        abort_unless(Access::canAdministerProjects(Auth::user()), 403);
+
         $this->error = null;
         $this->flash = null;
 
@@ -275,6 +284,8 @@ class Projects extends Component
 
     public function openEdit(int $id): void
     {
+        abort_unless(Access::canAdministerProjects(Auth::user()), 403);
+
         $row = collect($this->projects)->firstWhere('id', $id);
 
         if (! $row) {
@@ -311,6 +322,8 @@ class Projects extends Component
 
     public function submitEdit(): void
     {
+        abort_unless(Access::canAdministerProjects(Auth::user()), 403);
+
         $this->error = null;
         if (! $this->editId) return;
 
@@ -332,6 +345,8 @@ class Projects extends Component
 
     public function openAssignManager(int $projectId, ?int $currentManagerId = null): void
     {
+        abort_unless(Access::canAdministerProjects(Auth::user()), 403);
+
         $this->assignManagerProjectId = $projectId;
         $this->assignManagerId = $currentManagerId ? (string) $currentManagerId : '';
         $this->error = null;
@@ -347,6 +362,8 @@ class Projects extends Component
 
     public function submitAssignManager(): void
     {
+        abort_unless(Access::canAdministerProjects(Auth::user()), 403);
+
         $this->error = null;
         $this->flash = null;
 
@@ -402,6 +419,8 @@ class Projects extends Component
 
     public function openAssignEmployee(int $projectId): void
     {
+        abort_unless(Access::canAdministerProjects(Auth::user()), 403);
+
         $this->assignEmpProjectId = $projectId;
         $this->assignEmpForm = [
             'user_id' => '',
@@ -423,6 +442,8 @@ class Projects extends Component
 
     public function submitAssignEmployee(): void
     {
+        abort_unless(Access::canAdministerProjects(Auth::user()), 403);
+
         $this->error = null;
         $this->flash = null;
 
@@ -464,6 +485,8 @@ class Projects extends Component
 
     public function openRemoveEmployee(int $projectId, int $userId, string $name): void
     {
+        abort_unless(Access::canAdministerProjects(Auth::user()), 403);
+
         $this->removeProjectId = $projectId;
         $this->removeUserId = $userId;
         $this->removeName = $name;
@@ -481,6 +504,8 @@ class Projects extends Component
 
     public function submitRemoveEmployee(): void
     {
+        abort_unless(Access::canAdministerProjects(Auth::user()), 403);
+
         $this->error = null;
         $this->flash = null;
 
@@ -506,6 +531,8 @@ class Projects extends Component
 
     public function openArchive(int $id): void
     {
+        abort_unless(Access::canAdministerProjects(Auth::user()), 403);
+
         $row = collect($this->projects)->firstWhere('id', $id);
 
         if (! $row) {
@@ -531,6 +558,8 @@ class Projects extends Component
 
     public function submitArchive(): void
     {
+        abort_unless(Access::canAdministerProjects(Auth::user()), 403);
+
         $this->error = null;
 
         if (empty($this->archivePassword)) {
@@ -598,7 +627,9 @@ class Projects extends Component
 
     public function render()
     {
-        return view('livewire.admin.projects')
+        return view('livewire.admin.projects', [
+            'canManageProjects' => Access::canAdministerProjects(Auth::user()),
+        ])
             ->layout('layouts.portal', ['title' => 'Projects', 'breadcrumb' => 'Projects']);
     }
 }
