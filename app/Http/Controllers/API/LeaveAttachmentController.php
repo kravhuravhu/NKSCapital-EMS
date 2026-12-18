@@ -4,8 +4,7 @@ namespace App\Http\Controllers\API;
 
 use App\Http\Controllers\Controller;
 use App\Models\LeaveRequest;
-use App\Models\LeaveConfig;
-use App\Models\Notification;
+use Illuminate\Support\Facades\DB;
 use App\Services\AuditService;
 use App\Services\LeaveProofService;
 use Illuminate\Http\Request;
@@ -44,46 +43,41 @@ class LeaveAttachmentController extends Controller
             ], 422);
         }
 
-        $leaveRequest = LeaveRequest::where('user_id', $user->id)
-            ->findOrFail($leaveRequestId);
+        $path = null;
+        try {
+            $leaveRequest = DB::transaction(function () use ($user, $leaveRequestId, $request, &$path) {
+                $leave = LeaveRequest::where('user_id', $user->id)->lockForUpdate()->findOrFail($leaveRequestId);
+                if ($leave->status !== 'approved_pending_proof' || $leave->proof_uploaded_at || $leave->attachment_path) {
+                    return null;
+                }
 
-        if (!in_array($leaveRequest->status, ['approved_pending_proof', 'partially_approved', 'approved'])) {
-            return response()->json([
-                'status' => 'error',
-                'message' => 'This leave request does not require proof upload',
-                'current_status' => $leaveRequest->status,
-            ], 422);
+                $file = $request->file('attachment');
+                $hash = hash_file('sha256', $file->getRealPath());
+                $path = $file->store('leave-attachments', 'local');
+                abort_unless($path && $hash, 500, 'Unable to save supporting document.');
+                $this->proofService->markProofUploaded($leave, $path, $hash);
+                AuditService::log(
+                    action: 'LEAVE_PROOF_UPLOADED',
+                    tableName: 'leave_requests',
+                    recordId: $leave->id,
+                    newValues: ['attachment_hash' => $hash],
+                    logType: 'success'
+                );
+
+                return $leave->refresh();
+            });
+        } catch (\Throwable $error) {
+            if ($path) {
+                Storage::disk('local')->delete($path);
+            }
+            throw $error;
         }
 
-        $file = $request->file('attachment');
-        $filename = 'leave-proof-' . $leaveRequest->id . '-' . time() . '.' . $file->getClientOriginalExtension();
-        $path = $file->storeAs('leave-attachments', $filename, 'public');
-        $hash = hash_file('sha256', $file->getRealPath());
-
-        $this->proofService->markProofUploaded($leaveRequest, $path, $hash);
-
-        AuditService::log(
-            action: 'LEAVE_PROOF_UPLOADED',
-            tableName: 'leave_requests',
-            recordId: $leaveRequest->id,
-            newValues: [
-                'attachment_path' => $path,
-                'attachment_hash' => $hash,
-            ],
-            logType: 'success'
-        );
-
-        $reviewerId = $leaveRequest->approved_by ?: $user->manager_id;
-
-        if ($reviewerId && (int) $reviewerId !== (int) $user->id) {
-            Notification::create([
-                'user_id' => $reviewerId,
-                'type' => 'LEAVE_PROOF_UPLOADED',
-                'title' => 'Leave Proof Awaiting Review',
-                'message' => "{$user->full_name} uploaded proof for {$leaveRequest->leave_type} leave ({$leaveRequest->start_date->format('d M')} to {$leaveRequest->end_date->format('d M Y')}).",
-                'reference_id' => $leaveRequest->id,
-                'reference_type' => LeaveRequest::class,
-            ]);
+        if (!$leaveRequest) {
+            return response()->json([
+                'status' => 'error',
+                'message' => 'This request is no longer waiting for an upload.',
+            ], 422);
         }
 
         return response()->json([
@@ -91,8 +85,8 @@ class LeaveAttachmentController extends Controller
             'message' => 'Proof uploaded successfully. Awaiting manager review.',
             'data' => [
                 'leave_request_id' => $leaveRequest->id,
-                'status' => $leaveRequest->fresh()->status,
-                'proof_uploaded_at' => $leaveRequest->fresh()->proof_uploaded_at,
+                'status' => $leaveRequest->status,
+                'proof_uploaded_at' => $leaveRequest->proof_uploaded_at,
             ]
         ], 200);
     }
@@ -112,57 +106,39 @@ class LeaveAttachmentController extends Controller
             ], 403);
         }
 
-        $leaveRequest = LeaveRequest::findOrFail($leaveRequestId);
+        return DB::transaction(function () use ($user, $leaveRequestId) {
+            $leave = LeaveRequest::lockForUpdate()->findOrFail($leaveRequestId);
+            if (!Access::canManageEmployee($user, $leave->user_id, 'leave')) {
+                return response()->json(['status' => 'error', 'message' => 'This employee is not in your team.'], 403);
+            }
 
-        if (!Access::canManageEmployee($user, $leaveRequest->user_id, 'leave')) {
+            if ($leave->status !== 'approved_pending_proof' || !$leave->proof_uploaded_at
+                || !$leave->attachment_path || !$this->proofDisk($leave)->exists($leave->attachment_path)) {
+                return response()->json(['status' => 'error', 'message' => 'No proof is available for review.'], 422);
+            }
+
+            $this->proofService->approveProof($leave, $user);
+            AuditService::log(
+                action: 'LEAVE_PROOF_APPROVED',
+                tableName: 'leave_requests',
+                recordId: $leave->id,
+                oldValues: ['status' => 'approved_pending_proof'],
+                newValues: ['status' => 'approved', 'proof_approved_by' => $user->id]
+            );
+
             return response()->json([
-                'status' => 'error',
-                'message' => 'This employee is not in your team.',
-            ], 403);
-        }
+                'status' => 'success',
+                'message' => 'Proof approved. Leave fully approved.',
+                'data' => $leave->fresh(),
+            ]);
+        });
+    }
 
-        if ($leaveRequest->status !== 'approved_pending_proof') {
-            return response()->json([
-                'status' => 'error',
-                'message' => 'This leave is not waiting for proof review.',
-                'current_status' => $leaveRequest->status,
-            ], 422);
-        }
-
-        if (empty($leaveRequest->proof_uploaded_at)) {
-            return response()->json([
-                'status' => 'error',
-                'message' => 'No proof uploaded yet'
-            ], 422);
-        }
-
-        $this->proofService->approveProof($leaveRequest, $user);
-
-        AuditService::log(
-            action: 'LEAVE_PROOF_APPROVED',
-            tableName: 'leave_requests',
-            recordId: $leaveRequest->id,
-            oldValues: ['status' => $leaveRequest->getOriginal('status')],
-            newValues: [
-                'status' => 'approved',
-                'proof_approved_by' => $user->id,
-            ]
-        );
-
-        Notification::create([
-            'user_id' => $leaveRequest->user_id,
-            'type' => 'LEAVE_PROOF_APPROVED',
-            'title' => 'Leave Proof Approved',
-            'message' => "Your proof for {$leaveRequest->leave_type} leave ({$leaveRequest->start_date->format('d M')} to {$leaveRequest->end_date->format('d M Y')}) was accepted. The leave is now fully approved.",
-            'reference_id' => $leaveRequest->id,
-            'reference_type' => LeaveRequest::class,
-        ]);
-
-        return response()->json([
-            'status' => 'success',
-            'message' => 'Proof approved. Leave fully approved.',
-            'data' => $leaveRequest->fresh(),
-        ], 200);
+    private function proofDisk(LeaveRequest $leave)
+    {
+        // Only historical records may refer to a public file.
+        $legacy = preg_match('~^leave-attachments/leave-(?:attachment|proof)-[0-9]+-[0-9]+\.[a-z0-9]+$~iD', $leave->attachment_path);
+        return Storage::disk($legacy ? 'public' : 'local');
     }
 
     /**
@@ -175,15 +151,19 @@ class LeaveAttachmentController extends Controller
         $leaveRequest = LeaveRequest::findOrFail($leaveRequestId);
 
         if ($user->id !== $leaveRequest->user_id
-            && !Access::canManageEmployee($user, $leaveRequest->user_id, 'leave')) {
+            && (!RoleCheck::has($user, ['manager', 'director', 'admin', 'super_admin'])
+                || !Access::canManageEmployee($user, $leaveRequest->user_id, 'leave'))) {
             return response()->json(['status' => 'error', 'message' => 'Not allowed to view this proof.'], 403);
         }
 
-        if (!$leaveRequest->attachment_path || !Storage::disk('public')->exists($leaveRequest->attachment_path)) {
+        if (!$leaveRequest->attachment_path || !$this->proofDisk($leaveRequest)->exists($leaveRequest->attachment_path)) {
             return response()->json(['status' => 'error', 'message' => 'No proof file found for this request.'], 404);
         }
 
-        return Storage::disk('public')->download($leaveRequest->attachment_path);
+        return $this->proofDisk($leaveRequest)->download($leaveRequest->attachment_path, null, [
+            'Cache-Control' => 'private, no-store',
+            'X-Content-Type-Options' => 'nosniff',
+        ]);
     }
 
     /**
@@ -195,7 +175,8 @@ class LeaveAttachmentController extends Controller
         $leaveRequest = LeaveRequest::findOrFail($leaveRequestId);
 
         if ($user->id !== $leaveRequest->user_id
-            && !Access::canManageEmployee($user, $leaveRequest->user_id, 'leave')) {
+            && (!RoleCheck::has($user, ['manager', 'director', 'admin', 'super_admin'])
+                || !Access::canManageEmployee($user, $leaveRequest->user_id, 'leave'))) {
             return response()->json(['status' => 'error', 'message' => 'Unauthorized'], 403);
         }
 

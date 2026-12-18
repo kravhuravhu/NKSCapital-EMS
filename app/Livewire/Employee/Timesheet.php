@@ -199,6 +199,7 @@ class Timesheet extends Component
                 'is_pending_proof' => $pending,
                 'standard_hours' => (float) ($day['standard_hours'] ?? 0),
                 'is_unpaid_conversion' => $unpaid,
+                'is_half_day' => (bool) ($day['is_half_day'] ?? false),
                 'label' => TimesheetLeaveService::label($type, $pending, $unpaid),
             ];
         }
@@ -422,7 +423,7 @@ class Timesheet extends Component
 
             foreach ($this->leaveDays as $date => $info) {
                 $d = Carbon::parse($date);
-                if ($d->lt($start) || $d->gt($end) || $d->isWeekend()) continue;
+                if ($d->lt($start) || $d->gt($end) || !app(WorkingDayService::class)->isWorkingDay($d)) continue;
                 $days[$date] = $info;
             }
         }
@@ -683,37 +684,16 @@ class Timesheet extends Component
         return count($this->leaveDaysInMonth);
     }
 
-    /**
-     * The progress target excludes the part of leave that is not credited
-     * in the standard-hours total.
-     * General Independent Contractor: no fixed target (returns null).
-     */
+    /** Paid leave preserves the target, even when configured with no row credit. */
     public function getTargetHoursProperty(): ?float
     {
-        $fixed = $this->policy['fixed_monthly_hours'] ?? null;
-
-        if ($fixed === null || ($this->policy['arrangement'] ?? 'permanent') === 'general_contractor') {
-            return null;
-        }
-
-        $dailyRegular = (float) ($this->policy['daily_regular_hours'] ?? 8);
-        $leaveDays = count($this->leaveDaysInMonth);
-
-        $credits = (float) collect($this->leaveDaysInMonth)->sum('standard_hours');
-
-        return max(0.0, (float) $fixed - max(0.0, ($leaveDays * $dailyRegular) - $credits));
+        return \App\Services\UnpaidLeaveHours::target($this->policy, \App\Services\UnpaidLeaveHours::days($this->leaveDaysInMonth));
     }
 
-    /** Label shown to the user: the fixed 160h reference, or null for general contractors. */
     public function getTargetHoursLabelProperty(): ?string
     {
-        $fixed = $this->policy['fixed_monthly_hours'] ?? null;
-
-        if ($fixed === null || ($this->policy['arrangement'] ?? 'permanent') === 'general_contractor') {
-            return null;
-        }
-
-        return number_format((float) $fixed, 0) . 'h';
+        $target = $this->targetHours;
+        return $target === null ? null : rtrim(rtrim(number_format($target, 2, '.', ''), '0'), '.') . 'h';
     }
 
     public function getArrangementLabelProperty(): string

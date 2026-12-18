@@ -15,12 +15,13 @@ class SendLeaveProofReminders extends Command
         $result = $service->sendDueReminders();
 
         $this->info(sprintf(
-            'Reminders: employee=%d, warnings=%d, conversions=%d',
+            'Reminders: employee=%d, manager=%d, warnings=%d, conversions=%d',
             $result['employee'],
+            $result['manager'],
             $result['warnings'],
             $result['conversions']
         ));
 
-        return self::SUCCESS;
+        return empty($result['errors']) ? self::SUCCESS : self::FAILURE;
     }
 }

@@ -11,6 +11,10 @@ use App\Services\WorkingDayService;
 class LeaveRequest extends Model
 {
     protected $fillable = [
+        'acknowledged_at',
+        'acknowledged_by',
+        'last_ack_reminder_at',
+        'acknowledgement_due_at',
         'user_id',
         'leave_type',
         'start_date',
@@ -37,6 +41,9 @@ class LeaveRequest extends Model
     ];
 
     protected $casts = [
+        'acknowledged_at' => 'datetime',
+        'last_ack_reminder_at' => 'datetime',
+        'acknowledgement_due_at' => 'datetime',
         'start_date' => 'date:Y-m-d',
         'end_date' => 'date:Y-m-d',
         'days_taken' => 'decimal:2',

@@ -98,6 +98,18 @@ class Leave extends Component
             $options = [['id' => 0, 'label' => 'Other', 'is_other' => true]];
         }
 
+        // Several installations have both seeded and administrator-defined labels.
+        $unique = [];
+        foreach ($options as $option) {
+            $option['label'] = Str::squish($option['label']);
+            $key = Str::lower($option['label']);
+            if ($key === '') {
+                continue;
+            }
+            $unique[$key] ??= $option;
+            $unique[$key]['is_other'] = $key === 'other' || !empty($unique[$key]['is_other']) || !empty($option['is_other']);
+        }
+        $options = array_values($unique) ?: [['id' => 0, 'label' => 'Other', 'is_other' => true]];
         $this->reasonOptions = $options;
 
         if (empty($this->reasonOption) || ! collect($options)->contains('label', $this->reasonOption)) {
@@ -164,6 +176,16 @@ class Leave extends Component
         $selected = collect($this->reasonOptions)->firstWhere('label', $this->reasonOption);
 
         return (bool) ($selected['is_other'] ?? false);
+    }
+
+    public function getAttachmentRequiredProperty(): bool
+    {
+        if ($this->leaveType === 'sick') {
+            return false;
+        }
+        $policy = collect($this->policies)->firstWhere('leave_type', $this->leaveType);
+        return !empty($policy['requires_attachment'])
+            && $this->daysTaken >= (float) ($policy['min_days_attachment'] ?? 0);
     }
 
     public function getDateRangeErrorProperty(): ?string
@@ -352,7 +374,9 @@ class Leave extends Component
         $days = (float) ($data['days_taken'] ?? $this->daysTaken);
         $autoApproved = (bool) ($data['auto_approved'] ?? false);
         $noApprover = ! ($data['awaiting_approver'] ?? true);
-        $needsProof = (bool) ($data['requires_proof'] ?? false);
+        $needsProof = (bool) ($data['requires_proof'] ?? false) && !$this->attachment;
+        $earlyProof = $this->leaveType === 'sick' && $days > 2 && $this->attachment;
+        $shortSick = $this->leaveType === 'sick' && $autoApproved;
 
         $this->resetForm();
         $this->load();
@@ -361,11 +385,17 @@ class Leave extends Component
             ? "Leave approved automatically. {$days} " . Str::plural('day', $days) . ' will show on your timesheet.'
             : 'Leave request submitted. Your manager has been notified.' . ($needsProof ? ' You will need to upload proof once it is approved.' : '');
 
+        if ($earlyProof) {
+            $this->flash = 'Sick leave submitted with proof for manager review.';
+        } elseif ($shortSick) {
+            $this->flash = 'Sick leave approved automatically. Your manager can acknowledge the notice.';
+        }
+
         if ($noApprover) {
             $this->error = 'No manager is assigned to you, so nobody has been notified. Ask an administrator to assign one.';
         }
 
-        $this->tab = 'pending';
+        $this->tab = $autoApproved ? 'requests' : 'pending';
     }
 
     /** Same rule as the API: cancellable status and at least 2 days before the start. */
@@ -436,6 +466,20 @@ class Leave extends Component
         $this->error = ($message && $message !== 'Validation failed')
             ? $message
             : (is_string($first) && $first !== '' ? $first : ($message ?: $fallback));
+    }
+
+    public static function requestStatus(array $row): string
+    {
+        if ($row['status'] === 'approved_pending_proof') {
+            return empty($row['proof_uploaded_at']) ? 'Pre-approved · proof due' : 'Proof uploaded · awaiting review';
+        }
+        if ($row['status'] === 'approved' && !empty($row['proof_approved_at'])) {
+            return 'Approved and reviewed';
+        }
+        if ($row['status'] === 'auto_approved' && !empty($row['acknowledgement_due_at'])) {
+            return empty($row['acknowledged_at']) ? 'Auto-approved · awaiting acknowledgement' : 'Auto-approved · acknowledged';
+        }
+        return ucfirst(str_replace('_', ' ', $row['status']));
     }
 
     public static function statusTone(string $status): string

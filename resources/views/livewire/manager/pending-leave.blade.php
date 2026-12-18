@@ -85,7 +85,7 @@
                                     <td class="pl-days">{{ (float) ($row['days_taken'] ?? 0) }}</td>
                                     <td>
                                         <x-nks.badge :tone="\App\Livewire\Manager\PendingLeave::statusTone($row['status'] ?? 'pending')">
-                                            {{ ucfirst($row['status'] ?? 'pending') }}
+                                            {{ ucfirst(str_replace('_', ' ', $row['status'] ?? 'pending')) }}
                                         </x-nks.badge>
                                     </td>
                                     <td>
@@ -95,9 +95,14 @@
                                         @endif
                                     </td>
                                     <td>
-                                        @if ($mode === 'proof')
+                                        @if (($row['status'] ?? '') === 'auto_approved')
+                                            <button type="button" class="nks-btn nks-btn--primary nks-btn--sm"
+                                                    wire:click="acknowledge({{ $row['id'] }})" wire:loading.attr="disabled">
+                                                Acknowledge
+                                            </button>
+                                        @elseif ($mode === 'proof')
                                             <div class="pl-actions">
-                                                <a href="/api/v1/leave/{{ $row['id'] }}/attachment" target="_blank"
+                                                <a href="/portal/leave/{{ $row['id'] }}/attachment" target="_blank"
                                                    class="nks-btn nks-btn--outline nks-btn--sm">
                                                     <i class="fa-solid fa-file-arrow-down"></i>
                                                     View proof
@@ -120,7 +125,7 @@
                                                     wire:click="approve({{ $row['id'] }})"
                                                     class="nks-btn nks-btn--primary nks-btn--sm">
                                                 <i class="fa-solid fa-check"></i>
-                                                Approve
+                                                {{ $this->approvalLabel($row) }}
                                             </button>
                                             @if (($row['status'] ?? '') === 'pending')
                                                 <button type="button"
@@ -224,7 +229,7 @@
                     @if (!empty($viewData['attachment_path']))
                         <div class="pl-detail-section">
                             <span class="pl-detail-label">Attachment</span>
-                            <a href="{{ asset('storage/' . $viewData['attachment_path']) }}"
+                            <a href="/portal/leave/{{ $viewData['id'] }}/attachment"
                                target="_blank"
                                class="nks-btn nks-btn--outline nks-btn--sm">
                                 <i class="fa-solid fa-paperclip"></i>
@@ -241,7 +246,7 @@
                             wire:click="approve({{ $viewData['id'] }})"
                             class="nks-btn nks-btn--primary">
                         <i class="fa-solid fa-check"></i>
-                        Approve
+                        {{ $this->approvalLabel($viewData) }}
                     </button>
                 </footer>
             </div>
@@ -284,13 +289,19 @@
         <div class="pl-modal-backdrop" wire:click.self="closeApprove">
             <div class="pl-modal">
                 <header class="pl-modal-head">
-                    <h3>Approve Leave Request</h3>
+                    @php($decision = collect($requests)->firstWhere('id', $approveId) ?? [])
+                    <h3>{{ $this->approvalLabel($decision) }} leave request</h3>
                     <button type="button" wire:click="closeApprove" class="pl-modal-close">
                         <i class="fa-solid fa-xmark"></i>
                     </button>
                 </header>
                 <div class="pl-modal-body">
                     <div class="nks-field">
+                        @if (!empty($decision['attachment_path']))
+                            <a href="/portal/leave/{{ $approveId }}/attachment" target="_blank" rel="noopener">Review supporting document</a>
+                        @elseif ($this->approvalLabel($decision) === 'Pre-approve')
+                            <p>Proof will be due after the employee returns to work.</p>
+                        @endif
                         <label class="nks-label">Comment (optional)</label>
                         <textarea wire:model="approveComment"
                                   class="nks-textarea"
@@ -306,7 +317,7 @@
                             class="nks-btn nks-btn--primary">
                         <i class="fa-solid fa-check" wire:loading.remove wire:target="submitApprove"></i>
                         <span class="nks-btn-spinner" wire:loading wire:target="submitApprove"></span>
-                        Confirm Approval
+                        {{ $this->approvalLabel($decision) }}
                     </button>
                 </footer>
             </div>

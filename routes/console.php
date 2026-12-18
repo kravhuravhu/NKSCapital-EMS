@@ -12,7 +12,7 @@ Artisan::command('inspire', function () {
 })->purpose('Display an inspiring quote');
 
 // M6 - Leave proof reminders
-Schedule::command('leave:send-proof-reminders')->hourly();
+Schedule::command('leave:send-proof-reminders')->everyMinute()->withoutOverlapping(10);
 
 // Leave accrual: idempotent, so a daily run also catches up after a missed night.
 // It does nothing until the first manual run: php artisan leave:accrue --from=YYYY-MM-DD
