@@ -114,7 +114,16 @@
                             </div>
 
                             <div class="nks-field lv-full">
-                                <label class="nks-label">Supporting Document <span class="lv-optional">(Optional)</span></label>
+                                <label class="nks-label">Supporting Document
+                                    @if ($this->attachmentRequired)
+                                        <span class="text-danger">(Required)</span>
+                                    @else
+                                        <span class="lv-optional">{{ $leaveType === 'sick' && $this->daysTaken > 2 ? '(Optional now, required on return)' : '(Optional)' }}</span>
+                                    @endif
+                                </label>
+                                @if ($leaveType === 'sick')
+                                    <p class="nks-help">One or two working days are approved automatically. For longer absences, attach an appointment confirmation or medical document now for review, or request pre-approval and upload proof when you return.</p>
+                                @endif
                                 <label class="lv-upload">
                                     <input type="file" x-ref="uploadInput" x-bind:disabled="uploadInProgress" wire:model="attachment" accept=".pdf,.jpg,.jpeg,.png" class="lv-file-input">
                                     <i class="fa-solid fa-cloud-arrow-up"></i>
@@ -205,7 +214,7 @@
                                     <i class="fa-solid fa-circle-check"></i>
                                     <div>
                                         <div class="lv-policy-title">{{ $policy['title'] }}</div>
-                                        <div class="lv-policy-desc">{{ $policy['description'] }}</div>
+                                        <div class="lv-policy-desc">{{ ($policy['leave_type'] ?? '') === 'sick' ? 'Paid sick leave. One or two working days are approved automatically. For longer absences, submit proof now or within 2½ working days of returning.' : $policy['description'] }}</div>
                                     </div>
                                 </div>
                             @empty
@@ -260,23 +269,25 @@
                                         </td>
                                         <td>
                                             <x-nks.badge tone="{{ \App\Livewire\Employee\Leave::statusTone($request['status']) }}">
-                                                {{ ucfirst(str_replace('_', ' ', $request['status'])) }}
+                                                {{ $this->requestStatus($request) }}
                                             </x-nks.badge>
                                         </td>
                                         <td>
-                                            @if (! empty($request['approver']) && ! in_array($request['status'], ['pending', 'cancelled'], true))
+                                            @if ($request['status'] === 'auto_approved')
+                                                <div>System</div>
+                                            @elseif (! empty($request['approver']) && ! in_array($request['status'], ['pending', 'cancelled'], true))
                                                 <div>{{ $request['approver']['first_name'] }} {{ $request['approver']['last_name'] }}</div>
                                             @endif
                                             @if (! empty($request['rejection_reason']))
                                                 <small>{{ $request['rejection_reason'] }}</small>
                                             @endif
-                                            @if ($request['status'] === 'approved_pending_proof' && ! empty($request['proof_upload_deadline']))
-                                                <small>Proof due {{ \Carbon\Carbon::parse($request['proof_upload_deadline'])->format('d M Y H:i') }}</small>
+                                            @if ($request['status'] === 'approved_pending_proof' && empty($request['proof_uploaded_at']) && empty($request['attachment_path']) && ! empty($request['proof_upload_deadline']))
+                                                <small>Proof due {{ \Carbon\Carbon::parse($request['proof_upload_deadline'])->timezone('Africa/Johannesburg')->format('d M Y H:i T') }}</small>
                                             @endif
                                         </td>
                                         <td>{{ isset($request['created_at']) ? \Carbon\Carbon::parse($request['created_at'])->format('d M Y') : '-' }}</td>
                                         <td>
-                                            @if ($request['status'] === 'approved_pending_proof')
+                                            @if ($request['status'] === 'approved_pending_proof' && empty($request['proof_uploaded_at']) && empty($request['attachment_path']))
                                                 <button type="button" wire:click="openProof({{ $request['id'] }})"
                                                         class="nks-btn nks-btn--primary nks-btn--sm">
                                                     <i class="fa-solid fa-paperclip"></i>
@@ -398,6 +409,9 @@
                 </header>
                 <div class="nks-modal-body">
                     <div class="nks-field">
+                        @if ($error)
+                            <p role="alert">{{ $error }}</p>
+                        @endif
                         <label class="nks-label">Supporting document</label>
                         <input type="file" x-ref="uploadInput" x-bind:disabled="uploadInProgress" wire:model="proofFile" accept=".pdf,.jpg,.jpeg,.png,.zip" class="nks-input">
                         <x-nks.upload-status />

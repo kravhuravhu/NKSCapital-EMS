@@ -263,6 +263,16 @@
                         </div>
                     </div>
 
+                    @if (($form['leave_type'] ?? '') === 'sick')
+                        <div class="lc-section">
+                            <h4 class="lc-section-title">Sick leave policy</h4>
+                            <p>One or two working days are auto-approved and require manager acknowledgement.
+                            Longer requests go to a manager for review with proof or pre-approval without proof.</p>
+                            <p>Proof reminders run at 08:00, 12:00 and 16:00 SAST on working days.
+                            Proof is due at 13:00 on the third working day starting with the return day.
+                            Uploading proof pauses conversion to unpaid leave while the manager reviews it.</p>
+                        </div>
+                    @else
                     <div class="lc-section">
                         <h4 class="lc-section-title">Approval Routing</h4>
                         <div class="lc-form-grid">
@@ -333,6 +343,7 @@
                         </div>
                     </div>
 
+                    @endif
                     <div class="lc-section">
                         <h4 class="lc-section-title">Description</h4>
                         <div class="nks-field">

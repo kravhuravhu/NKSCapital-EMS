@@ -2,7 +2,6 @@
 
 namespace App\Services;
 
-use App\Models\LeaveCalendar;
 use App\Models\PRTimesheet;
 use App\Models\User;
 use Illuminate\Support\Facades\Storage;
@@ -11,6 +10,12 @@ use App\Models\SystemConfig;
 
 class PayrollExportService
 {
+    /** Preserve integer counts for whole days without truncating partial leave. */
+    private static function dayCount(float $days): int|float
+    {
+        return floor($days) === $days ? (int) $days : $days;
+    }
+
     /**
      * Generate payroll export data for approved timesheets
      */
@@ -21,7 +26,7 @@ class PayrollExportService
         $weekendMultiplier = (float) SystemConfig::get('payroll.weekend_holiday_multiplier', $otMultiplier);
 
         $query = PRTimesheet::with([
-            'user:id,employee_number,first_name,last_name,email,department,position,service_type',
+            'user:id,employee_number,first_name,last_name,email,department,position,service_type,employee_type,timesheet_config_id,client_id,project_id',
             'user.contracts' => fn ($q) => $q->where('status', 'active')->latest('effective_date'),
             'level1Approver:id,first_name,last_name',
             'level2Approver:id,first_name,last_name',
@@ -56,15 +61,21 @@ class PayrollExportService
             $weekendHolidayHours = (float) $work->where('hour_category', 'weekend_holiday')->sum('hours_worked');
 
             $leaveRows = $timesheet->details->where('entry_type', 'leave');
-            $leaveDays = $leaveRows->count();
-            $halfLeaveDays = $this->halfLeaveDays($timesheet);
-            $unpaidLeaveDays = $this->unpaidLeaveDays($timesheet);
-            $paidLeaveDays = max(0.0, ($leaveDays - ($halfLeaveDays * 0.5)) - $unpaidLeaveDays);
+            // Calendar conversion can occur after the employee's signed sheet was frozen.
+            // Keep historical snapshot rows where no live record exists.
+            $calendar = app(TimesheetLeaveService::class)
+                ->leaveDaysForMonth($timesheet->user, Carbon::parse($timesheet->month_year));
+            $snapshot = $leaveRows->keyBy(fn ($row) => Carbon::parse($row->work_date)->toDateString());
+            $days = $calendar->union($snapshot);
+            $leaveDays = $days->sum(fn ($row) => !empty($row['is_half_day']) ? 0.5 : 1.0);
+            $unpaidLeaveDays = UnpaidLeaveHours::days($days);
+            $paidLeaveDays = max(0.0, $leaveDays - $unpaidLeaveDays);
             $holidayDays = $timesheet->details->where('entry_type', 'holiday')->count();
 
-            // Permanent/salaried employees do not lose pay for paid leave or statutory holidays
+            $policy = app(TimesheetPolicyService::class)->forUser($timesheet->user);
             $isSalaried = $timesheet->user->service_type === 'permanent';
-            $payableRegularHours = $regularHours + ($isSalaried ? (($paidLeaveDays + $holidayDays) * 8.0) : 0.0);
+            $earned = $regularHours + ($isSalaried ? (($paidLeaveDays + $holidayDays) * $policy['daily_regular_hours']) : 0.0);
+            $payableRegularHours = UnpaidLeaveHours::payable($earned, $policy, $unpaidLeaveDays);
 
             $regularAmount = $payableRegularHours * $hourlyRate;
             $overtimeAmount = $overtimeHours * ($hourlyRate * $otMultiplier);
@@ -83,9 +94,11 @@ class PayrollExportService
                 'payable_regular_hours' => $payableRegularHours,
                 'overtime_hours' => $overtimeHours,
                 'weekend_holiday_hours' => $weekendHolidayHours,
-                'leave_days' => $leaveDays,
-                'paid_leave_days' => $paidLeaveDays,
-                'unpaid_leave_days' => $unpaidLeaveDays,
+                'leave_days' => self::dayCount($leaveDays),
+                'paid_leave_days' => self::dayCount($paidLeaveDays),
+                'unpaid_leave_days' => self::dayCount($unpaidLeaveDays),
+                'unpaid_leave_hours' => UnpaidLeaveHours::hours($policy, $unpaidLeaveDays),
+                'adjusted_regular_target' => UnpaidLeaveHours::target($policy, $unpaidLeaveDays),
                 'holiday_days' => $holidayDays,
                 'hourly_rate' => $hourlyRate,
                 'regular_amount' => round($regularAmount, 2),
@@ -106,23 +119,14 @@ class PayrollExportService
                 'total_regular_hours' => array_sum(array_column($payrollData, 'regular_hours')),
                 'total_overtime_hours' => array_sum(array_column($payrollData, 'overtime_hours')),
                 'total_weekend_holiday_hours' => array_sum(array_column($payrollData, 'weekend_holiday_hours')),
-                'total_leave_days' => array_sum(array_column($payrollData, 'leave_days')),
-                'total_unpaid_leave_days' => array_sum(array_column($payrollData, 'unpaid_leave_days')),
+                'total_leave_days' => self::dayCount(array_sum(array_column($payrollData, 'leave_days'))),
+                'total_unpaid_leave_days' => self::dayCount(array_sum(array_column($payrollData, 'unpaid_leave_days'))),
                 'timesheet_ids' => array_column($payrollData, 'timesheet_id'),
                 'total_amount' => round($totalAmount, 2),
                 'generated_at' => now()->format('Y-m-d H:i:s'),
                 'generated_by' => auth()->user()?->full_name ?? 'System',
             ],
         ];
-    }
-
-    private function halfLeaveDays(PRTimesheet $timesheet): int
-    {
-        $month = Carbon::parse($timesheet->month_year);
-        return LeaveCalendar::where('user_id', $timesheet->user_id)
-            ->whereBetween('leave_date', [$month->copy()->startOfMonth()->toDateString(), $month->copy()->endOfMonth()->toDateString()])
-            ->where('is_half_day', true)
-            ->count();
     }
 
     /**
@@ -144,17 +148,6 @@ class PayrollExportService
         }
 
         return Carbon::parse(strlen($monthYear) === 7 ? $monthYear . '-01' : $monthYear)->startOfMonth()->format('Y-m-d');
-    }
-
-    /** Days the employee was away without pay: unpaid leave and leave converted to unpaid. */
-    private function unpaidLeaveDays(PRTimesheet $timesheet): int
-    {
-        $month = Carbon::parse($timesheet->month_year);
-
-        return LeaveCalendar::where('user_id', $timesheet->user_id)
-            ->whereBetween('leave_date', [$month->copy()->startOfMonth()->toDateString(), $month->copy()->endOfMonth()->toDateString()])
-            ->where(fn ($q) => $q->where('leave_type', 'unpaid')->orWhere('is_unpaid_conversion', true))
-            ->count();
     }
 
     /**
@@ -207,6 +200,9 @@ class PayrollExportService
             'L2 Approver',
             'Approved Date',
             'PDF Hash',
+            'Unpaid Leave Hours',
+            'Adjusted Regular Target',
+            'Payable Regular Hours',
         ]);
 
         // Data
@@ -231,6 +227,9 @@ class PayrollExportService
                 $row['l2_approver'],
                 $row['approved_date'],
                 $row['pdf_hash'],
+                $row['unpaid_leave_hours'],
+                $row['adjusted_regular_target'],
+                $row['payable_regular_hours'],
             ]);
         }
 

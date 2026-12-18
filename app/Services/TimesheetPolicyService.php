@@ -116,7 +116,7 @@ class TimesheetPolicyService
 
     /**
      * Monthly caps:
-     * - Permanent / Client Contractor (160h fixed): standard hours capped at (160 - leaveDays * daily_regular_hours)
+     * - Permanent / Client Contractor (160h fixed): only unpaid working days reduce the regular cap
      * - General Independent Contractor: actual contracted hours (no 160h cap unless manager sets regular_hours_cap)
      * - Overtime & Weekend/Public Holiday: governed by manager pre-approval & cap
      */
@@ -126,7 +126,8 @@ class TimesheetPolicyService
         $auth = $this->approvedAuthorization($user, $month);
 
         if ($policy['fixed_monthly_hours'] !== null) {
-            $regularCap = max(0.0, $policy['fixed_monthly_hours'] - ($leaveDays * $policy['daily_regular_hours']));
+            $days = app(TimesheetLeaveService::class)->leaveDaysForMonth($user, $month);
+            $regularCap = UnpaidLeaveHours::target($policy, UnpaidLeaveHours::days($days));
         } else {
             // General Independent Contractor: actual hours worked (bounded only by workable days * 24h or manager cap)
             $regularCap = null;

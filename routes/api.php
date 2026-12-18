@@ -277,6 +277,7 @@ Route::prefix('v1')->middleware(['auth:sanctum'])->group(function () {
         // Approval actions (Manager/Director)
         Route::middleware(['role:manager,director,admin,super_admin'])->group(function () {
             Route::get('pending', [LeaveController::class, 'pending']);
+            Route::post('{id}/acknowledge', [LeaveController::class, 'acknowledge'])->whereNumber('id');
             Route::post('approve', [LeaveController::class, 'approve']);
             Route::post('reject', [LeaveController::class, 'reject']);
             Route::post('hold', [LeaveController::class, 'hold']);

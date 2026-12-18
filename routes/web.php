@@ -97,6 +97,9 @@ Route::middleware(['auth', 'api.token', '2fa.enrolled'])->get('/meetings/checkin
 })->name('meeting.checkin.perform');
 
 Route::middleware(['auth', 'api.token', '2fa.enrolled'])->prefix('portal')->name('portal.')->group(function () {
+    Route::get('leave/{leaveRequestId}/attachment', [\App\Http\Controllers\API\LeaveAttachmentController::class, 'download'])
+        ->whereNumber('leaveRequestId')->name('leave.attachment');
+
     Route::get('/timesheets/pr/{timesheet}/approved-pdf', [PRTimesheetController::class, 'approvedPdf'])
         ->whereNumber('timesheet')
         ->name('timesheets.approved-pdf');

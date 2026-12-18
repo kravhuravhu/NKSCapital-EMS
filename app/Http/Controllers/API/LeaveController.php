@@ -43,7 +43,15 @@ class LeaveController extends Controller
 
     public function apply(Request $request)
     {
-        $user = Auth::user();
+        // Serialize balance checks, overlap checks and auto-approval per applicant.
+        return DB::transaction(function () use ($request) {
+            $user = User::lockForUpdate()->findOrFail(Auth::id());
+            return $this->applyForUser($request, $user);
+        });
+    }
+
+    private function applyForUser(Request $request, User $user)
+    {
 
         $startRule = in_array($request->leave_type, ['sick', 'family'], true)
             ? 'required|date|after_or_equal:' . now()->subDays(30)->toDateString()
@@ -54,7 +62,7 @@ class LeaveController extends Controller
             'start_date' => $startRule,
             'end_date' => 'required|date|after_or_equal:start_date',
             'reason' => 'nullable|string|max:1000',
-            'attachment' => 'nullable|file|mimes:pdf,jpg,jpeg,png,zip|max:10240',
+            'attachment' => 'nullable|file|mimes:pdf,jpg,jpeg,png|max:10240',
         ]);
 
         if ($validator->fails()) {
@@ -163,8 +171,10 @@ class LeaveController extends Controller
         $attachmentHash = null;
         if ($request->hasFile('attachment')) {
             $file = $request->file('attachment');
-            $filename = 'leave-attachment-' . $user->id . '-' . time() . '.' . $file->getClientOriginalExtension();
-            $attachmentPath = $file->storeAs('leave-attachments', $filename, 'public');
+            $attachmentPath = $file->store('leave-attachments', 'local');
+            if (!$attachmentPath) {
+                return response()->json(['status' => 'error', 'message' => 'Could not save your attachment.'], 503);
+            }
             $attachmentHash = hash_file('sha256', $file->getRealPath());
         }
 
@@ -179,7 +189,11 @@ class LeaveController extends Controller
             $status = 'pending';
         }
 
+        $needsAck = $status === 'auto_approved' && $request->leave_type === 'sick';
         $leaveRequest = LeaveRequest::create([
+            'acknowledgement_due_at' => $needsAck ? now() : null,
+            'last_ack_reminder_at' => $needsAck ? now() : null,
+            'proof_uploaded_at' => $attachmentPath ? now() : null,
             'user_id' => $user->id,
             'leave_type' => $request->leave_type,
             'original_leave_type' => $request->leave_type,
@@ -191,7 +205,7 @@ class LeaveController extends Controller
             'attachment_hash' => $attachmentHash,
             'status' => $status,
             'requires_proof' => $requiresProof,
-            'approved_by' => $status === 'auto_approved' ? $user->id : null,
+            'approved_by' => null,
             'approved_at' => $status === 'auto_approved' ? now() : null,
             'service_months_at_application' => $user->getMonthsOfService(),
         ]);
@@ -219,7 +233,7 @@ class LeaveController extends Controller
 
         $approverId = null;
 
-        if ($status !== 'auto_approved') {
+        if ($status !== 'auto_approved' || $needsAck) {
             // Fall back to a director so a request never waits on nobody
             $approverId = $user->manager_id
                 ?: User::whereIn('role', ['director', 'operational_manager'])->where('is_active', true)->where('id', '!=', $user->id)->value('id');
@@ -228,8 +242,10 @@ class LeaveController extends Controller
                 Notification::create([
                     'user_id' => $approverId,
                     'type' => 'LEAVE_PENDING',
-                    'title' => 'Leave Request Pending Approval',
-                    'message' => "{$user->full_name} has applied for {$daysTaken} days of {$request->leave_type} leave ({$startDate->format('d M')} to {$endDate->format('d M Y')}).",
+                    'title' => $needsAck ? 'Acknowledge sick leave' : 'Leave Request Pending Approval',
+                    'message' => $needsAck
+                        ? "Please acknowledge automatically approved sick leave for {$user->full_name} ({$startDate->format('d M Y')} to {$endDate->format('d M Y')})."
+                        : "{$user->full_name} has applied for {$daysTaken} days of {$request->leave_type} leave ({$startDate->format('d M')} to {$endDate->format('d M Y')}).",
                     'reference_id' => $leaveRequest->id,
                     'reference_type' => LeaveRequest::class,
                 ]);
@@ -257,7 +273,8 @@ class LeaveController extends Controller
                 'days_taken' => $daysTaken,
                 'conflicts' => $conflicts,
                 'auto_approved' => $status === 'auto_approved',
-                'awaiting_approver' => $status === 'auto_approved' || (bool) $approverId,
+                'awaiting_approver' => $status !== 'auto_approved' && (bool) $approverId,
+                'awaiting_acknowledgement' => $needsAck,
                 'requires_proof' => $requiresProof,
                 'service_months' => $user->getMonthsOfService(),
                 'remaining_balance' => $user->fresh()->getLeaveBalance($request->leave_type),
@@ -280,7 +297,7 @@ class LeaveController extends Controller
             ->limit(20)
             ->get();
 
-        $policies = LeaveConfig::whereNotNull('description')
+        $policies = LeaveConfig::query()
             ->orderBy('id')
             ->get()
             ->map(fn ($c) => [
@@ -291,6 +308,7 @@ class LeaveController extends Controller
                 'accrual_rate' => (float) $c->accrual_rate,
                 'min_service_months' => (float) $c->min_service_months,
                 'requires_attachment' => (bool)  $c->requires_attachment,
+                'min_days_attachment' => (int) $c->min_days_attachment,
                 'auto_approve' => (bool)  $c->auto_approve,
                 'is_infinite_balance' => (bool)  $c->is_infinite_balance,
             ])
@@ -426,6 +444,12 @@ class LeaveController extends Controller
         $newStatus = $this->approvalService->resolveApprovedStatus($leaveRequest, $config);
 
         DB::transaction(function () use ($leaveRequest, $employee, $user, $config, $newStatus, $request) {
+            $locked = LeaveRequest::lockForUpdate()->findOrFail($leaveRequest->id);
+            abort_unless(in_array($locked->status, ['pending', 'hold'], true), 409, 'Request already processed.');
+            $employee = User::lockForUpdate()->findOrFail($employee->id);
+            if ($leaveRequest->leave_type === 'sick' && $employee->getLeaveBalance('sick') < $leaveRequest->days_taken) {
+                abort(422, 'Insufficient sick leave balance.');
+            }
             $this->deductBalance(
                 $employee,
                 $leaveRequest->leave_type,
@@ -452,6 +476,11 @@ class LeaveController extends Controller
             $leaveRequest->approved_at = now();
             $leaveRequest->rejection_reason = null;
 
+            if ($leaveRequest->leave_type === 'sick' && $leaveRequest->hasProof()) {
+                $leaveRequest->proof_approved_at = now();
+                $leaveRequest->proof_approved_by = $user->id;
+                $leaveRequest->requires_proof = false;
+            }
             if ($isPendingProof) {
                 $leaveRequest->requires_proof = true;
                 $leaveRequest->proof_upload_deadline = $this->approvalService->computeProofDeadline($leaveRequest, $config);
@@ -483,8 +512,8 @@ class LeaveController extends Controller
             'type' => $isPendingProof ? 'LEAVE_APPROVED_PENDING_PROOF' : 'LEAVE_APPROVED',
             'title' => $isPendingProof ? 'Leave Approved, Proof Required' : 'Leave Request Approved',
             'message' => $isPendingProof
-                ? "Your {$leaveRequest->leave_type} leave ({$leaveRequest->days_taken} days) has been approved. Please upload proof by {$leaveRequest->proof_upload_deadline->format('d M Y H:i')}."
-                : "Your {$leaveRequest->leave_type} leave ({$leaveRequest->days_taken} days) has been approved." . ($request->comment ? " Note: {$request->comment}" : ''),
+                ? "Your {$leaveRequest->leave_type} leave ({$leaveRequest->start_date->format('d M Y')} to {$leaveRequest->end_date->format('d M Y')}) has been pre-approved. Please upload proof by {$leaveRequest->proof_upload_deadline->copy()->timezone('Africa/Johannesburg')->format('d M Y H:i T')}."
+                : "Your {$leaveRequest->leave_type} leave ({$leaveRequest->start_date->format('d M Y')} to {$leaveRequest->end_date->format('d M Y')}) has been approved." . ($request->comment ? " Note: {$request->comment}" : ''),
             'reference_id' => $leaveRequest->id,
             'reference_type' => LeaveRequest::class,
         ]);
@@ -565,7 +594,7 @@ class LeaveController extends Controller
             'user_id' => $leaveRequest->user_id,
             'type' => 'LEAVE_REJECTED',
             'title' => 'Leave Request Rejected',
-            'message' => "Your leave request was rejected. Reason: {$request->reason}",
+            'message' => "Your leave request ({$leaveRequest->start_date->format('d M Y')} to {$leaveRequest->end_date->format('d M Y')}) was rejected. Reason: {$request->reason}",
             'reference_id' => $leaveRequest->id,
             'reference_type' => LeaveRequest::class,
         ]);
@@ -692,6 +721,10 @@ class LeaveController extends Controller
 
         $approvedDays = (float) $request->approved_days;
 
+        if ($leaveRequest->leave_type === 'sick') {
+            return response()->json(['status' => 'error', 'message' => 'Sick leave requires a decision for the entire absence.'], 422);
+        }
+
         if ($approvedDays > (float) $leaveRequest->days_taken) {
             return response()->json([
                 'status' => 'error',
@@ -770,7 +803,7 @@ class LeaveController extends Controller
                 ? 'Leave Partially Approved, Proof Required'
                 : 'Leave Partially Approved',
             'message' => $isPendingProof
-                ? "Your leave has been partially approved for {$approvedDays} of {$leaveRequest->days_taken} days. Please upload proof by {$leaveRequest->proof_upload_deadline->format('d M Y H:i')}."
+                ? "Your leave has been partially approved for {$approvedDays} of {$leaveRequest->days_taken} days. Please upload proof by {$leaveRequest->proof_upload_deadline->copy()->timezone('Africa/Johannesburg')->format('d M Y H:i T')}."
                 : "Your leave has been partially approved for {$approvedDays} of {$leaveRequest->days_taken} days requested.",
             'reference_id' => $leaveRequest->id,
             'reference_type' => LeaveRequest::class,
@@ -1065,6 +1098,7 @@ class LeaveController extends Controller
                 'leave_type' => $entry->leave_type,
                 'standard_hours' => $credits[$entry->leave_date->toDateString()] ?? 0,
                 'is_approved' => (bool) $entry->is_approved,
+                'is_half_day' => (bool) $entry->is_half_day,
                 'is_pending_proof' => (bool) $entry->is_pending_proof,
                 'is_unpaid_conversion' => (bool) $entry->is_unpaid_conversion,
             ]);
@@ -1078,6 +1112,35 @@ class LeaveController extends Controller
     // ============================================================
     // PENDING
     // ============================================================
+
+    public function acknowledge(int $id)
+    {
+        return DB::transaction(function () use ($id) {
+            $actor = Auth::user();
+            $leave = LeaveRequest::lockForUpdate()->findOrFail($id);
+            if (!RoleCheck::has($actor, ['manager', 'director', 'operational_manager', 'admin', 'super_admin'])
+                || !Access::canManageEmployee($actor, $leave->user_id, 'leave')) {
+                return response()->json(['status' => 'error', 'message' => 'Unauthorized'], 403);
+            }
+            if ($leave->leave_type !== 'sick' || $leave->status !== 'auto_approved' || !$leave->acknowledgement_due_at) {
+                return response()->json(['status' => 'error', 'message' => 'Acknowledgement is unavailable.'], 422);
+            }
+            if (!$leave->acknowledged_at) {
+                $leave->update(['acknowledged_at' => now(), 'acknowledged_by' => $actor->id]);
+                AuditService::log(action: 'LEAVE_ACKNOWLEDGED', tableName: 'leave_requests',
+                    recordId: $id, newValues: ['acknowledged_by' => $actor->id]);
+                Notification::create([
+                    'user_id' => $leave->user_id,
+                    'type' => 'LEAVE_APPROVED',
+                    'title' => 'Sick leave acknowledged',
+                    'message' => "Your sick leave for {$leave->start_date->format('d M Y')} to {$leave->end_date->format('d M Y')} was acknowledged.",
+                    'reference_id' => $id,
+                    'reference_type' => LeaveRequest::class,
+                ]);
+            }
+            return response()->json(['status' => 'success', 'message' => 'Sick leave acknowledged.']);
+        });
+    }
 
     public function pending(Request $request)
     {
@@ -1093,7 +1156,12 @@ class LeaveController extends Controller
             ->when(
                 $proofQueue,
                 fn ($q) => $q->where('status', 'approved_pending_proof')->whereNotNull('proof_uploaded_at'),
-                fn ($q) => $q->whereIn('status', ['pending', 'hold'])
+                fn ($q) => $q->where(function ($queue) {
+                    $queue->whereIn('status', ['pending', 'hold'])
+                        ->orWhere(fn ($ack) => $ack->where('status', 'auto_approved')
+                            ->where('leave_type', 'sick')->whereNotNull('acknowledgement_due_at')
+                            ->whereNull('acknowledged_at'));
+                })
             );
 
         // Team only: direct reports, project members, and anyone covered by a delegation

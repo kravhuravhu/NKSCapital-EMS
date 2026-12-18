@@ -44,6 +44,17 @@ class LeaveApprovalService
             ];
         }
 
+        // Proof can arrive with the application or after return to work.
+        if ($leaveType === 'sick') {
+            $short = $daysTaken <= 2;
+            return [
+                'status' => $short ? 'auto_approved' : 'pending',
+                'reason' => $short ? 'Auto-approved' : ($hasAttachment ? 'Awaiting proof review' : 'Awaiting pre-approval'),
+                'requires_proof' => !$short && !$hasAttachment,
+                'errors' => [],
+            ];
+        }
+
         if ($config->requires_attachment && !$hasAttachment && ($config->min_days_attachment <= 0 || $daysTaken >= $config->min_days_attachment)) {
             return [
                 'status' => 'rejected',
@@ -73,6 +84,10 @@ class LeaveApprovalService
     {
         $days = $request->partial_approved_days ?? $request->days_taken;
 
+        if ($request->leave_type === 'sick') {
+            return $days > 2 && !$request->hasProof() ? 'approved_pending_proof' : 'approved';
+        }
+
         if ($config->requiresProofFor((float) $days) && !$request->hasProof()) {
             return 'approved_pending_proof';
         }
@@ -85,6 +100,9 @@ class LeaveApprovalService
      */
     public function computeProofDeadline(LeaveRequest $request, LeaveConfig $config): ?Carbon
     {
+        if ($request->leave_type === 'sick') {
+            return app(LeaveProofClock::class)->deadline($request->end_date);
+        }
         if (!$config->requiresProofFor((float) $request->days_taken)) {
             return null;
         }

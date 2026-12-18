@@ -37,6 +37,23 @@ class PayrollHoursTest extends TestCase
         $this->assertSame([$sheet->id], $data['summary']['timesheet_ids']);
     }
 
+    public function test_payroll_preserves_fractional_leave_counts(): void
+    {
+        $user = $this->makeUser();
+        $this->makeLeaveDay($user, '2026-11-12', 'annual');
+        $this->makeLeaveDay($user, '2026-11-13', 'unpaid', ['is_half_day' => true]);
+        $sheet = $this->makeTimesheet($user, '2026-11-01', 'approved');
+        $this->addWorkRow($sheet, '2026-11-10', 8);
+
+        $data = app(PayrollExportService::class)->generatePayrollData('2026-11');
+        $row = $data['timesheets'][0];
+        $this->assertSame(1.5, $row['leave_days']);
+        $this->assertSame(1, $row['paid_leave_days']);
+        $this->assertSame(0.5, $row['unpaid_leave_days']);
+        $this->assertSame(1.5, $data['summary']['total_leave_days']);
+        $this->assertSame(0.5, $data['summary']['total_unpaid_leave_days']);
+    }
+
     public function test_exported_timesheets_are_left_out_unless_asked_for(): void
     {
         $user = $this->makeUser();

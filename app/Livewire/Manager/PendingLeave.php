@@ -111,6 +111,26 @@ class PendingLeave extends Component
         $this->load();
     }
 
+    public function acknowledge(int $id): void
+    {
+        $this->error = $this->flash = null;
+        $response = Api::post("/leave/{$id}/acknowledge");
+        if (!$response['ok']) {
+            $this->failWith($response, 'Unable to acknowledge sick leave.');
+            return;
+        }
+        $this->load();
+        $this->flash = 'Sick leave acknowledged. Reminders stopped.';
+    }
+
+    public function approvalLabel(array $row): string
+    {
+        if (($row['leave_type'] ?? '') !== 'sick' || (float) ($row['days_taken'] ?? 0) <= 2) {
+            return 'Approve';
+        }
+        return empty($row['attachment_path']) ? 'Pre-approve' : 'Accept proof and approve';
+    }
+
     public function approveProof(int $id): void
     {
         $this->error = null;
@@ -138,7 +158,7 @@ class PendingLeave extends Component
     {
         $type = $row['leave_type'] ?? null;
 
-        if (!$type || !isset($this->configs[$type])) {
+        if (!$type || $type === 'sick' || !isset($this->configs[$type])) {
             return false;
         }
 
@@ -157,6 +177,9 @@ class PendingLeave extends Component
     {
         $type = $row['leave_type'] ?? null;
 
+        if ($type === 'sick') {
+            return $this->approvalLabel($row) === 'Pre-approve';
+        }
         if (!$type || !isset($this->configs[$type])) {
             return false;
         }
@@ -401,7 +424,9 @@ class PendingLeave extends Component
         }
 
         $this->closeApprove();
-        $this->flash = 'Leave request approved. The employee has been notified and the days now show on their timesheet.';
+        $this->flash = ($response['data']['requires_proof'] ?? false)
+            ? 'Leave pre-approved. The employee can upload proof on return.'
+            : 'Leave approved. The employee has been notified.';
         $this->closeView();
         $this->load();
     }
