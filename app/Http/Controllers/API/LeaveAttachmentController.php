@@ -23,6 +23,21 @@ class LeaveAttachmentController extends Controller
         $this->proofService = $proofService;
     }
 
+    public function uploadFromPortal(Request $request, int $leaveRequestId)
+    {
+        // Use the original multipart file and the same locked write as the API.
+        $response = $this->upload($request, $leaveRequestId);
+        $data = $response->getData(true);
+        $redirect = redirect()->route('portal.employee.leave', ['request_id' => $leaveRequestId]);
+
+        if (! $response->isSuccessful()) {
+            return $redirect->with('proof_error', $data['errors']['attachment'][0]
+                ?? $data['message'] ?? 'Upload failed. Please choose the document again.');
+        }
+
+        return $redirect->with('proof_success', $data['message']);
+    }
+
     /**
      * POST /api/v1/leave/{leaveRequestId}/upload-attachment
      * Employee uploads proof after leave.

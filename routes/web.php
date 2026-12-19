@@ -141,6 +141,8 @@ Route::middleware(['auth', 'api.token', '2fa.enrolled'])->prefix('portal')->name
             Route::get('/timesheet', Timesheet::class)->name('timesheet');
             Route::get('/timesheet-history', TimesheetHistory::class)->name('timesheet-history');
             Route::get('/projects', Projects::class)->name('projects');
+            Route::post('leave/{leaveRequestId}/proof', [\App\Http\Controllers\API\LeaveAttachmentController::class, 'uploadFromPortal'])
+                ->whereNumber('leaveRequestId')->name('leave.proof');
             Route::get('/leave', Leave::class)->name('leave');
             Route::get('/assets', Assets::class)->name('assets');
             Route::get('/documents', Documents::class)->name('documents');
