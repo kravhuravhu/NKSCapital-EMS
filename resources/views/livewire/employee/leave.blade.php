@@ -399,8 +399,11 @@
     @endif
 
     @if ($proofForId)
-        <div class="nks-modal-backdrop" x-data="nksUploadStatus('proofFile')" x-on:click.self="if (! uploadInProgress) $wire.closeProof()">
-            <div class="nks-modal nks-modal--md">
+        <div class="nks-modal-backdrop" x-data="{ uploadInProgress: false }" x-on:click.self="if (! uploadInProgress) $wire.closeProof()">
+            <form class="nks-modal nks-modal--md" method="POST" enctype="multipart/form-data"
+                  action="{{ route('portal.employee.leave.proof', ['leaveRequestId' => $proofForId], false) }}"
+                  x-on:submit="if (uploadInProgress) { $event.preventDefault() } else { uploadInProgress = true }">
+                @csrf
                 <header class="nks-modal-head">
                     <h3>Upload proof</h3>
                     <button type="button" wire:click="closeProof" class="nks-modal-close" x-bind:disabled="uploadInProgress">
@@ -409,25 +412,20 @@
                 </header>
                 <div class="nks-modal-body">
                     <div class="nks-field">
-                        @if ($error)
-                            <p role="alert">{{ $error }}</p>
-                        @endif
-                        <label class="nks-label">Supporting document</label>
-                        <input type="file" x-ref="uploadInput" x-bind:disabled="uploadInProgress" wire:model="proofFile" accept=".pdf,.jpg,.jpeg,.png,.zip" class="nks-input">
-                        <x-nks.upload-status />
+                        <label for="leave-proof" class="nks-label">Supporting document</label>
+                        <input id="leave-proof" type="file" name="attachment" required
+                               accept=".pdf,.jpg,.jpeg,.png,.zip" class="nks-input"
+                               x-on:change="$el.setCustomValidity($el.files[0]?.size > 10485760 ? 'Choose a file up to 10 MB.' : '')">
                         <span class="nks-help">PDF, JPG, PNG or ZIP up to 10MB.</span>
                     </div>
                 </div>
                 <footer class="nks-modal-foot">
                     <button type="button" wire:click="closeProof" class="nks-btn nks-btn--outline" x-bind:disabled="uploadInProgress">Cancel</button>
-                    <button type="button" wire:click="uploadProof" class="nks-btn nks-btn--primary"
-                            wire:loading.attr="disabled" wire:target="uploadProof,proofFile" x-bind:disabled="uploadBlocked">
-                        <i class="fa-solid fa-cloud-arrow-up" wire:loading.remove wire:target="uploadProof"></i>
-                        <span class="nks-btn-spinner" wire:loading wire:target="uploadProof"></span>
-                        Upload
+                    <button type="submit" class="nks-btn nks-btn--primary" x-bind:disabled="uploadInProgress">
+                        <span x-text="uploadInProgress ? 'Uploading…' : 'Upload'">Upload</span>
                     </button>
                 </footer>
-            </div>
+            </form>
         </div>
     @endif
     

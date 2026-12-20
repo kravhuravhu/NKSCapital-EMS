@@ -44,7 +44,7 @@ class Leave extends Component
     public array $selfConflicts = [];
 
     public ?int $proofForId = null;
-    public $proofFile = null;
+    public ?string $proofUploadError = null;
 
     public bool $showHalfDay = false;
     public array $halfDayForm = [];
@@ -53,6 +53,8 @@ class Leave extends Component
 
     public function mount(): void
     {
+        $this->flash = session('proof_success');
+        $this->proofUploadError = session('proof_error');
         $requestId = request()->query('request_id');
         $this->focusRequestId = is_numeric($requestId) && (int) $requestId > 0 ? (int) $requestId : null;
         if ($this->focusRequestId) {
@@ -72,7 +74,8 @@ class Leave extends Component
     public function load(): void
     {
         $this->loading = true;
-        $this->error = null;
+        $this->error = $this->proofUploadError;
+        $this->proofUploadError = null;
 
         $balance = Api::get('/leave/balance');
         if ($balance['ok']) {
@@ -426,35 +429,12 @@ class Leave extends Component
     public function openProof(int $id): void
     {
         $this->proofForId = $id;
-        $this->proofFile = null;
         $this->error = null;
     }
 
     public function closeProof(): void
     {
         $this->proofForId = null;
-        $this->proofFile = null;
-    }
-
-    public function uploadProof(): void
-    {
-        $this->error = null;
-
-        if (! $this->proofForId || ! $this->proofFile) {
-            $this->error = 'Choose a PDF, image or zip file first.';
-            return;
-        }
-
-        $response = Api::upload("/leave/{$this->proofForId}/upload-attachment", [], ['attachment' => $this->proofFile]);
-
-        if (! $response['ok']) {
-            $this->failWith($response, 'Unable to upload the proof.');
-            return;
-        }
-
-        $this->closeProof();
-        $this->load();
-        $this->flash = 'Proof uploaded. Your manager will review it.';
     }
 
     protected function failWith(array $response, string $fallback): void
